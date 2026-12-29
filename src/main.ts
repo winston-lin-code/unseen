@@ -7,6 +7,7 @@ import { mimicTargetFromAim } from '../shared/voiceProtocol';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
 import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
+import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
 import { buildWebSocketUrl } from '../shared/network';
 import { getMap } from '../shared/maps/registry';
 import { escapeHtml, getDownMessage, getObjectiveShortText, getObjectiveText, renderContainmentMarkup, renderLightMarkup, renderHudMarkup, renderInteractionPrompt, renderIntroMarkup, renderRoomLobbyMarkup, renderStatusMarkup, renderWardListMarkup } from './ui/markup';
@@ -96,10 +97,26 @@ function connect(name:string,action:'create'|'join',code='') {
   connectionFailed=false;leavingRoom=false;
   joined=true; lobbyEl.innerHTML=renderStatusMarkup({kicker:'Establishing connection',message:action==='create'?'Opening a private room…':`Finding room ${code.trim().toUpperCase()}…`,busy:true});
   const wsUrl=buildWebSocketUrl(location);
-  try{socket=new WebSocket(wsUrl);}catch{showConnectionFailure('Could not open a connection to the game server. Check the server address and try again.');return;}
+  // Compressed snapshots (see SNAPSHOT_COMPRESSION_PARAM) when the browser can inflate raw DEFLATE.
+  const canInflate=typeof DecompressionStream==='function';
+  const url=new URL(wsUrl);if(canInflate)url.searchParams.set(SNAPSHOT_COMPRESSION_PARAM,'1');
+  try{socket=new WebSocket(url.toString());socket.binaryType='arraybuffer';}catch{showConnectionFailure('Could not open a connection to the game server. Check the server address and try again.');return;}
   const connection=socket;
   socket.addEventListener('open',()=>{const msg:ClientMessage=action==='create'?{type:'create',name:displayName}:{type:'join',name:displayName,roomCode:code.trim().toUpperCase()};if(connection.readyState===WebSocket.OPEN)connection.send(JSON.stringify(msg));});
-  socket.addEventListener('message',(event)=>{let msg:ServerMessage;try{msg=JSON.parse(String(event.data)) as ServerMessage;}catch{return;}if(voice.handleServerMessage(msg as never))return;handleServerMessage(msg);});
+  // Binary frames inflate asynchronously; one queue keeps every message in arrival order.
+  let inbox:Promise<void>=Promise.resolve();
+  const thisSocket=socket;
+  socket.addEventListener('message',(event)=>{
+    const data=event.data as string|ArrayBuffer;
+    inbox=inbox.then(async()=>{
+      let text:string;
+      if(typeof data==='string')text=data;
+      else{try{text=await new Response(new Blob([data]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();}catch{return;}}
+      if(socket!==thisSocket)return;
+      let msg:ServerMessage;try{msg=JSON.parse(text) as ServerMessage;}catch{return;}
+      if(voice.handleServerMessage(msg as never))return;handleServerMessage(msg);
+    });
+  });
   socket.addEventListener('close',()=>{
     if(socket!==connection)return;
     joined=false;audio.stopAmbience();voice.leaveRoom();

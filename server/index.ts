@@ -2,6 +2,7 @@ import express from 'express';
 import { createVoiceRelay } from './voice.js';
 import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
+import { deflateRawSync } from 'node:zlib';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { WebSocket as WsType } from 'ws';
 import type { BlackoutState, ClientMessage, DroppedLanternState, PlayerState, PropState, RoomSnapshot, NoiseState, Mode, RoomPhase, RoundWinner, ServerMessage, WardState } from '../shared/protocol.js';
@@ -23,6 +24,7 @@ import {
   type AmbushState, type FlashlightState,
 } from '../shared/features.js';
 import { getMap, isMapId } from '../shared/maps/registry.js';
+import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { planRoundSpawns, pointBlocked, spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId } from '../shared/protocol.js';
 import { clampPhysicsDt, requestJump, stepVertical, stepFreeProp, throwVelocity, carriedPropOffset, type VerticalState } from '../shared/physics.js';
@@ -163,10 +165,14 @@ function sendRoomSnapshot(room: Room) {
   const masked = snap.noises.some(n => n.kind === 'decoy')
     ? JSON.stringify({ type: 'snapshot', snapshot: { ...snap, noises: snap.noises.map(n => n.kind === 'decoy' ? { ...n, kind: 'footsteps' } : n) } }, round2)
     : entityPayload;
+  const packed = new Map<string, Buffer>();
+  const pack = (text: string) => { let b = packed.get(text); if (!b) { b = deflateRawSync(text, { level: 6 }); packed.set(text, b); } return b; };
   for (const [ws, session] of sessions) {
     const member = room.players.get(session.id);
     if (!member || ws.readyState !== WebSocket.OPEN) continue;
-    ws.send(member.role === 'entity' ? entityPayload : masked);
+    const payload = member.role === 'entity' ? entityPayload : masked;
+    if (compressedSockets.has(ws)) ws.send(pack(payload), { binary: true, compress: false });
+    else ws.send(payload);
   }
 }
 
@@ -531,7 +537,9 @@ function handleEcho(room: Room, player: PlayerState, msg: ClientMessage) {
   }
 }
 
-wss.on('connection', (ws) => {
+const compressedSockets = new WeakSet<WsType>();
+wss.on('connection', (ws, req) => {
+  if (new URL(req.url ?? '/', 'http://local').searchParams.get(SNAPSHOT_COMPRESSION_PARAM) === '1') compressedSockets.add(ws);
   ws.on('message', (data) => {
     let msg: ClientMessage;
     try {

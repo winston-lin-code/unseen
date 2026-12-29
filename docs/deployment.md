@@ -27,7 +27,7 @@ Proximity voice and Mimic are peer-to-peer WebRTC between players' browsers; the
 
 ## Measured capacity (local, 2026-12-29)
 
-On a desktop loopback test with scripted clients using every ability: one 8-player room used about 2% of one CPU core; three simultaneous 8-player rooms (24 clients) used about 8% of one core and 82 MB of memory. WebSocket permessage-deflate is enabled and cut traffic from about 125 KB/s to about 5.6 KB/s per player (roughly 0.4 Mbit/s for a full room). Render's free instance has a fraction of a CPU, so this is an estimate, not a guarantee; it has not been measured on Render itself.
+On a desktop loopback test with scripted clients using every ability: one 8-player room used about 2% of one CPU core; three simultaneous 8-player rooms (24 clients) used about 8% of one core and 82 MB of memory. Render's Cloudflare edge strips WebSocket permessage-deflate (verified live 2026-12-29), so clients connect to `/ws?z=1` and receive each snapshot as a raw-DEFLATE binary frame instead, about 6x smaller (target ~24 KB/s per player, ~1.5 Mbit/s per full room; was 141 KB/s and 9.3 Mbit/s live). Live latency from the developer's machine to the Oregon instance was ~107 ms median. Render's free instance has a fraction of a CPU, so this is an estimate, not a guarantee; it has not been measured on Render itself.
 
 ## Local production-shaped check
 

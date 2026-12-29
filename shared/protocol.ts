@@ -143,3 +143,9 @@ export type ServerMessage =
 
 export const FACILITY_BOUNDS = { minX: -30, maxX: 30, minZ: -22, maxZ: 22 };
 export const SNAPSHOT_INTERVAL = 50;
+/**
+ * Snapshot compression. Some hosts (Render's Cloudflare edge) strip WebSocket permessage-deflate,
+ * so a client that connects to `/ws?z=1` receives each snapshot as a binary frame holding the
+ * raw-DEFLATE (RFC 1951) bytes of the same JSON text message. All other messages stay JSON text.
+ */
+export const SNAPSHOT_COMPRESSION_PARAM = 'z';
