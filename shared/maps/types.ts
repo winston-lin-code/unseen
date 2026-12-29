@@ -1,3 +1,5 @@
+import type { MapMirror } from '../wave3.js';
+
 export interface MapPoint {
   x: number;
   y: number;
@@ -95,6 +97,8 @@ export interface GrayboxMap {
   labels: MapLabel[];
   /** Spread-out, reachable ward anchors clear of collision footprints; count scales with map size (4–6). */
   wards: MapWard[];
+  /** Wall mirrors (client-only effect: a mirror shows the Unseen as a solid shape). 1-3 per map. */
+  mirrors?: MapMirror[];
   atmosphere: {
     mood: string;
     fogColor: number;

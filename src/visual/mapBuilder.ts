@@ -421,6 +421,20 @@ export function updateMapLights(lights: BuiltLight[], time: number) {
   }
 }
 
+/**
+ * Flicker omen: multiply every map light (real light, emissive fixture, halo, cone) by a strong,
+ * per-light stutter. Call after updateMapLights in the same frame.
+ */
+export function applyLightStutter(lights: BuiltLight[], time: number, stutter: (time: number, seed: number) => number) {
+  for (const entry of lights) {
+    const f = stutter(time, entry.planned.seed);
+    if (entry.light) entry.light.intensity *= f;
+    if (entry.emissive) entry.emissive.emissiveIntensity *= f;
+    entry.glow.opacity *= Math.min(1.4, f);
+    if (entry.cone) entry.cone.uniforms.uIntensity.value *= f;
+  }
+}
+
 function seeded(seed: number) {
   let state = seed >>> 0 || 1;
   return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };

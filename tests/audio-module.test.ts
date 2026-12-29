@@ -645,3 +645,100 @@ describe('GameAudio flicker and fire loops', () => {
     audio.dispose();
   });
 });
+
+describe('GameAudio wave 3 (Purge, omens, tools)', () => {
+  beforeEach(() => {
+    MockAudioContext.instances = [];
+    MockAudioContext.resumeFailures = 0;
+    installAudioEnvironment();
+  });
+  afterEach(() => {
+    restoreGlobal('window', originalWindow);
+    restoreGlobal('navigator', originalNavigator);
+  });
+
+  it('caps rapid remote gunfire per window and never exceeds the voice pool', async () => {
+    const audio = new GameAudio();
+    expect(await audio.unlock()).toBe(true);
+    audio.setListener({ position: { x: 0, y: 1.6, z: 0 }, yaw: 0 });
+    for (let i = 0; i < 40; i++) audio.shot('rifle', { x: 5, y: 1.4, z: -3 });
+    expect(audio.recentShotCount).toBeLessThanOrEqual(AUDIO_TUNING.maxShotsPerWindow);
+    expect(audio.activeVoiceCount).toBeLessThanOrEqual(72);
+    // The listener's own shots always sound (degraded to one layer when the pool is busy).
+    const before = MockAudioContext.instances[0].sources.length;
+    audio.shot('shotgun');
+    expect(MockAudioContext.instances[0].sources.length).toBeGreaterThan(before);
+    // Time moves on: the window clears.
+    MockAudioContext.instances[0].currentTime += 1;
+    expect(audio.recentShotCount).toBe(0);
+  });
+
+  it('plays distinct rifle, shotgun and pistol reports, and a distant report beyond 30 m', async () => {
+    const audio = new GameAudio();
+    expect(await audio.unlock()).toBe(true);
+    audio.setListener({ position: { x: 0, y: 1.6, z: 0 }, yaw: 0 });
+    const context = MockAudioContext.instances[0];
+    const count = (fn: () => void) => { const n = context.sources.length; fn(); context.currentTime += 1; return context.sources.length - n; };
+    const rifle = count(() => audio.shot('rifle', { x: 3, y: 1.4, z: 0 }));
+    const shotgun = count(() => audio.shot('shotgun', { x: 3, y: 1.4, z: 0 }));
+    const pistol = count(() => audio.shot('pistol', { x: 3, y: 1.4, z: 0 }));
+    const far = count(() => audio.shot('rifle', { x: 80, y: 1.4, z: 0 }));
+    expect(rifle).toBeGreaterThan(0);
+    expect(shotgun).toBeGreaterThan(0);
+    expect(pistol).toBeGreaterThan(0);
+    // Distant: still heard (map-wide) but a lighter, muffled report.
+    expect(far).toBeGreaterThan(0);
+    expect(far).toBeLessThan(rifle);
+  });
+
+  it('mutes footsteps and ducks the ambience under the Hush; Cold Wind adds a wind layer', async () => {
+    const audio = new GameAudio();
+    expect(await audio.unlock()).toBe(true);
+    const context = MockAudioContext.instances[0];
+    const n = context.sources.length;
+    audio.setOmen('hush', 1);
+    expect(audio.hushAmount).toBe(1);
+    audio.footstep('human', { sprint: true });
+    expect(context.sources.length).toBe(n);
+    audio.setOmen(undefined);
+    audio.footstep('human');
+    expect(context.sources.length).toBeGreaterThan(n);
+    const layers = audio.activeLayerCount;
+    audio.setOmen('coldWind', 1);
+    expect(audio.activeLayerCount).toBe(layers + 1);
+    audio.setOmen(undefined);
+    expect(audio.activeLayerCount).toBe(layers);
+  });
+
+  it('sounds the bell, wail, pounce, cling, camera, scanner, med kit, feed, reload and omen cues', async () => {
+    const audio = new GameAudio();
+    expect(await audio.unlock()).toBe(true);
+    audio.setListener({ position: { x: 0, y: 1.6, z: 0 }, yaw: 0 });
+    const context = MockAudioContext.instances[0];
+    const cues: Array<() => void> = [
+      () => audio.bell({ x: 60, y: 0, z: 0 }), () => audio.deathWail({ x: 4, y: 0, z: 0 }), () => audio.pounce({ x: 2, y: 2, z: 0 }),
+      () => audio.pounceLand(), () => audio.clingScrape({ x: 1, y: 2.4, z: 1 }), () => audio.cameraFlash(), () => audio.scanner('near'),
+      () => audio.scanner(undefined), () => audio.medkit(), () => audio.feed({ x: 2, y: 0, z: 0 }), () => audio.reload('rifle', 2100),
+      () => audio.reload('shotgun', 2600), () => audio.dryFire(), () => audio.weaponSwap(), () => audio.batterySwap(),
+      () => audio.omen('flicker'), () => audio.omen('bloodMoon'), () => audio.omen('coldWind'), () => audio.omen('hush'), () => audio.omen('bell'),
+    ];
+    for (const cue of cues) {
+      const n = context.sources.length;
+      cue();
+      expect(context.sources.length).toBeGreaterThan(n);
+      for (const source of context.sources) source.finish();
+    }
+    // Every voice is stopped and released after its envelope.
+    expect(audio.activeVoiceCount).toBe(0);
+  });
+
+  it('accepts the feed channel', async () => {
+    const audio = new GameAudio();
+    expect(await audio.unlock()).toBe(true);
+    const layers = audio.activeLayerCount;
+    audio.setChannel('feed', 0.5);
+    expect(audio.activeLayerCount).toBe(layers + 1);
+    audio.setChannel(undefined);
+    expect(audio.activeLayerCount).toBe(layers);
+  });
+});

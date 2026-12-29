@@ -303,3 +303,38 @@ describe.each([...MAP_IDS])('%s ward anchors', mapId => {
     }
   });
 });
+
+describe.each([...MAP_IDS])('%s mirrors', mapId => {
+  const map = getMap(mapId);
+  const mirrors = map.mirrors ?? [];
+
+  it('hangs 1-3 uniquely identified mirrors on wall faces at a sensible height', async () => {
+    const { mirrorWallFace } = await import('../src/visual/wave3Math');
+    expect(mirrors.length).toBeGreaterThanOrEqual(1);
+    expect(mirrors.length).toBeLessThanOrEqual(3);
+    expect(new Set(mirrors.map(m => m.id)).size).toBe(mirrors.length);
+    for (const mirror of mirrors) {
+      const face = mirrorWallFace(map.collisions, mirror);
+      expect(face, mirror.id).toBeDefined();
+      const box = map.geometry.find(g => g.collisionId === face!.id)!;
+      const top = box.position.y + box.size.y / 2;
+      expect(mirror.position.y - mirror.height / 2, mirror.id).toBeGreaterThan(0.4);
+      expect(mirror.position.y + mirror.height / 2, mirror.id).toBeLessThan(top - 0.1);
+    }
+  });
+
+  it('faces open, reachable floor (never into a wall or a sealed space)', async () => {
+    const { mirrorNormal } = await import('../src/visual/wave3Math');
+    const grid = new WalkGrid(map);
+    const start = grid.snap(map.spawns[0].position.x, map.spawns[0].position.z)!;
+    const reached = grid.search(start);
+    for (const mirror of mirrors) {
+      const n = mirrorNormal(mirror.facing);
+      const x = mirror.position.x + n.x * 1.2, z = mirror.position.z + n.z * 1.2;
+      expect(pointBlocked(map, x, z), mirror.id).toBe(false);
+      const cell = grid.snap(x, z, 0.8);
+      expect(cell, mirror.id).toBeDefined();
+      expect(reached[cell!], mirror.id).not.toBe(-1);
+    }
+  });
+});

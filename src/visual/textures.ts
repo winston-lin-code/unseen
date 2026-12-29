@@ -559,6 +559,93 @@ export class TextureLibrary {
     return texture;
   }
 
+  /** Soft thin ring (sound-sight ripples). White RGB, shape in alpha. */
+  ring() {
+    return this.special('ring', () => {
+      const [element, ctx] = canvas(128);
+      const g = ctx.createRadialGradient(64, 64, 0, 64, 64, 64);
+      g.addColorStop(0, 'rgba(255,255,255,0)');
+      g.addColorStop(0.62, 'rgba(255,255,255,0)');
+      g.addColorStop(0.8, 'rgba(255,255,255,.9)');
+      g.addColorStop(0.86, 'rgba(255,255,255,.55)');
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, 128, 128);
+      const texture = new THREE.CanvasTexture(element);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    });
+  }
+
+  /** Four-pointed muzzle flash star with a hot core. */
+  muzzleFlash() {
+    return this.special('muzzle', () => {
+      const [element, ctx] = canvas(128);
+      ctx.translate(64, 64);
+      for (let i = 0; i < 6; i++) {
+        ctx.rotate(Math.PI / 3 + (i % 2) * 0.2);
+        const g = ctx.createLinearGradient(0, 0, 60 - (i % 2) * 22, 0);
+        g.addColorStop(0, 'rgba(255,255,255,1)');
+        g.addColorStop(1, 'rgba(255,255,255,0)');
+        ctx.fillStyle = g;
+        ctx.beginPath(); ctx.moveTo(0, -7); ctx.lineTo(60 - (i % 2) * 22, 0); ctx.lineTo(0, 7); ctx.fill();
+      }
+      const core = ctx.createRadialGradient(0, 0, 0, 0, 0, 30);
+      core.addColorStop(0, 'rgba(255,255,255,1)'); core.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = core; ctx.fillRect(-64, -64, 128, 128);
+      const texture = new THREE.CanvasTexture(element);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    });
+  }
+
+  /** Bullet hole: dark pit, cracked rim and a pale chipped halo (alpha shaped). */
+  bulletHole() {
+    return this.special('bulletHole', () => {
+      const size = 64;
+      const [element, ctx] = canvas(size);
+      const rand = seeded(777);
+      const halo = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
+      halo.addColorStop(0, 'rgba(150,140,128,.7)'); halo.addColorStop(1, 'rgba(150,140,128,0)');
+      ctx.fillStyle = halo; ctx.fillRect(0, 0, size, size);
+      ctx.strokeStyle = 'rgba(20,18,16,.55)'; ctx.lineWidth = 1;
+      for (let i = 0; i < 7; i++) {
+        const a = rand() * Math.PI * 2, l = 10 + rand() * 16;
+        ctx.beginPath(); ctx.moveTo(32, 32); ctx.lineTo(32 + Math.cos(a) * l, 32 + Math.sin(a) * l); ctx.stroke();
+      }
+      const pit = ctx.createRadialGradient(32, 32, 0, 32, 32, 8);
+      pit.addColorStop(0, 'rgba(6,5,5,1)'); pit.addColorStop(0.7, 'rgba(14,12,11,.95)'); pit.addColorStop(1, 'rgba(14,12,11,0)');
+      ctx.fillStyle = pit; ctx.fillRect(0, 0, size, size);
+      const texture = new THREE.CanvasTexture(element);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    });
+  }
+
+  /** Aged mirror glass: dark silvering with foxing spots and a tarnished, flaking edge. */
+  agedGlass() {
+    return this.special('agedGlass', () => {
+      const size = 256;
+      const [element, ctx] = canvas(size);
+      const rand = seeded(4242);
+      const g = ctx.createRadialGradient(size / 2, size / 2, size * 0.1, size / 2, size / 2, size * 0.72);
+      g.addColorStop(0, '#9aa3a6'); g.addColorStop(0.7, '#6f7779'); g.addColorStop(1, '#2c2a26');
+      ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
+      for (let i = 0; i < 70; i++) blob(ctx, 100000, rand() * size, rand() * size, 2 + rand() * 9, '58,48,36', 0.35);
+      for (let i = 0; i < 16; i++) {
+        const edge = rand() < 0.5;
+        const x = edge ? (rand() < 0.5 ? rand() * 24 : size - rand() * 24) : rand() * size;
+        const y = edge ? rand() * size : (rand() < 0.5 ? rand() * 24 : size - rand() * 24);
+        blob(ctx, 100000, x, y, 8 + rand() * 20, '30,26,20', 0.55);
+      }
+      ctx.strokeStyle = 'rgba(220,225,226,.08)'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.moveTo(size * 0.15, size * 0.95); ctx.lineTo(size * 0.6, 0); ctx.stroke();
+      fineNoise(ctx, size, size, 10, rand);
+      const texture = new THREE.CanvasTexture(element);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    });
+  }
+
   /** Player name tag. Not cached. */
   nameTag(name: string, accent: string, down: boolean) {
     const [element, ctx] = canvas(256, 64);

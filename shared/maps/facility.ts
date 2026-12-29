@@ -75,6 +75,12 @@ export const facilityMap: GrayboxMap = {
     { id: 'ward-break-room', label: 'Break Room', position: { x: 2, y: 0, z: 19.5 } },
     { id: 'ward-atrium', label: 'Atrium', position: { x: -17, y: 0, z: -17 } },
   ],
+  // Glass faces the room (east = +x, north = +z, south = -z, like wall signs). Client-only: shows the Unseen.
+  mirrors: [
+    { id: 'mirror-reception', position: { x: -29.07, y: 1.7, z: 4 }, facing: 'east', width: 1.1, height: 1.5 },
+    { id: 'mirror-storage', position: { x: -6, y: 1.7, z: 6.255 }, facing: 'north', width: 1.2, height: 1.4 },
+    { id: 'mirror-maintenance', position: { x: 16.5, y: 1.7, z: 3.745 }, facing: 'south', width: 1.0, height: 1.5 },
+  ],
   labels: [],
   atmosphere: { mood: 'Cold institutional fog and flickering research lights.', fogColor: 0x090b0d, fogDensity: 0.018, cues: [] },
 };

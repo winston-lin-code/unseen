@@ -381,6 +381,24 @@ export class EffectsSystem {
     this.flashOverlay.visible = this.flash > 0.005;
   }
 
+  /** Hide the camera-attached overlays (offscreen renders such as polaroids). Returns a restore function. */
+  hideOverlays(): () => void {
+    const damage = this.damageOverlay.visible, flash = this.flashOverlay.visible;
+    this.damageOverlay.visible = false;
+    this.flashOverlay.visible = false;
+    return () => { this.damageOverlay.visible = damage; this.flashOverlay.visible = flash; };
+  }
+
+  /** White screen flash (camera flash, point-blank muzzle). 0..1, fades on its own. */
+  screenFlash(amount: number) {
+    this.flash = Math.max(this.flash, Math.min(1, amount));
+  }
+
+  /** Short screen pulse (shot hit on the local Unseen, pounce landing). */
+  addPulse(amount: number) {
+    this.pulse = Math.max(this.pulse, Math.min(1, amount));
+  }
+
   /** Damage term for the final pass (red-shifted vignette + aberration). */
   get screenDamage() {
     return Math.min(1, this.damage);

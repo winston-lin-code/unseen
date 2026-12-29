@@ -4,7 +4,15 @@ import { getMap } from '../shared/maps/registry';
 import { calculateRenderPixelRatio, shouldReplaceCachedKind } from './clientVisuals';
 import { type Avatar, createAvatar, type AvatarContext } from './visual/avatars';
 import { BeamDust, EffectsSystem, type EffectKind, type NoiseVisual, NoiseVisuals } from './visual/effects';
-import { type BuiltLight, type BuiltMap, buildMapVisuals, disposeMapVisuals, updateMapLights } from './visual/mapBuilder';
+import { applyLightStutter, type BuiltLight, type BuiltMap, buildMapVisuals, disposeMapVisuals, updateMapLights } from './visual/mapBuilder';
+import type { GrayboxMap } from '../shared/maps/types';
+import type { OmenState, PhotoEvent, WeaponKind } from '../shared/wave3';
+import { CombatEffects } from './visual/combat';
+import { MirrorVisuals } from './visual/mirrors';
+import { PolaroidRenderer } from './visual/polaroid';
+import { SoundSight } from './visual/soundSight';
+import { Viewmodel } from './visual/viewmodel';
+import { inferShotWeapon, omenGrade, omenStutter, WEAPON_FEEL, type OmenGrade } from './visual/wave3Math';
 import type { MapMood } from './visual/mapMood';
 import { blackoutStrengthAt, ObjectiveVisuals } from './visual/objectives';
 import { createLanternModel, veilOf } from './visual/avatars';
@@ -67,6 +75,15 @@ const GRAB_RANGE = 2.1;
 const WARD_LIGHT_INTENSITY = 16;
 const WARD_LIGHT_COLOR = 0xffb066;
 const DEFAULT_WARD_REGION = 14;
+const BLOOD_MOON = new THREE.Color(0xff2a1c);
+const BLOOD_SKY = new THREE.Color(0x5a1612);
+const BLOOD_FOG = new THREE.Color(0x2a0806);
+
+/** A Purge shot as carried by the 'shot' event. */
+export interface ShotVisual { by: string; from: Vec3Like; to: Vec3Like[]; hit: boolean; damage?: number }
+type Vec3Like = { x: number; y: number; z: number };
+/** One-shot wave-3 world effects routed from the feel controller. */
+export type Wave3EffectKind = 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
 
 interface WardLight { light: THREE.PointLight; wardId: string; level: number; flare: number; dying: number; x: number; z: number; region: number }
 
@@ -167,6 +184,28 @@ export class FacilityWorld {
   private entityTracked = false;
   private readonly reducedMotion = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 
+  // ---- Wave 3 ----
+  private readonly combat: CombatEffects;
+  private readonly viewmodel: Viewmodel;
+  private readonly soundSight: SoundSight;
+  private readonly mirrors: MirrorVisuals;
+  private polaroid?: PolaroidRenderer;
+  private activeMap?: GrayboxMap;
+  private readonly collisionTops = new Map<string, number>();
+  private omen?: OmenState;
+  private omenLevels: OmenGrade = { stutter: 0, blood: 0, wind: 0, hush: 0 };
+  private bloodApplied = 0;
+  private viewWeaponOverride: WeaponKind | null | undefined;
+  private snapshotWeapon: WeaponKind | null = null;
+  private reloadUntil?: number;
+  private localSpeed = 0;
+  private readonly lastCamera = new THREE.Vector3();
+  private lastCameraValid = false;
+  private lastLocalFireAt = -Infinity;
+  private wave3Snapshot?: RoomSnapshot;
+  private readonly mirrorEntity = { x: 0, y: 0, z: 0, yaw: 0 };
+  private readonly v3 = new THREE.Vector3();
+
   private readonly flashOffset = new THREE.Vector3(0.2, -0.2, -0.05);
   private readonly flashDir = new THREE.Vector3(0, 0, -1);
   private readonly desiredDir = new THREE.Vector3();
@@ -207,6 +246,14 @@ export class FacilityWorld {
     this.camera.add(this.heldLantern.group);
     this.scene.add(this.objectives.root);
     this.scene.add(this.dust.points);
+    this.combat = new CombatEffects(this.textures);
+    this.scene.add(this.combat.root);
+    this.viewmodel = new Viewmodel(this.textures);
+    this.camera.add(this.viewmodel.root);
+    this.soundSight = new SoundSight(this.textures);
+    this.scene.add(this.soundSight.root);
+    this.mirrors = new MirrorVisuals(this.textures);
+    this.scene.add(this.mirrors.root);
     this.post = new PostFX(this.renderer, this.scene, this.camera);
 
     this.grabRing = new THREE.Mesh(
@@ -286,6 +333,7 @@ export class FacilityWorld {
     this.post.setSize(innerWidth, innerHeight, pixelRatio);
     const bufferHeight = innerHeight * pixelRatio;
     this.effects.setPixelScale(bufferHeight);
+    this.combat.setPixelScale(bufferHeight);
     this.dust.material.uniforms.uScale.value = bufferHeight * 0.5;
   }
 
@@ -315,14 +363,21 @@ export class FacilityWorld {
     this.activeMapId = mapId;
     this.clearDynamicVisuals();
     this.effects.clear();
+    this.combat.clear();
+    this.soundSight.clear();
     this.loadMap(mapId);
   }
 
   private loadMap(mapId: MapId) {
     if (this.built) disposeMapVisuals(this.built.group);
-    const built = buildMapVisuals(getMap(mapId), this.textures, MAP_POINT_LIGHTS);
+    const map = getMap(mapId);
+    const built = buildMapVisuals(map, this.textures, MAP_POINT_LIGHTS);
     this.built = built;
     this.scene.add(built.group);
+    this.activeMap = map;
+    this.collisionTops.clear();
+    for (const box of map.geometry) if (box.collisionId) this.collisionTops.set(box.collisionId, box.position.y + box.size.y / 2);
+    this.mirrors.build(map.mirrors, built.theme);
     this.flickerLights = built.lights.flatMap((entry) => (entry.light ? [entry.light] : []));
     this.lightDim.length = built.lights.length;
     this.lightDim.fill(0);
@@ -384,7 +439,276 @@ export class FacilityWorld {
     this.syncWardLights(snapshot.wards);
     this.objectives.syncBlackouts(snapshot.blackouts, serverNow);
     this.objectives.syncLanterns((snapshot as RoomSnapshot & { lanterns?: Array<{ id: string; position: { x: number; y: number; z: number }; gutterAt: number }> }).lanterns);
+    this.updateWave3(snapshot, localId, now);
   }
+
+  // ---------------------------------------------------------------------------------------------
+  // Wave 3: omens, Purge weapons, sound-sight, mirrors, instant camera
+
+  /**
+   * Snapshot-driven wave-3 state (omen, viewmodel weapon + reload, sound-sight rings). Idempotent per
+   * snapshot and already called by updateWorldState; call directly only if updateWorldState is not used.
+   */
+  updateWave3(snapshot: RoomSnapshot, localId: string, now: number) {
+    if (snapshot === this.wave3Snapshot) return;
+    this.wave3Snapshot = snapshot;
+    this.serverTimeOffset = snapshot.serverTime - now;
+    this.omen = snapshot.phase === 'playing' ? snapshot.omen : undefined;
+    const local = snapshot.players.find((p) => p.id === localId);
+    const soldier = !!local && local.alive && local.role === 'human' && snapshot.phase === 'playing' && !!local.weapon;
+    this.snapshotWeapon = soldier ? local!.weapon!.equipped : null;
+    this.reloadUntil = soldier ? local!.weapon!.reloadUntil : undefined;
+    const seer = !!local && local.alive && local.role === 'entity' && snapshot.phase === 'playing';
+    this.soundSight.setEnabled(seer);
+    if (local) this.soundSight.ingest(snapshot.noises, local.position, localId, snapshot.players, now);
+  }
+
+  /** Override the first-person weapon (e.g. a predicted swap). `undefined` returns to the snapshot's. */
+  setViewWeapon(kind: WeaponKind | null | undefined) {
+    this.viewWeaponOverride = kind;
+  }
+
+  /** Local trigger pull (predicted): viewmodel recoil, muzzle flash and light. */
+  fireLocal(kind?: WeaponKind) {
+    const weapon = kind ?? this.viewmodel.kind ?? this.snapshotWeapon;
+    if (!weapon) return;
+    this.lastLocalFireAt = performance.now();
+    this.viewmodel.fire(weapon);
+    this.camera.updateMatrixWorld();
+    this.viewmodel.muzzleWorld(this.v3);
+    this.combat.lightFlash(this.v3, 0xffb870, WEAPON_FEEL[weapon].flashLight, 0.06, 9);
+  }
+
+  /**
+   * A 'shot' event: tracers to every impact, a muzzle flash at the shooter (skipped for the local
+   * shooter's own predicted shot), sparks + bullet holes at impacts, and ichor + a shimmer flare on
+   * the Unseen when it was hit. Visible to everyone: a shot reveals its shooter.
+   */
+  onShot(shot: ShotVisual, localId: string, weapon?: WeaponKind) {
+    if (!shot || !shot.from || !Array.isArray(shot.to)) return;
+    const now = performance.now();
+    const shooter = this.latestPlayers.get(shot.by);
+    const kind = inferShotWeapon(weapon ?? shooter?.weapon?.equipped, shot.to.length);
+    const feel = WEAPON_FEEL[kind];
+    const own = shot.by === localId;
+    const predicted = own && now - this.lastLocalFireAt < 450;
+    if (own && !predicted) this.fireLocal(kind);
+    if (!own) this.combat.muzzleFlash(shot.from, feel.flashSize, feel.flashLight, now);
+    // The local shooter's tracer starts at the viewmodel muzzle, not the eye.
+    const origin = own ? this.viewmodel.muzzleWorld(this.v3) : shot.from;
+    const from = own && this.viewmodel.kind ? { x: origin.x, y: origin.y, z: origin.z } : shot.from;
+    let entity: PlayerState | undefined;
+    if (shot.hit) for (const p of this.latestPlayers.values()) if (p.role === 'entity') { entity = p; break; }
+    let hitPoint: Vec3Like | undefined;
+    let hitDist = Infinity;
+    for (const to of shot.to) {
+      if (!to) continue;
+      this.combat.tracer(from, to, now, kind === 'shotgun' ? 0.008 : 0.012);
+      if (entity) {
+        const d = Math.hypot(to.x - entity.position.x, to.z - entity.position.z);
+        if (d < hitDist) { hitDist = d; hitPoint = to; }
+      }
+    }
+    for (const to of shot.to) {
+      if (!to || (hitPoint === to && hitDist < 1.2)) continue;
+      const normal = this.surfaceNormalAt(to);
+      this.scratch.set(to.x, to.y, to.z);
+      this.effects.burst(this.scratch, kind === 'shotgun' ? 4 : 7, 0xffc27a, { speed: 3.4, up: 0.8, life: 0.28, size: 0.025, gravity: 9, drag: 2, jitter: 0.02 });
+      if (normal) {
+        this.effects.burst(this.scratch, 3, 0xa8a090, { speed: 0.9, up: 0.4, life: 0.8, size: 0.07, gravity: 0.6, drag: 2.5, alpha: 0.3 });
+        this.combat.decal(to, normal);
+      }
+    }
+    if (entity && hitPoint && hitDist < 1.2) {
+      const len = Math.hypot(hitPoint.x - from.x, hitPoint.y - from.y, hitPoint.z - from.z) || 1;
+      const dir = { x: (hitPoint.x - from.x) / len, y: (hitPoint.y - from.y) / len, z: (hitPoint.z - from.z) / len };
+      this.combat.ichor(hitPoint, dir, kind === 'shotgun' ? 34 : 16, kind === 'shotgun' ? 1.3 : 1);
+      const avatar = this.avatars.get(entity.id) as (Avatar & { flare?: (amount: number) => void }) | undefined;
+      avatar?.flare?.(kind === 'shotgun' ? 1 : 0.55);
+      if (entity.id === localId) this.effects.addPulse(0.5);
+    }
+    // The Unseen sees every shot ripple, even far through walls.
+    if (!own) this.soundSight.spawn('gunfire', shot.from, Date.now());
+  }
+
+  /** Instant-camera flash: a white world light at the photographer and a screen flash for nearby eyes. */
+  onPhoto(photo: PhotoEvent, localId: string) {
+    if (!photo?.position) return;
+    this.combat.lightFlash(photo.position, 0xf4f6ff, 95, 0.32, 18);
+    const own = photo.byId === localId;
+    if (own) this.effects.screenFlash(0.55);
+    else {
+      const d = this.camera.position.distanceTo(this.v3.set(photo.position.x, photo.position.y, photo.position.z));
+      if (d < 14) {
+        // Facing the flash makes it worse.
+        this.v3.sub(this.camera.position).normalize();
+        this.desiredDir.set(0, 0, -1).applyQuaternion(this.camera.quaternion);
+        const facing = Math.max(0, this.v3.dot(this.desiredDir));
+        this.effects.screenFlash((0.12 + 0.6 * facing * facing) * (1 - d / 14));
+      }
+    }
+    if (photo.caught) {
+      for (const [id, p] of this.latestPlayers) {
+        if (p.role !== 'entity') continue;
+        (this.avatars.get(id) as (Avatar & { flare?: (amount: number) => void }) | undefined)?.flare?.(1.2);
+      }
+    }
+  }
+
+  /**
+   * Develop a polaroid for a photo: the scene from the photographer's eye, flash-lit, with the
+   * Unseen fully visible (solid silhouette, pale eyes) when `photo.caught`. Returns a canvas
+   * (360 x 322 including the white instant-film border) for the UI to show.
+   */
+  renderPolaroid(photo: PhotoEvent): HTMLCanvasElement {
+    this.polaroid ??= new PolaroidRenderer(this.renderer);
+    return this.polaroid.render(this.scene, photo, {
+      prepare: () => {
+        const hidden: THREE.Object3D[] = [];
+        const hide = (o: THREE.Object3D) => { if (o.visible) { o.visible = false; hidden.push(o); } };
+        hide(this.viewmodel.root);
+        hide(this.heldLantern.group);
+        hide(this.soundSight.root);
+        hide(this.grabRing);
+        for (const [id, p] of this.latestPlayers) if (p.role === 'entity') { const a = this.avatars.get(id); if (a) hide(a.group); }
+        const restoreOverlays = this.effects.hideOverlays();
+        return () => { for (const o of hidden) o.visible = true; restoreOverlays(); };
+      },
+      flash: (at) => {
+        const light = this.combat.flashLight;
+        const before = { intensity: light.intensity, distance: light.distance, color: light.color.getHex(), x: light.position.x, y: light.position.y, z: light.position.z };
+        light.position.copy(at);
+        light.color.set(0xf8f8ff);
+        light.distance = 20;
+        light.intensity = 140;
+        return () => {
+          light.intensity = before.intensity;
+          light.distance = before.distance;
+          light.color.setHex(before.color);
+          light.position.set(before.x, before.y, before.z);
+        };
+      },
+    });
+  }
+
+  /** One-shot wave-3 world effects (cling dust, pounce landing, death, feeding, knockdown). */
+  playWave3Effect(kind: Wave3EffectKind, position?: Vec3Like) {
+    if (!position) return;
+    const p = this.scratch.set(position.x, position.y, position.z);
+    switch (kind) {
+      case 'clingDust':
+        // A faint drip of plaster grit from where the claws bit in.
+        p.y = Math.max(p.y, 2.2);
+        this.effects.burst(p, 14, 0xb8b0a0, { speed: 0.5, up: 0, life: 1.4, size: 0.04, gravity: 3.2, drag: 1.2, jitter: 0.5, alpha: 0.35 });
+        break;
+      case 'pounceLand':
+        p.y = 0.15;
+        this.effects.burst(p, 18, 0x9a9184, { speed: 2.2, up: 0.5, life: 0.9, size: 0.08, gravity: 1, drag: 2.6, jitter: 0.4, alpha: 0.35 });
+        if (this.camera.position.distanceTo(p) < 4) this.effects.addPulse(0.6);
+        break;
+      case 'knockdown':
+        this.effects.play('hit', undefined);
+        break;
+      case 'killed':
+        p.y = Math.max(1.2, p.y + 1.2);
+        this.combat.ichor(p, undefined, 90, 1.7);
+        this.combat.lightFlash(p, 0xff3a2a, 40, 0.9, 14);
+        this.effects.play('reveal', p);
+        break;
+      case 'feed':
+        p.y = Math.max(0.3, p.y + 0.3);
+        this.combat.ichor(p, undefined, 10, 0.4);
+        break;
+    }
+  }
+
+  /** Clears bullet holes, tracers and rings (round restart). */
+  resetWave3() {
+    this.combat.clear();
+    this.soundSight.clear();
+  }
+
+  /** Outward surface normal at an impact point from map collision data (undefined in open air). */
+  private surfaceNormalAt(p: Vec3Like): Vec3Like | undefined {
+    if (p.y <= 0.08) return { x: 0, y: 1, z: 0 };
+    const map = this.activeMap;
+    if (!map) return undefined;
+    let best: Vec3Like | undefined;
+    let bestGap = 0.14;
+    for (const c of map.collisions) {
+      if (p.x < c.minX - 0.12 || p.x > c.maxX + 0.12 || p.z < c.minZ - 0.12 || p.z > c.maxZ + 0.12) continue;
+      const top = this.collisionTops.get(c.id) ?? 4;
+      if (p.y > top + 0.12) continue;
+      if (Math.abs(p.y - top) < bestGap && p.x > c.minX && p.x < c.maxX && p.z > c.minZ && p.z < c.maxZ) { bestGap = Math.abs(p.y - top); best = { x: 0, y: 1, z: 0 }; }
+      const faces: Array<[number, number, number]> = [[Math.abs(p.x - c.minX), -1, 0], [Math.abs(p.x - c.maxX), 1, 0], [Math.abs(p.z - c.minZ), 0, -1], [Math.abs(p.z - c.maxZ), 0, 1]];
+      for (const [gap, nx, nz] of faces) if (gap < bestGap) { bestGap = gap; best = { x: nx, y: 0, z: nz }; }
+    }
+    return best;
+  }
+
+  private updateWave3Frame(dt: number, time: number, now: number, serverNow: number) {
+    // Omens.
+    const grade = omenGrade(this.omen, serverNow);
+    this.omenLevels = grade;
+    if (grade.stutter > 0.001 && this.built) {
+      const amount = this.reducedMotion ? grade.stutter * 0.4 : grade.stutter;
+      applyLightStutter(this.built.lights, time, (t, seed) => omenStutter(t, seed, amount));
+    }
+    if (grade.blood > 0.001 || this.bloodApplied > 0) {
+      this.bloodApplied = grade.blood;
+      const mood = this.mood;
+      this.moonLight.color.set(mood.moonColor).lerp(BLOOD_MOON, grade.blood * 0.85);
+      this.moonLight.intensity = mood.moonIntensity * (1 + grade.blood * 1.2);
+      this.hemisphereLight.color.set(mood.hemiSky).lerp(BLOOD_SKY, grade.blood * 0.55);
+      if (this.scene.background instanceof THREE.Color) this.scene.background.set(mood.background).lerp(BLOOD_SKY, grade.blood * 0.4);
+      const fog = this.scene.fog as THREE.FogExp2 | null;
+      if (fog) {
+        if (!this.wardLights.length) fog.color.copy(this.baseFog);
+        fog.color.lerp(BLOOD_FOG, grade.blood * 0.5);
+      }
+    }
+    this.avatarContext.wind = grade.wind;
+
+    // Local speed (viewmodel bob).
+    if (this.lastCameraValid && dt > 0) {
+      const moved = Math.hypot(this.camera.position.x - this.lastCamera.x, this.camera.position.z - this.lastCamera.z);
+      const instant = moved > 2 ? 0 : moved / dt;
+      this.localSpeed += (instant - this.localSpeed) * Math.min(1, dt * 8);
+    }
+    this.lastCamera.copy(this.camera.position);
+    this.lastCameraValid = true;
+
+    const local = this.localPlayer;
+    const wanted = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
+    this.viewmodel.setKind(local && local.alive && local.role === 'human' ? wanted : null);
+    this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.reducedMotion);
+
+    this.combat.update(dt, performance.now());
+    this.soundSight.update(dt, now);
+
+    // Mirrors show only the Unseen.
+    let entityShown = false;
+    if (this.mirrors.count) {
+      for (const [id, p] of this.latestPlayers) {
+        if (p.role !== 'entity' || !p.alive) continue;
+        const avatar = this.avatars.get(id);
+        if (!avatar) continue;
+        const g = avatar.group.position;
+        this.mirrorEntity.x = g.x; this.mirrorEntity.y = g.y; this.mirrorEntity.z = g.z;
+        this.mirrorEntity.yaw = avatar.group.rotation.y;
+        entityShown = true;
+        break;
+      }
+      this.mirrors.update(dt, time, entityShown ? this.mirrorEntity : undefined, this.camera.position);
+    }
+  }
+
+  /** Current omen grade (diagnostics; HUD/audio derive their own from the snapshot). */
+  get omenGrade(): OmenGrade { return this.omenLevels; }
+  /** Live sound-sight rings (diagnostics). */
+  get soundSightRings(): number { return this.soundSight.activeCount; }
+  /** Mirrors currently showing the Unseen (diagnostics). */
+  get mirrorsShowing(): number { return this.mirrors.showing; }
 
   /**
    * Regional light: when the map has wards, its real point lights are re-assigned to the wards
@@ -463,8 +787,10 @@ export class FacilityWorld {
     const local = this.localPlayer;
     const carrying = !!local && local.alive && !!veilOf(local).lantern;
     this.carry += ((carrying ? 1 : 0) - this.carry) * Math.min(1, dt * 8);
-    const flick = this.reducedMotion ? 1 : 0.86 + 0.14 * Math.sin(time * 17) * Math.sin(time * 6.1);
+    const wind = this.omenLevels.wind;
+    const flick = this.reducedMotion ? 1 - 0.1 * wind : 0.86 - 0.12 * wind + (0.14 + 0.3 * wind) * Math.sin(time * (17 + 11 * wind)) * Math.sin(time * 6.1);
     this.carrierLight.intensity = 7 * this.carry * flick;
+    this.heldLantern.sprite.position.x = this.reducedMotion ? 0 : 0.05 * wind * (0.7 + 0.3 * Math.sin(time * 3.3));
     this.heldLantern.group.visible = this.carry > 0.02;
     if (this.heldLantern.group.visible) {
       this.heldLantern.group.position.y = -0.42 - (1 - this.carry) * 0.3 + (this.reducedMotion ? 0 : Math.sin(time * 2.2) * 0.008);
@@ -774,6 +1100,7 @@ export class FacilityWorld {
       updateMapLights(lights, time);
     }
     const regionFill = this.wardLights.length ? this.updateWardLights(dt, time, serverNow) : 1;
+    this.updateWave3Frame(dt, time, now, serverNow);
     this.objectives.syncRevives(this.worldPlayers, serverNow);
     this.objectives.update(dt, time, this.reducedMotion, serverNow);
     this.updateCarriedFlame(dt, time);

@@ -92,7 +92,7 @@ export const DECOY_COOLDOWN_MS = 15000;
 export const DECOY_RANGE = 10;
 export const DECOY_MS = 6000;
 
-export const ABILITY_NAMES: readonly AbilityName[] = ['attack','whisper','disturb','reveal','flare','flashlight','motion','blackout','decoy','ping'];
+export const ABILITY_NAMES: readonly AbilityName[] = ['attack','whisper','disturb','reveal','flare','flashlight','motion','blackout','decoy','ping','cling','pounce','tool','reload','swap'];
 export const INTERACT_ACTIONS = ['grab','drop','throw','use'] as const;
 export type InteractAction = typeof INTERACT_ACTIONS[number];
 
@@ -302,8 +302,9 @@ export function containmentScore(wards: readonly Pick<WardState,'lit'>[] | undef
   return (wards ?? []).filter(w => w.lit).length;
 }
 
-/** Consume one flare charge. Sandbox flares are unlimited. */
-export function consumeFlare(flares: number | undefined, mode: 'hunt'|'sandbox'): { ok: boolean; flares: number } {
+/** Consume one flare charge. Sandbox flares are unlimited; Purge soldiers carry none. */
+export function consumeFlare(flares: number | undefined, mode: Mode): { ok: boolean; flares: number } {
+  if (mode === 'purge') return { ok: false, flares: 0 };
   const current = flares ?? MAX_FLARES;
   if (mode === 'sandbox') return { ok: true, flares: current };
   if (current <= 0) return { ok: false, flares: 0 };

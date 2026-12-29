@@ -3,6 +3,17 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Wave 3 (2026-12-29): Purge, cling, tools, omens, mirrors, reveal reel
+Built by three parallel agents against a contract the lead wrote first (`shared/wave3.ts` + additive `shared/protocol.ts`), then integrated in `src/main.ts`. 464/464 tests pass (34 files); build clean.
+- **Purge mode**: soldiers pick rifle or shotgun (+ pistol) in the lobby; limited ammo, reload (R), swap (Q); server-side hitscan with lag compensation (target rewound to the shooter's view time, max 250 ms); gunfire is a noise at the shooter. The Unseen has health (250 + 160 per soldier), heals by feeding on downed soldiers (hold E, 3 s; the soldier is out for good). Soldiers win by killing it; it wins by downing everyone or at time-out. 8-minute default.
+- **Wall-cling + pounce** (the Unseen, every mode): Space at a wall clings (client only asks when a wall is in reach), Click while clinging pounces: knocks a human down for 1.4 s, 34 damage, drops their lantern.
+- **Tools** (Hunt humans, chosen in the lobby, G): instant camera (flash marks the Unseen and burns veil; every player sees the polaroid, which shows the Unseen solid if it was in frame), scanner (direction + near/mid/far), med kit, spare battery.
+- **Omens** every 70–120 s after 90 s: The Lights Stutter, Blood Moon, Cold Wind, The Hush, The Bell.
+- **Mirrors** (2–3 per map) show only the Unseen. **Sound-sight**: the Unseen sees soft rings where noise was made.
+- **Reveal reel**: after every Hunt/Purge round (including host-ended rounds) a top-down replay shows where the Unseen really was, with near-miss highlights.
+- Integration fixes: reel playback holds players still across the server's skipped (unchanged) samples instead of gliding; host "End round" now sends the reel; soldier keycaps no longer overlap vitals in short narrow windows; the vitals bar uses the Unseen's Purge max health.
+- Not verified yet: cling/pounce and feeding were tested over real sockets by tests only, not by hand in the browser; hitscan and line of sight are 2D (low cover blocks shots like a wall); weapon viewmodels are simple procedural shapes; polaroid rendering causes a brief GPU stall per photo; no balance playtest with real people yet.
+
 ## Online + feedback pass (2026-12-29)
 - Hosted on Render (free plan, Oregon): https://the-unseen-playtest.onrender.com. Verified live: `/health`, HTTPS page, invite deep links, `wss://` with 8 scripted players (20 snapshots/s, 9th rejected, no errors), ~107 ms ping from the developer's machine.
 - Render's Cloudflare edge strips WebSocket permessage-deflate, so snapshots are now deflated in-app (`/ws?z=1`, binary frames): live traffic fell from 141 to 26 KB/s per player (9.3 to 1.7 Mbit/s per full room).

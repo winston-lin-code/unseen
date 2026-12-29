@@ -26,6 +26,8 @@ One player is **the Unseen**; everyone else is **human**. The HUD always shows y
 
 - **Humans:** carry the flame between wards (E at a lit ward takes a lantern, E at a dark ward places it). Light every ward to start the **Binding Hour**, then burn the Unseen's veil with a focused beam (hold right-click) and flares until it is **Unveiled**, and hold E next to it to **Bind** it. Having 3+ wards lit when time runs out also wins.
 - **The Unseen:** snuff wards and dropped lanterns (E). If every ward is dark for 45 s (**the Long Dark**), or fewer than 3 are lit at time-out, you win. Light burns your veil, so black out lamps first.
+- **Purge** (pick it in the lobby): humans are soldiers with a rifle or shotgun plus a pistol. Kill the Unseen before it downs everyone; gunfire gives you away and it heals by feeding on the downed.
+- After each round the **reveal reel** replays the match from above, showing where the Unseen really was.
 - Downed humans (respawn off) become **Echoes**: ghosts who can ping the Unseen's position (Q) and wait for a revive (E).
 
 ## Controls
@@ -33,12 +35,14 @@ One player is **the Unseen**; everyone else is **human**. The HUD always shows y
 | Key | Human | The Unseen |
 |---|---|---|
 | WASD / Mouse / Shift / C / Space | move / look / sprint / crouch / jump | same (crouch still 2 s = ambush) |
-| E | take/place flame, bind, revive, grab/drop | snuff ward or lantern, grab/drop |
-| Click | stun flare (or throw held prop) | slash (or throw) |
+| E | take/place flame, bind, revive, grab/drop | snuff ward or lantern, grab/drop; feed on a downed soldier (Purge) |
+| Space | jump | at a wall: cling / let go (otherwise jump) |
+| G | use your lobby tool (camera, scanner, med kit, battery) | — |
+| Click | stun flare (or throw held prop); Purge: fire | slash (or throw); while clinging: pounce |
 | Right-click (hold) | focus beam: burns the veil, drains battery | — |
 | F | flashlight | blackout (lights die nearby) |
-| Q | motion scan (direction only) | decoy footsteps |
-| R | stun flare | reveal surge |
+| Q | motion scan (direction only); Purge: swap weapon | decoy footsteps |
+| R | stun flare; Purge: reload | reveal surge |
 | 2 | — | mimic a stolen voice (or whisper) |
 | 3 | — | disturb nearest prop |
 | V (hold) | walkie-talkie | — |

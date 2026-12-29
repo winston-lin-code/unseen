@@ -8,10 +8,17 @@ import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel
 import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
+import type { Mode } from '../shared/protocol';
+import { CLING_REACH, type WeaponKind } from '../shared/wave3';
+import { nearestWallFace } from '../shared/maps/mapRules';
+import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
+import { photoCaption } from './ui/hudState';
+import { showReel } from './reel';
+import { INTERPOLATION_TUNING } from './feel/interpolation';
 import { buildWebSocketUrl } from '../shared/network';
 import { getMap } from '../shared/maps/registry';
 import { escapeHtml, getDownMessage, getObjectiveShortText, getObjectiveText, renderContainmentMarkup, renderLightMarkup, renderHudMarkup, renderInteractionPrompt, renderIntroMarkup, renderRoomLobbyMarkup, renderStatusMarkup, renderWardListMarkup } from './ui/markup';
-import { copyText, getControlsCollapsed, installHudHotkeys, loadDisplayName, noteRoundStarted, pulseClass, saveDisplayName, setControlsCollapsed } from './ui/dom';
+import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, loadDisplayName, noteRoundStarted, pulseClass, saveDisplayName, setControlsCollapsed } from './ui/dom';
 import { hasLantern, bearingArrow, directionToPoint, isEcho, resolveLightView, resolvePhaseBanner, activeWardChannels, batteryLevel, channelLabel, channelProgress, cooldownFraction, type CooldownTrack, findReviver, formatCooldown, hungerState, isRevivable, MIN_VISIBLE_COOLDOWN_MS, resolveContainment, resolveInteractionPrompt, resolveMotionToast, resolveVeilView, trackCooldown, wardDisplayState, type MotionToast } from './ui/hudState';
 
 const app=document.querySelector<HTMLDivElement>('#app')!;
@@ -26,6 +33,8 @@ const voice=new VoiceClient(audio);
 let voiceControls:{destroy():void}|undefined;
 function tryMimic():boolean{const me=localPlayer();if(!me)return false;const clips=[...voice.getStolenVoices()].sort((a,b)=>b.capturedAt-a.capturedAt);for(const c of clips){if(voice.mimic(c.slot,mimicTargetFromAim(me.position,yaw,8)))return true;}return false;}
 if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,get snapshot(){return snapshot;}};
+const wave3=createWave3Hud(hudEl);
+let reelView:{destroy():void}|undefined;
 const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches});
 const LOCAL_FEEL_ABILITIES=new Set<string>(LOCAL_ABILITIES);
 function useAbility(ability:AbilityName){send({type:'ability',ability});if(LOCAL_FEEL_ABILITIES.has(ability))feel.onLocalAbility(ability as LocalAbility);}
@@ -119,7 +128,7 @@ function connect(name:string,action:'create'|'join',code='') {
   });
   socket.addEventListener('close',()=>{
     if(socket!==connection)return;
-    joined=false;audio.stopAmbience();voice.leaveRoom();
+    joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;
     if(connectionFailed)return;
     lobbySignature='';snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();
     if(leavingRoom){
@@ -132,7 +141,7 @@ function connect(name:string,action:'create'|'join',code='') {
 }
 
 function showConnectionFailure(message:string) {
-  connectionFailed=true;joined=false;audio.stopAmbience();voice.leaveRoom();
+  connectionFailed=true;joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;
   if(snapshot?.roomCode&&!lastJoinCode)lastJoinCode=snapshot.roomCode;
   socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();keys.clear();
   if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
@@ -154,7 +163,7 @@ function leaveCurrentRoom() {
   if(location.search.includes('room='))history.replaceState(null,'',`${location.pathname}${removeRoomParam(location.search)}${location.hash}`);
   performRoomLeave({
     clearInput:()=>{keys.clear();jumpQueued=false;},
-    stopAmbience:()=>{audio.stopAmbience();voice.leaveRoom();},
+    stopAmbience:()=>{audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;},
     releasePointerLock:()=>{if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();},
     closeConnection:()=>{
       if(socket&&socket.readyState!==WebSocket.CLOSED){if(socket.readyState<WebSocket.CLOSING)socket.close();}
@@ -180,9 +189,19 @@ function handleServerMessage(msg:ServerMessage) {
     if(joined) renderLobbyState();
   }
   if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,true);audio.ui();}
+  if(msg.type==='photo'){
+    feel.onPhoto(msg.photo);
+    try{showPolaroid(hudEl,world.renderPolaroid(msg.photo),photoCaption(msg.photo,snapshot?.players??[],localId),{caught:msg.photo.caught});}catch{/* the photo is a bonus; never break the round */}
+  }
+  if(msg.type==='reel'){
+    reelView?.destroy();
+    if(document.pointerLockElement)document.exitPointerLock();
+    reelView=showReel(document.body,msg.reel,{localId,mode:snapshot?.mode,onClose:()=>{reelView=undefined;}});
+  }
   if(msg.type==='event'){
-    addEvent(msg.text,false,msg);
+    if(msg.text)addEvent(msg.text,false,msg);
     feel.onEvent(msg);
+    wave3.onEvent(msg,localId);
     if(msg.kind==='roundStart'){lastRoundStatus='';lobbySignature='';}
     if(msg.kind==='roundEnd'){lastRoundStatus=msg.text;lobbySignature='';if(snapshot?.phase==='lobby')renderLobbyState();}
   }
@@ -215,7 +234,7 @@ function renderLobbyState() {
   if(snapshot.phase==='lobby'){
     lobbyEl.classList.remove('hidden');
     hudRoleSignature='';controlsRoundKey='';
-    const signature=JSON.stringify({phase:snapshot.phase,mode:snapshot.mode,mapId:snapshot.mapId,hostId:snapshot.hostId,localId,players:snapshot.players.map(p=>[p.id,p.name,p.role]),settings:snapshot.settings,result:lastRoundStatus,winner:lastRoundWinner});
+    const signature=JSON.stringify({phase:snapshot.phase,mode:snapshot.mode,mapId:snapshot.mapId,hostId:snapshot.hostId,localId,players:snapshot.players.map(p=>[p.id,p.name,p.role,p.tool,p.primary]),settings:snapshot.settings,result:lastRoundStatus,winner:lastRoundWinner});
     if(signature!==lobbySignature){
       lobbySignature=signature;
       const active=document.activeElement;
@@ -225,7 +244,8 @@ function renderLobbyState() {
       const howtoOpen=lobbyEl.querySelector<HTMLDetailsElement>('.room-panel .howto')?.open??false;
       lobbyEl.innerHTML=renderRoomLobbyMarkup({snapshot,localId,startReason:getRoundStartUnavailableReason(snapshot.phase,snapshot.hostId,localId),result:lastRoundStatus||undefined,winner:lastRoundStatus?lastRoundWinner:undefined});
       voiceControls?.destroy();{const slot=document.createElement('div');slot.id='voiceSlot';const actions=lobbyEl.querySelector('.lobby-actions');if(actions?.parentElement)actions.parentElement.insertBefore(slot,actions);else lobbyEl.querySelector('.panel')?.append(slot);voiceControls=renderVoiceControls(slot,voice);}
-      document.querySelector('#mode')?.addEventListener('change',(e)=>send({type:'setMode',mode:(e.target as HTMLSelectElement).value as 'hunt'|'sandbox'}));
+      document.querySelector('#mode')?.addEventListener('change',(e)=>send({type:'setMode',mode:(e.target as HTMLSelectElement).value as Mode}));
+      bindLoadout(lobbyEl,choice=>send({type:'setLoadout',...choice}));
       document.querySelector('#roundLength')?.addEventListener('change',(e)=>send({type:'setSetting',key:'roundLength',value:Number((e.target as HTMLSelectElement).value)}));
       document.querySelector('#health')?.addEventListener('change',(e)=>send({type:'setSetting',key:'humanHealth',value:Number((e.target as HTMLInputElement).value)}));
       document.querySelector('#respawn')?.addEventListener('change',(e)=>send({type:'setSetting',key:'respawn',value:(e.target as HTMLInputElement).checked}));
@@ -248,6 +268,7 @@ function renderLobbyState() {
   }else{
     lobbyEl.classList.add('hidden');hudEl.classList.remove('hidden');document.querySelector<HTMLElement>('#volume')?.classList.remove('hidden');
     ensureHud(local);
+    if(local)wave3.update(snapshot,localId,Date.now()+serverTimeOffset);
   }
 }
 
@@ -284,7 +305,7 @@ function ensureHud(local?:PlayerState){
     const roundKey=`${snapshot.mode}:${snapshot.roundEndsAt}`;
     if(controlsRoundKey!==roundKey){controlsRoundKey=roundKey;noteRoundStarted();}
     cooldownTracks.clear();
-    hudEl.innerHTML=renderHudMarkup({roomCode:snapshot.roomCode,mode:snapshot.mode,mapName:getMap(snapshot.mapId).name,role:local.role,isHost,respawn:snapshot.settings.respawn,controlsCollapsed:getControlsCollapsed(),pointerLocked:document.pointerLockElement===world.renderer.domElement,echo});
+    hudEl.innerHTML=renderHudMarkup({roomCode:snapshot.roomCode,mode:snapshot.mode,mapName:getMap(snapshot.mapId).name,role:local.role,isHost,respawn:snapshot.settings.respawn,controlsCollapsed:getControlsCollapsed(),pointerLocked:document.pointerLockElement===world.renderer.domElement,echo,tool:local.tool});
     const chat=document.querySelector<HTMLInputElement>('#chatInput')!;
     chat.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();if(chat.value.trim())send({type:'chat',text:chat.value});chat.value='';chat.blur();}});
     const feed=document.querySelector<HTMLElement>('#eventFeed');
@@ -311,7 +332,7 @@ function ensureHud(local?:PlayerState){
   const now=Date.now()+serverTimeOffset;
   const marked=local.markedUntil>now;
   const revealed=local.revealUntil>now;
-  const maxHealth=Math.max(1,snapshot.settings.humanHealth);
+  const maxHealth=Math.max(1,local.maxHealth??snapshot.settings.humanHealth);
   const healthState=entity?'stable':getHealthState(local.health,maxHealth,local.alive);
   const locked=document.pointerLockElement===world.renderer.domElement;
   const hudClassName=`hud role-${local.role} health-${healthState}${marked?' marked':''}${revealed?' revealed':''}${locked?' locked':''}`;
@@ -357,7 +378,7 @@ function updateGameInfo(local:PlayerState) {
   if(!snapshot)return;
   const now=Date.now()+serverTimeOffset;
   const timer=hudEl.querySelector<HTMLElement>('#roundTimer');
-  const hasTimer=snapshot.mode==='hunt'&&snapshot.roundEndsAt>0;
+  const hasTimer=snapshot.mode!=='sandbox'&&snapshot.roundEndsAt>0;
   if(timer){
     if(hasTimer){
       const remaining=Math.max(0,snapshot.roundEndsAt-now);
@@ -643,10 +664,20 @@ addEventListener('keydown',(e)=>{
     return;
   }
   keys.add(e.code);
-  if(e.code==='Space')jumpQueued=true;
+  if(e.code==='Space'&&!tryCling())jumpQueued=true;
   if(e.repeat||snapshot?.phase!=='playing')return;
   const entity=localRole()==='entity';
   if(localPlayer()?.echo){if(e.code==='KeyQ')useAbility('ping');return;}
+  if(isSoldier()){
+    // Purge soldier: Click fires, R reloads, Q swaps; flashlight, use and radio stay as for humans.
+    if(e.code==='KeyR'){feel.onLocalWeaponAction('reload');useAbility('reload');}
+    if(e.code==='KeyQ'){feel.onLocalWeaponAction('swap');useAbility('swap');}
+    if(e.code==='KeyE')send({type:'interact',action:'use'});
+    if(e.code==='KeyF'){flashOn=!flashOn;world.setFlashlight(flashOn);useAbility('flashlight');}
+    if(e.code==='KeyV')voice.setPushToTalkRadio(true);
+    return;
+  }
+  if(e.code==='KeyG'&&!entity)useAbility('tool');
   if(e.code==='KeyE')send({type:'interact',action:localCarrying()?'drop':'use'});
   if(e.code==='KeyF'){if(entity)useAbility('blackout');else{flashOn=!flashOn;world.setFlashlight(flashOn);useAbility('flashlight');}}
   if(e.code==='KeyQ')useAbility(entity?'decoy':'motion');
@@ -665,15 +696,35 @@ world.renderer.domElement.addEventListener('contextmenu',(e)=>e.preventDefault()
 world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===2&&document.pointerLockElement===world.renderer.domElement&&localRole()==='human'){focusHeld=true;world.setFocusBeam(true);}});
 addEventListener('mouseup',(e:MouseEvent)=>{if(e.button===2&&focusHeld){focusHeld=false;world.setFocusBeam(false);}});
 document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==world.renderer.domElement&&focusHeld){focusHeld=false;world.setFocusBeam(false);}});
-world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement){const action=resolvePrimaryClickAction(localRole(),localCarrying());if(action==='throw')send({type:'interact',action:'throw'});else useAbility(action);}});
+world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&isSoldier()){fireHeld=true;tryFire();}});
+addEventListener('mouseup',(e:MouseEvent)=>{if(e.button===0)fireHeld=false;});
+world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&!isSoldier()){const action=resolvePrimaryClickAction(localRole(),localCarrying());if(action==='throw')send({type:'interact',action:'throw'});else useAbility(action);}});
 
 function localRole(){return snapshot?.players.find(p=>p.id===localId)?.role;}
+function isSoldier(){const me=localPlayer();return snapshot?.mode==='purge'&&me?.role==='human'&&me.alive&&!!me.weapon;}
+/** Unseen: Space at a wall grabs on (or lets go). Only asks when a wall is in reach, so jumping never spams. */
+function tryCling():boolean{
+  const me=localPlayer();
+  if(!snapshot||snapshot.phase!=='playing'||!me||me.role!=='entity'||!me.alive)return false;
+  if(me.cling){useAbility('cling');return true;}
+  if(!nearestWallFace(getMap(snapshot.mapId),me.position.x,me.position.z,CLING_REACH))return false;
+  useAbility('cling');return true;
+}
+let fireHeld=false;
+/** One trigger pull. The rifle is automatic while held; shotgun and pistol fire once per click. */
+function tryFire(){
+  const me=localPlayer();const weapon=me?.weapon?.equipped as WeaponKind|undefined;
+  if(!weapon||!isSoldier())return;
+  if(!feel.onLocalFire(weapon))return;
+  // Remotes are drawn this far behind the server clock: let the server rewind to what we saw.
+  send({type:'fire',yaw,pitch,viewTime:Date.now()+serverTimeOffset-INTERPOLATION_TUNING.remoteDelayMs,weapon});
+}
 function localPlayer(){return snapshot?.players.find(p=>p.id===localId);}
 function localCarrying(){return !!localPlayer()?.carrying;}
 
 setInterval(()=>{
   if(!socket||socket.readyState!==WebSocket.OPEN||snapshot?.phase!=='playing')return;
-  send({type:'input',forward:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),jump:jumpQueued,yaw,focus:focusHeld});jumpQueued=false;
+  send({type:'input',forward:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),jump:jumpQueued,yaw,pitch,focus:focusHeld});jumpQueued=false;
 },50);
 
 let renderedSnapshot:RoomSnapshot|undefined;
@@ -689,6 +740,7 @@ function updateInteraction(local:PlayerState,current:RoomSnapshot){
 function animate(){
   requestAnimationFrame(animate);
   const now=Date.now();
+  if(fireHeld){if(!isSoldier()||document.pointerLockElement!==world.renderer.domElement)fireHeld=false;else if(localPlayer()?.weapon?.equipped==='rifle')tryFire();}
   if(snapshot){
     if(snapshot!==renderedSnapshot){
       world.setMap(snapshot.mapId);

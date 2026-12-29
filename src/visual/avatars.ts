@@ -11,6 +11,8 @@ import type { PlayerState } from '../../shared/protocol';
 import { hash01 } from './mapMood';
 import type { TextureLibrary } from './textures';
 import { applyUnseenState, createUnseenMaterial, type UnseenMaterial } from './unseenMaterial';
+import { createWeaponModel, type WeaponModel } from './viewmodel';
+import { CLING_HEIGHT, type WeaponKind } from '../../shared/wave3';
 
 const JACKETS = ['#c8763a', '#3f8fb5', '#8fae4a', '#b8506e', '#d0b04a', '#7277c8', '#46b39b', '#b8b4aa'];
 
@@ -42,6 +44,8 @@ export interface AvatarContext {
   entityVision?: number;
   /** 0..1 while the local player is an Echo: the Unseen shows as a faint outline within 18 m. */
   echoVision?: number;
+  /** 0..1 Cold Wind omen: carried flames lean and gutter. */
+  wind?: number;
 }
 
 /** Fields the server is adding for "light is the weapon"; read defensively until they ship. */
@@ -159,6 +163,10 @@ export class HumanAvatar extends Avatar {
   private crouch = 0;
   private readonly lantern: ReturnType<typeof createLanternModel>;
   private readonly lanternPool: THREE.Sprite;
+  private weapon?: WeaponModel;
+  private weaponKind?: WeaponKind;
+  private aim = 0;
+  private knocked = 0;
 
   constructor(player: PlayerState, private readonly ctx: AvatarContext) {
     super(player);
@@ -259,16 +267,35 @@ export class HumanAvatar extends Avatar {
     this.group.visible = visible;
     if (!visible) return;
 
+    // Purge: a soldier holds their equipped weapon (shared model, swapped when it changes).
+    const equipped = this.alive ? player.weapon?.equipped : undefined;
+    if (equipped !== this.weaponKind) {
+      this.weapon?.group.removeFromParent();
+      this.weapon = equipped ? createWeaponModel(equipped) : undefined;
+      this.weaponKind = equipped;
+      if (this.weapon) {
+        this.weapon.group.position.set(0.02, -0.6, -0.02);
+        this.weapon.group.rotation.set(-Math.PI / 2, 0, 0);
+        this.weapon.group.scale.setScalar(1.05);
+        this.armR.add(this.weapon.group);
+      }
+    }
+    this.aim += ((this.weapon ? 1 : 0) - this.aim) * Math.min(1, dt * 8);
+    const serverNow = this.ctx.serverNow ?? _now;
+    const knockedDown = this.alive && (player.knockedUntil ?? 0) > serverNow;
+    this.knocked += ((knockedDown ? 1 : 0) - this.knocked) * Math.min(1, dt * (knockedDown ? 14 : 4));
+
     if (this.alive) {
       this.crouch += ((player.crouching ? 1 : 0) - this.crouch) * Math.min(1, dt * 10);
       const moving = Math.min(1, this.speed / 3.2);
       const swing = Math.sin(this.stride) * 0.62 * moving;
       this.legL.rotation.x = swing - this.crouch * 0.9;
       this.legR.rotation.x = -swing - this.crouch * 0.9;
-      this.armL.rotation.x = -swing * 0.7 + this.crouch * 0.3;
-      this.armR.rotation.x = swing * 0.7 + this.crouch * 0.3;
-      this.body.position.y = -this.crouch * 0.34 + Math.abs(Math.cos(this.stride)) * 0.035 * moving;
-      this.body.rotation.x = -this.crouch * 0.22;
+      this.armL.rotation.x = (-swing * 0.7 + this.crouch * 0.3) * (1 - this.aim) + 1.05 * this.aim;
+      this.armR.rotation.x = (swing * 0.7 + this.crouch * 0.3) * (1 - this.aim) + 1.32 * this.aim;
+      this.armL.rotation.z = -0.08 - 0.45 * this.aim;
+      this.body.position.y = -this.crouch * 0.34 + Math.abs(Math.cos(this.stride)) * 0.035 * moving - this.knocked * 0.75;
+      this.body.rotation.x = -this.crouch * 0.22 - this.knocked * 1.25;
       this.torso.scale.y = 1 + Math.sin(time * 2.1 + this.seed * 9) * 0.012;
       const on = player.flashlightOn ?? true;
       this.focus += ((veilOf(player).focusing && on ? 1 : 0) - this.focus) * Math.min(1, dt * 12);
@@ -286,7 +313,10 @@ export class HumanAvatar extends Avatar {
     this.lantern.group.visible = carrying;
     this.lanternPool.visible = carrying;
     if (carrying) {
-      const flick = 0.85 + 0.15 * Math.sin(time * 19 + this.seed * 30) * Math.sin(time * 7.7);
+      const wind = this.ctx.wind ?? 0;
+      const flick = 0.85 + (0.15 + 0.4 * wind) * Math.sin(time * (19 + wind * 14) + this.seed * 30) * Math.sin(time * 7.7);
+      this.lantern.sprite.position.set(0.05 * wind * (0.7 + 0.3 * Math.sin(time * 3.1)), 0.1, 0.03 * wind);
+      this.lantern.sprite.scale.set(0.7 * (1 + 0.25 * wind), 0.7 * (1 - 0.2 * wind), 1);
       this.lantern.flame.opacity = 0.9 * flick;
       this.lantern.glass.emissiveIntensity = 2.4 * flick;
       (this.lanternPool.material as THREE.SpriteMaterial).opacity = 0.3 * flick;
@@ -325,6 +355,13 @@ export class UnseenAvatar extends Avatar {
   private unveil = 0;
   private lastVeil = 1;
   private burnHold = 0;
+  private hitFlare = 0;
+  private cling = 0;
+  private clingYaw = 0;
+  private leap = 0;
+
+  /** Brief shimmer flare (shot hit, photo flash). */
+  flare(amount = 1) { this.hitFlare = Math.min(1.5, this.hitFlare + amount); }
 
   constructor(player: PlayerState, private readonly ctx: AvatarContext) {
     super(player);
@@ -402,12 +439,19 @@ export class UnseenAvatar extends Avatar {
 
   update(player: PlayerState, now: number, time: number, dt: number, visible: boolean) {
     this.track(player, dt);
-    this.group.position.set(player.position.x, player.position.y, player.position.z);
-    this.group.rotation.y = player.rotation;
+    const serverNow = this.ctx.serverNow ?? now;
+    // Wall-cling: hang on the wall at cling height, back to the wall, facing out along its normal.
+    const clinging = !!player.cling && player.alive;
+    if (player.cling) this.clingYaw = Math.atan2(-player.cling.normal.x, -player.cling.normal.z);
+    this.cling += ((clinging ? 1 : 0) - this.cling) * Math.min(1, dt * 9);
+    const pouncing = !!player.pounce && serverNow < player.pounce.endsAt;
+    this.leap += ((pouncing ? 1 : 0) - this.leap) * Math.min(1, dt * 12);
+    const clingDrop = clinging ? Math.min(player.position.y, CLING_HEIGHT) - 1.15 : 0;
+    this.group.position.set(player.position.x, clinging ? clingDrop : player.position.y, player.position.z);
+    this.group.rotation.y = clinging ? this.clingYaw : player.rotation;
     this.group.visible = visible;
     if (!visible) return;
 
-    const serverNow = this.ctx.serverNow ?? now;
     const target = unseenManifestTarget(player, serverNow);
     this.manifest += (target - this.manifest) * Math.min(1, dt * (target > this.manifest ? 9 : 2.5));
     const v = veilOf(player);
@@ -428,7 +472,10 @@ export class UnseenAvatar extends Avatar {
     const hunger = Math.max(0, Math.min(1, player.hunger ?? 0));
     const sizzle = 0.6 + 0.4 * Math.sin(time * 47 + this.seed * 9) * Math.sin(time * 19);
     const echoSight = (this.ctx.echoVision ?? 0) * (distance < 18 ? Math.min(1, (18 - distance) / 4) : 0) * 0.55;
-    applyUnseenState(this.skin, time, this.manifest, moving * 0.35 + near * 0.3 + hunger * near * 0.35 + this.burn * 0.9 * sizzle + this.unveil * 1.4 + echoSight);
+    this.hitFlare = Math.max(0, this.hitFlare - dt * 3.5);
+    // Clinging the shimmer is held almost perfectly still (nearly invisible); a hit flares it.
+    const stillness = 1 - this.cling * 0.7;
+    applyUnseenState(this.skin, time, Math.min(1, this.manifest + this.hitFlare * 0.35), (moving * 0.35 + near * 0.3 + hunger * near * 0.35) * stillness + this.burn * 0.9 * sizzle + this.unveil * 1.4 + echoSight + this.hitFlare * 1.6);
     // Rim colour: blood red at rest, ember orange while burning, white-hot cracks when unveiled.
     const rim = this.skin.uniforms.uRimColor.value;
     rim.setRGB(1, 0.16 + this.burn * 0.38 + this.unveil * 0.55, 0.28 - this.burn * 0.12 + this.unveil * 0.3);
@@ -441,17 +488,22 @@ export class UnseenAvatar extends Avatar {
       if (sprite.visible) sprite.scale.setScalar(0.35 + 0.25 * Math.abs(Math.sin(time * (9 + i * 3) + i)) + this.unveil * 0.25);
     }
 
-    const swing = Math.sin(this.stride * 0.8) * 0.45 * moving;
-    this.legL.rotation.x = swing;
-    this.legR.rotation.x = -swing;
-    this.armL.rotation.x = -swing * 0.5 + Math.sin(time * 0.9 + this.seed * 7) * 0.08 - 0.12;
-    this.armR.rotation.x = swing * 0.5 + Math.sin(time * 0.8 + this.seed * 3) * 0.08 - 0.12;
-    this.body.position.y = player.crouching ? -0.45 : 0;
+    const swing = Math.sin(this.stride * 0.8) * 0.45 * moving * (1 - this.cling);
+    const c = this.cling, l = this.leap * (1 - c);
+    this.legL.rotation.x = swing * (1 - l) - 0.95 * c - 0.7 * l;
+    this.legR.rotation.x = -swing * (1 - l) - 0.75 * c - 0.7 * l;
+    this.armL.rotation.x = (-swing * 0.5 + Math.sin(time * 0.9 + this.seed * 7) * 0.08 - 0.12) * (1 - c - l) + 0.2 * c + 1.45 * l;
+    this.armR.rotation.x = (swing * 0.5 + Math.sin(time * 0.8 + this.seed * 3) * 0.08 - 0.12) * (1 - c - l) + 0.2 * c + 1.45 * l;
+    this.armL.rotation.z = -0.14 - 2.0 * c;
+    this.armR.rotation.z = 0.14 + 2.0 * c;
+    this.body.position.y = player.crouching && !clinging ? -0.45 : 0;
+    this.body.position.z = 0.12 * c;
+    this.body.rotation.x = 0.12 * c - 0.55 * l;
 
     // An occasional, unnatural head twitch.
     const twitch = ((time * 0.31 + this.seed * 5) % 1) < 0.035;
     this.head.rotation.z = twitch ? Math.sin(time * 70) * 0.35 : Math.sin(time * 0.6 + this.seed) * 0.08;
-    this.head.rotation.x = Math.sin(time * 0.45 + this.seed * 2) * 0.1;
+    this.head.rotation.x = Math.sin(time * 0.45 + this.seed * 2) * 0.1 + 0.45 * this.cling;
 
     // Hunger shows only up close: a red glint in the eyes within ~5 m.
     const hungerEyes = distance < 5 ? hunger * (1 - distance / 5) * 0.85 : 0;

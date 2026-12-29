@@ -19,6 +19,7 @@
  * to drive the heartbeat and sparse ambient events (no timers are used).
  */
 import type { MapId, MotionBearing, Role, RoundWinner } from '../shared/protocol';
+import type { OmenKind, ScanBand, ToolKind, WeaponKind } from '../shared/wave3';
 
 export type AudioCue =
   | 'danger'
@@ -121,7 +122,7 @@ export interface FootstepOptions {
   delay?: number;
 }
 
-export type ChannelKind = 'ward' | 'revive' | 'bind' | 'snuff' | 'kindle';
+export type ChannelKind = 'ward' | 'revive' | 'bind' | 'snuff' | 'kindle' | 'feed';
 /** A flame to sonify: a carrier (`local` for the listener's own) or a dropped lantern (`sputter` 0–1 toward gutter). */
 export interface FireSource { id: string; position: AudioPosition; local?: boolean; sputter?: number }
 interface FireLoop extends ActiveGraph { output: GainNode; muffle: BiquadFilterNode; panner?: StereoPannerNode; sputterGain: GainNode; sputterLfo: OscillatorNode; sputterDepth: GainNode }
@@ -225,9 +226,24 @@ export const AUDIO_TUNING = {
   /** Ward pulses heard by the entity: attenuation floor and pulled-in max distance. */
   wardPulseEntityFloor: 0.38,
   wardPulseEntityGain: 1.5,
+  /** Wave 3: at most this many gunshots may start inside `shotWindow` seconds (rapid-fire voice cap). */
+  maxShotsPerWindow: 7,
+  shotWindow: 0.3,
+  /** Voices kept free for everything else; shots degrade to a single layer above this load. */
+  shotVoiceReserve: 18,
+  /** Beyond this distance (m) a shot is a muffled, map-wide distant report with a long tail. */
+  shotDistantFrom: 30,
+  shotDistantFloor: 0.14,
+  /** Omen: Hush ducks the ambience bed by this fraction; Cold Wind gust layer gain. */
+  hushDuck: 0.7,
+  windGain: 0.07,
+  feedChannelGain: 0.1,
+  /** Map-wide floors for the bell toll and the Unseen's death wail. */
+  bellFloor: 0.35,
+  wailFloor: 0.4,
 };
 
-type LayerKind = 'channel' | 'hunger' | 'exposed' | 'focus' | 'pain' | 'warmth' | 'bindingHour' | 'longDark' | 'presence';
+type LayerKind = 'channel' | 'hunger' | 'exposed' | 'focus' | 'pain' | 'warmth' | 'bindingHour' | 'longDark' | 'presence' | 'wind';
 interface LayerTarget { level: number; variant: string; pitch: number; brightness: number; pan?: number }
 interface LayerGraph extends ActiveGraph {
   kind: LayerKind;
@@ -340,7 +356,14 @@ export class GameAudio {
     bindingHour: { level: 0, variant: 'bindingHour', pitch: 1, brightness: 0 },
     longDark: { level: 0, variant: 'longDark', pitch: 1, brightness: 0 },
     presence: { level: 0, variant: 'presence', pitch: 1, brightness: 0, pan: 0 },
+    wind: { level: 0, variant: 'wind', pitch: 1, brightness: 0 },
   };
+  /** Wave 3: recent shot start times (context seconds) for the rapid-fire cap; ring buffer. */
+  private readonly shotTimes = new Float64Array(16).fill(-Infinity);
+  private shotCursor = 0;
+  private lastShotTailAt = -Infinity;
+  private hushLevel = 0;
+  private omenKind: OmenKind | undefined;
   private voiceBus?: GainNode;
   private voiceActivity = 0;
   private lightBalance = 0.5;
@@ -528,6 +551,7 @@ export class GameAudio {
     this.setLightBalance(undefined);
     this.setFlicker(0);
     this.setFireSources([]);
+    this.setOmen(undefined);
   }
 
   /** Set the user volume (0–1); master = `MASTER_CAP × volume^VOLUME_CURVE`. */
@@ -924,7 +948,8 @@ export class GameAudio {
     if (options.position && !spatial) return;
     if (spatial?.attenuation === 0) return;
     const level = clampNumber((options.gain ?? 1) * AUDIO_TUNING.footstepGain, 0, 1.5)
-      * (options.crouch ? 0.45 : options.sprint ? 1.05 : 0.75);
+      * (options.crouch ? 0.45 : options.sprint ? 1.05 : 0.75) * (1 - this.hushLevel);
+    if (level < 0.01) return;
     const d = clampNumber(Number.isFinite(options.delay) ? options.delay! : 0, 0, 2.9);
     if (role === 'entity') {
       this.playTone({ frequency: 52 * this.vary(0.08), duration: 0.22, gain: 0.15 * level, attack: 0.006, endFrequency: 38, spatial, delay: d });
@@ -995,7 +1020,7 @@ export class GameAudio {
     const bus = this.ambienceBus;
     if (!context || !bus || context.state === 'closed') return;
     const level = AUDIO_TUNING.ambienceLevel * (1 + AUDIO_TUNING.darkAmbienceBoost * (1 - this.lightBalance) - AUDIO_TUNING.darkAmbienceBoost * 0.5)
-      * (1 - AUDIO_TUNING.voiceDuck * this.voiceActivity);
+      * (1 - AUDIO_TUNING.voiceDuck * this.voiceActivity) * (1 - AUDIO_TUNING.hushDuck * this.hushLevel);
     try { bus.gain.setTargetAtTime(Math.max(0, level), context.currentTime, Math.max(0.01, seconds)); } catch { /* closing */ }
   }
 
@@ -1268,6 +1293,263 @@ export class GameAudio {
     this.playTone({ frequency, duration, gain, type });
   }
 
+  // ---------------------------------------------------------------------------
+  // Wave 3: Purge weapons, cling/pounce, tools, omens
+
+  /**
+   * One gunshot. Without `position` it is the listener's own (centred, full). Rifle, shotgun and
+   * pistol are distinct; within 30 m it is spatial with a short room tail, beyond that a muffled
+   * map-wide report with a long tail. Rapid fire is capped (`maxShotsPerWindow`) and degrades to a
+   * single layer when the voice pool is busy, so the limiter and the voice budget stay safe.
+   */
+  shot(kind: WeaponKind, position?: AudioPosition, listener?: AudioListenerPose): void {
+    if (!this.canPlay()) return;
+    const context = this.context!;
+    const now = context.currentTime;
+    const local = !position;
+    let recent = 0;
+    for (let i = 0; i < this.shotTimes.length; i++) if (now - this.shotTimes[i] < AUDIO_TUNING.shotWindow) recent++;
+    if (!local && recent >= AUDIO_TUNING.maxShotsPerWindow) return;
+    const pose = listener ?? this.listener;
+    let spatial: SpatialAudioMix | undefined;
+    let distant = false;
+    if (position) {
+      if (!pose || ![position.x, position.y, position.z].every(Number.isFinite)) return;
+      const d = Math.hypot(position.x - pose.position.x, position.y - pose.position.y, position.z - pose.position.z);
+      if (d > AUDIO_TUNING.shotDistantFrom) {
+        distant = true;
+        spatial = this.mapWideMix(position, pose, AUDIO_TUNING.shotDistantFloor, 0.9);
+        if (spatial) spatial.lowpass = 650;
+      } else spatial = calculateSpatialAudioMix(position, pose);
+      if (!spatial || spatial.attenuation === 0) return;
+    }
+    this.shotTimes[this.shotCursor] = now;
+    this.shotCursor = (this.shotCursor + 1) % this.shotTimes.length;
+    const lite = this.activeGraphs.size > MAX_VOICES - AUDIO_TUNING.shotVoiceReserve;
+    const v = this.vary(0.05);
+    const tail = now - this.lastShotTailAt > (kind === 'rifle' ? 0.2 : 0.05);
+    if (distant) {
+      this.playTone({ frequency: 58 * v, duration: 0.35, gain: kind === 'shotgun' ? 0.24 : 0.18, attack: 0.004, endFrequency: 36, spatial });
+      if (tail && !lite) {
+        this.lastShotTailAt = now;
+        this.playNoise({ duration: kind === 'shotgun' ? 1.8 : 1.3, gain: 0.07, center: 320, sweepTo: 160, filterType: 'lowpass', q: 0.6, attack: 0.03, delay: 0.05, spatial });
+      }
+      return;
+    }
+    if (kind === 'shotgun') {
+      this.playNoise({ duration: 0.1, gain: 0.26, center: 1700 * v, q: 0.5, attack: 0.002, spatial });
+      if (lite) return;
+      this.playTone({ frequency: 56 * v, duration: 0.34, gain: 0.3, attack: 0.003, endFrequency: 30, spatial });
+      this.playTone({ frequency: 120 * v, duration: 0.18, gain: 0.12, type: 'sawtooth', attack: 0.003, endFrequency: 45, spatial, lowpass: 1100 });
+      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 1.1, gain: 0.06, center: 700, sweepTo: 240, q: 0.6, attack: 0.02, delay: 0.04, spatial }); }
+      if (local) this.playNoise({ duration: 0.05, gain: 0.05, center: 2600, q: 3, attack: 0.003, delay: 0.42, spatial });
+    } else if (kind === 'pistol') {
+      this.playNoise({ duration: 0.05, gain: 0.18, center: 3400 * v, q: 0.8, attack: 0.002, spatial });
+      if (lite) return;
+      this.playTone({ frequency: 95 * v, duration: 0.09, gain: 0.14, attack: 0.003, endFrequency: 50, spatial });
+      this.playTone({ frequency: 240 * v, duration: 0.06, gain: 0.05, type: 'square', attack: 0.002, endFrequency: 110, spatial, lowpass: 2200 });
+      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.4, gain: 0.03, center: 1200, sweepTo: 500, q: 0.7, attack: 0.015, delay: 0.03, spatial }); }
+    } else {
+      this.playNoise({ duration: 0.06, gain: 0.2, center: 2600 * v, q: 0.6, attack: 0.002, spatial });
+      if (lite) return;
+      this.playTone({ frequency: 72 * v, duration: 0.13, gain: 0.18, attack: 0.003, endFrequency: 40, spatial });
+      this.playTone({ frequency: 150 * v, duration: 0.08, gain: 0.07, type: 'sawtooth', attack: 0.002, endFrequency: 60, spatial, lowpass: 1500 });
+      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.55, gain: 0.04, center: 900, sweepTo: 380, q: 0.6, attack: 0.02, delay: 0.03, spatial }); }
+    }
+  }
+
+  /** Number of shots started in the current rapid-fire window (diagnostics/tests). */
+  get recentShotCount(): number {
+    const now = this.context?.currentTime ?? 0;
+    let n = 0;
+    for (let i = 0; i < this.shotTimes.length; i++) if (now - this.shotTimes[i] < AUDIO_TUNING.shotWindow) n++;
+    return n;
+  }
+
+  /** Empty-magazine trigger click (local). */
+  dryFire(): void {
+    if (!this.canPlay()) return;
+    this.playNoise({ duration: 0.025, gain: 0.07, center: 3800, q: 2.5, attack: 0.002 });
+    this.playTone({ frequency: 1600, duration: 0.02, gain: 0.02, type: 'square', attack: 0.002, lowpass: 4000 });
+  }
+
+  /** Reload foley timed to the weapon's reload: mag out, mag in, slide/bolt (shotgun: shells, pump). */
+  reload(kind: WeaponKind, reloadMs = 2000, position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    const span = clampNumber(reloadMs / 1000, 0.6, 2.9);
+    const click = (delay: number, center: number, gain: number) => {
+      this.playNoise({ duration: 0.035, gain, center, q: 2.2, attack: 0.002, delay, spatial });
+      this.playTone({ frequency: center / 3, duration: 0.03, gain: gain * 0.35, type: 'square', attack: 0.002, delay, spatial, lowpass: 3000 });
+    };
+    if (kind === 'shotgun') {
+      for (let i = 0; i < 4; i++) click(0.25 + i * span * 0.17, 2200 * this.vary(0.08), 0.06);
+      click(span * 0.86, 1500, 0.08);
+      click(span * 0.93, 1900, 0.08);
+    } else {
+      click(0.12, 1800, 0.06);
+      this.playNoise({ duration: 0.12, gain: 0.025, center: 1200, q: 1.2, attack: 0.01, delay: 0.16, spatial });
+      click(span * 0.55, 2400, 0.075);
+      click(span * 0.82, kind === 'pistol' ? 3000 : 1600, 0.08);
+      click(span * 0.86, kind === 'pistol' ? 3400 : 2100, 0.06);
+    }
+  }
+
+  /** Weapon swap: cloth rustle and a latch. */
+  weaponSwap(): void {
+    if (!this.canPlay()) return;
+    this.playNoise({ duration: 0.16, gain: 0.03, center: 900, sweepTo: 1600, q: 0.9, attack: 0.02 });
+    this.playNoise({ duration: 0.03, gain: 0.05, center: 2800, q: 2, attack: 0.002, delay: 0.17 });
+  }
+
+  /** Unseen pounce: a tearing screech at launch. */
+  pounce(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playTone({ frequency: 920 * this.vary(0.06), duration: 0.5, gain: 0.1, type: 'sawtooth', attack: 0.015, endFrequency: 300, spatial, lowpass: 3200 });
+    this.playTone({ frequency: 980, duration: 0.42, gain: 0.06, type: 'sawtooth', attack: 0.02, endFrequency: 340, spatial, lowpass: 2600 });
+    this.playNoise({ duration: 0.45, gain: 0.08, center: 3200, sweepTo: 900, q: 1.6, attack: 0.01, spatial });
+  }
+
+  /** Pounce landing (and the knockdown it causes): a heavy body thud. */
+  pounceLand(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playTone({ frequency: 74, duration: 0.3, gain: 0.26, attack: 0.003, endFrequency: 34, spatial });
+    this.playNoise({ duration: 0.14, gain: 0.08, center: 420, q: 0.8, attack: 0.003, spatial });
+    this.playNoise({ duration: 0.3, gain: 0.03, center: 1600, sweepTo: 700, q: 1, attack: 0.01, delay: 0.05, spatial });
+  }
+
+  /** The Unseen grips a wall: claws on plaster and a little falling grit. */
+  clingScrape(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playNoise({ duration: 0.32, gain: 0.06, center: 2100, sweepTo: 800, q: 3, attack: 0.01, spatial });
+    for (const d of [0.02, 0.09, 0.15]) this.playNoise({ duration: 0.03, gain: 0.04, center: 3600 * this.vary(0.15), q: 3, attack: 0.002, delay: d, spatial });
+    this.playNoise({ duration: 0.6, gain: 0.015, center: 5200, q: 1.5, attack: 0.05, delay: 0.2, spatial });
+  }
+
+  /** Instant camera: shutter clack, the flash pop and the capacitor's recharge whine. */
+  cameraFlash(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playNoise({ duration: 0.02, gain: 0.09, center: 5200, q: 2, attack: 0.001, spatial });
+    this.playNoise({ duration: 0.03, gain: 0.07, center: 3000, q: 2, attack: 0.001, delay: 0.06, spatial });
+    this.playNoise({ duration: 0.06, gain: 0.08, center: 1400, q: 0.7, attack: 0.002, delay: 0.01, spatial });
+    this.playTone({ frequency: 1700, duration: 1.3, gain: 0.022, attack: 0.25, endFrequency: 5400, delay: 0.15, spatial });
+  }
+
+  /** Scanner sweep: rising chirp, then 3/2/1 return beeps for a near/mid/far contact (none: a dull blip). */
+  scanner(band?: ScanBand): void {
+    if (!this.canPlay()) return;
+    this.playTone({ frequency: 900, duration: 0.22, gain: 0.05, type: 'triangle', attack: 0.01, endFrequency: 2400 });
+    const beeps = band === 'near' ? 3 : band === 'mid' ? 2 : band === 'far' ? 1 : 0;
+    if (!beeps) { this.playTone({ frequency: 420, duration: 0.18, gain: 0.05, attack: 0.01, delay: 0.3 }); return; }
+    const f = band === 'near' ? 2100 : band === 'mid' ? 1650 : 1250;
+    for (let i = 0; i < beeps; i++) this.playTone({ frequency: f, duration: 0.07, gain: 0.07, type: 'square', attack: 0.003, delay: 0.3 + i * 0.12, lowpass: 5000 });
+  }
+
+  /** Med kit: zip, a spray hiss and a soft relief tone. */
+  medkit(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playNoise({ duration: 0.3, gain: 0.05, center: 2600, sweepTo: 4200, q: 2, attack: 0.01, spatial });
+    this.playNoise({ duration: 0.45, gain: 0.035, center: 6000, q: 0.8, attack: 0.03, delay: 0.35, spatial });
+    this.playTone({ frequency: 392, duration: 0.9, gain: 0.04, attack: 0.15, delay: 0.5, spatial });
+  }
+
+  /** Spare battery: a snap-in click and the torch filament warming up. */
+  batterySwap(): void {
+    if (!this.canPlay()) return;
+    this.playNoise({ duration: 0.03, gain: 0.07, center: 2600, q: 2, attack: 0.002 });
+    this.playTone({ frequency: 100, duration: 0.5, gain: 0.03, type: 'sawtooth', attack: 0.2, delay: 0.08, lowpass: 900 });
+  }
+
+  /** Feeding completed: wet, restrained, low. */
+  feed(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    for (const [d, c] of [[0, 260], [0.32, 340], [0.7, 220]] as const) {
+      this.playNoise({ duration: 0.2, gain: 0.05, center: c, q: 3, filterType: 'lowpass', attack: 0.02, delay: d, spatial });
+    }
+    this.playTone({ frequency: 62, duration: 0.8, gain: 0.07, attack: 0.05, endFrequency: 44, spatial });
+  }
+
+  /** The Unseen dies (Purge): a long falling wail heard across the map, over a sub drop. */
+  deathWail(position?: AudioPosition, listener?: AudioListenerPose): void {
+    if (!this.canPlay()) return;
+    const pose = listener ?? this.listener;
+    const spatial = position && pose ? this.mapWideMix(position, pose, AUDIO_TUNING.wailFloor, 1) : undefined;
+    this.playTone({ frequency: 720, duration: 2.8, gain: 0.13, type: 'sawtooth', attack: 0.05, endFrequency: 170, spatial, lowpass: 2600 });
+    this.playTone({ frequency: 765, duration: 2.6, gain: 0.08, type: 'sawtooth', attack: 0.08, endFrequency: 150, spatial, lowpass: 2200 });
+    this.playNoise({ duration: 2.4, gain: 0.07, center: 4200, sweepTo: 300, q: 1.2, attack: 0.04, spatial });
+    this.playTone({ frequency: 62, duration: 3.2, gain: 0.2, attack: 0.1, endFrequency: 28, spatial });
+  }
+
+  /** A deep bell toll (Bell omen), heard map-wide from its position. */
+  bell(position?: AudioPosition, listener?: AudioListenerPose): void {
+    if (!this.canPlay()) return;
+    const pose = listener ?? this.listener;
+    const spatial = position && pose ? this.mapWideMix(position, pose, AUDIO_TUNING.bellFloor, 1) : undefined;
+    const f0 = 98;
+    for (const [ratio, gain, length] of [[0.5, 0.1, 4], [1, 0.12, 3.8], [1.19, 0.06, 3], [1.5, 0.05, 2.6], [2, 0.05, 2.2], [2.74, 0.03, 1.6], [3.01, 0.02, 1.2]] as const) {
+      this.playTone({ frequency: f0 * ratio, duration: length, gain, attack: 0.004, spatial, lowpass: 3000 });
+    }
+    this.playNoise({ duration: 0.08, gain: 0.07, center: 1200, q: 1.2, attack: 0.002, spatial });
+  }
+
+  /** Omen stinger as the omen begins (non-spatial; the banner shows at the same time). */
+  omen(kind: OmenKind): void {
+    if (!this.canPlay()) return;
+    // Shared: a low, held swell under a dissonant pair.
+    this.playTone({ frequency: 49, duration: 2.6, gain: 0.14, attack: 0.5, endFrequency: 46 });
+    this.playTone({ frequency: 233, duration: 2.2, gain: 0.03, type: 'triangle', attack: 0.6 });
+    this.playTone({ frequency: 247, duration: 2.2, gain: 0.025, type: 'triangle', attack: 0.6 });
+    if (kind === 'flicker') {
+      for (let i = 0; i < 6; i++) this.playNoise({ duration: 0.04, gain: 0.06, center: 4200 * this.vary(0.25), q: 1.5, attack: 0.002, delay: 0.1 + i * 0.09 * this.vary(0.4) });
+      this.playTone({ frequency: 120, duration: 0.9, gain: 0.04, type: 'square', attack: 0.01, lowpass: 1600 });
+    } else if (kind === 'bloodMoon') {
+      for (const f of [110, 130.8, 164.8]) this.playTone({ frequency: f, duration: 3.2, gain: 0.04, type: 'sawtooth', attack: 0.8, lowpass: 700 });
+    } else if (kind === 'coldWind') {
+      this.playNoise({ duration: 2.4, gain: 0.08, center: 500, sweepTo: 1800, q: 1.4, attack: 0.6 });
+    } else if (kind === 'hush') {
+      this.playNoise({ duration: 1.8, gain: 0.05, center: 2400, sweepTo: 300, q: 0.8, attack: 1.2 });
+    }
+  }
+
+  /**
+   * Active omen state, called every frame (undefined clears). `level` 0..1 is the omen's envelope.
+   * Hush ducks the ambience and mutes footsteps; Cold Wind adds a gusting wind layer.
+   */
+  setOmen(kind: OmenKind | undefined, level = 1): void {
+    const l = kind && Number.isFinite(level) ? clampNumber(level, 0, 1) : 0;
+    this.omenKind = l > 0 ? kind : undefined;
+    const hush = this.omenKind === 'hush' ? l : 0;
+    if (Math.abs(hush - this.hushLevel) >= 0.02 || (hush === 0 && this.hushLevel !== 0)) {
+      this.hushLevel = hush;
+      this.applyAmbienceLevel(0.4);
+    }
+    this.setLayerTarget('wind', this.omenKind === 'coldWind' ? l : 0, 'wind', 1, 0);
+  }
+
+  /** Current hush level (diagnostics/tests). */
+  get hushAmount(): number { return this.hushLevel; }
+
+  /** Tool use cue for tools without a richer event (camera/scanner use their own). */
+  tool(kind: ToolKind, position?: AudioPosition): void {
+    if (kind === 'medkit') this.medkit(position);
+    else if (kind === 'battery') { if (!position) this.batterySwap(); }
+    else if (kind === 'scanner') { if (!position) this.scanner(undefined); }
+    else this.cameraFlash(position);
+  }
+
   /** Stop ambience, disconnect all active nodes, and close the context. */
   dispose(): void {
     if (this.disposed) return;
@@ -1375,8 +1657,9 @@ export class GameAudio {
         : kind === 'hunger' ? AUDIO_TUNING.hungerGain : kind === 'focus' ? AUDIO_TUNING.focusGain
         : kind === 'pain' ? AUDIO_TUNING.painGain : kind === 'warmth' ? AUDIO_TUNING.warmthGain
         : kind === 'bindingHour' ? AUDIO_TUNING.bindingHourGain : kind === 'longDark' ? AUDIO_TUNING.longDarkGain
-        : kind === 'presence' ? AUDIO_TUNING.presenceGain : AUDIO_TUNING.exposedGain;
-      graph = { kind, variant, output, nodes, sources, pitched: [], maxGain };
+        : kind === 'presence' ? AUDIO_TUNING.presenceGain : kind === 'wind' ? AUDIO_TUNING.windGain : AUDIO_TUNING.exposedGain;
+      const layerGain = kind === 'channel' && variant === 'feed' ? AUDIO_TUNING.feedChannelGain : maxGain;
+      graph = { kind, variant, output, nodes, sources, pitched: [], maxGain: layerGain };
       const layer = graph;
       const gainNode = (value: number, destination: AudioNode): GainNode => {
         const g = context.createGain(); g.gain.value = value; g.connect(destination); nodes.push(g); return g;
@@ -1396,7 +1679,34 @@ export class GameAudio {
         nodes.push(o, g); sources.push(o);
       };
 
-      if (kind === 'channel' && variant === 'snuff') {
+      if (kind === 'channel' && variant === 'feed') {
+        // Feeding: a slow, wet, low gurgle (restrained) over a sub pulse.
+        const buffer = this.getNoiseBuffer();
+        if (!buffer) throw new Error('no noise');
+        const wet = gainNode(0.8, output);
+        const gurgle = filter('lowpass', 320, 6, wet);
+        layer.pitched.push({ param: gurgle.frequency, base: 320 });
+        const s = context.createBufferSource(); s.buffer = buffer; s.loop = true; s.connect(gurgle);
+        nodes.push(s); sources.push(s);
+        lfo(2.7, 0.5, wet.gain);
+        osc('sine', 46, 0.5, output, false);
+      } else if (kind === 'wind') {
+        // Cold Wind omen: gusting band-passed noise with a thin whistle on top.
+        const buffer = this.getNoiseBuffer();
+        if (!buffer) throw new Error('no noise');
+        const gust = gainNode(0.6, output);
+        const band = filter('bandpass', 700, 0.8, gust);
+        const s = context.createBufferSource(); s.buffer = buffer; s.loop = true; s.connect(band);
+        nodes.push(s); sources.push(s);
+        lfo(0.13, 0.45, gust.gain);
+        lfo(0.07, 420, band.frequency);
+        const whistle = gainNode(0.18, output);
+        const thin = filter('bandpass', 2300, 14, whistle);
+        const s2 = context.createBufferSource(); s2.buffer = buffer; s2.loop = true; s2.connect(thin);
+        nodes.push(s2); sources.push(s2);
+        lfo(0.21, 600, thin.frequency);
+        lfo(0.17, 0.16, whistle.gain);
+      } else if (kind === 'channel' && variant === 'snuff') {
         // Entity snuffing a ward: a choking, falling breath over a low saw.
         const buffer = this.getNoiseBuffer();
         if (!buffer) throw new Error('no noise');

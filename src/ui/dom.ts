@@ -79,3 +79,22 @@ export function installHudHotkeys(isPlaying:()=>boolean) {
     }
   });
 }
+
+export type LoadoutChoice = { tool?: import('../../shared/wave3').ToolKind; primary?: import('../../shared/wave3').PrimaryWeapon };
+
+/**
+ * Wires the lobby loadout cards from `renderLoadoutMarkup`. Clicking a card marks it pressed at
+ * once (the server echo re-renders the roster) and calls `onChange` with the message fields for
+ * `{type:'setLoadout', ...choice}`.
+ */
+export function bindLoadout(container:ParentNode,onChange:(choice:LoadoutChoice)=>void) {
+  const cards=[...container.querySelectorAll<HTMLButtonElement>('button[data-loadout]')];
+  for(const card of cards){
+    card.addEventListener('click',()=>{
+      const kind=card.dataset.loadout as 'tool'|'primary';
+      const value=card.dataset.value!;
+      for(const other of cards)if(other.dataset.loadout===kind)other.setAttribute('aria-pressed',String(other===card));
+      onChange(kind==='tool'?{tool:value as LoadoutChoice['tool']}:{primary:value as LoadoutChoice['primary']});
+    });
+  }
+}

@@ -3,6 +3,7 @@ import { facilityMap } from '../shared/maps/facility';
 import { hollowLaneMap } from '../shared/maps/hollow-lane';
 import { ashgroveManorMap } from '../shared/maps/ashgrove-manor';
 import { isWallLike, layoutPoint, scaleMap } from '../shared/maps/scale';
+import { mirrorWallFace } from '../src/visual/wave3Math';
 import { AUTHORED_PROPS } from '../shared/maps/props';
 import type { GrayboxMap, MapCollision } from '../shared/maps/types';
 import type { MapId } from '../shared/maps/registry';
@@ -84,6 +85,17 @@ describe.each(authored.map(([id, original]) => ({ id, original })))('$id spread 
     for (const [x, , z, kind] of AUTHORED_PROPS[id]) {
       const inside = map.collisions.some(c => x * S > c.minX && x * S < c.maxX && z * S > c.minZ && z * S < c.maxZ);
       expect(inside, `${kind} at ${x},${z}`).toBe(false);
+    }
+  });
+
+  it('keeps every mirror on a wall face of the spread layout', () => {
+    expect(map.mirrors?.length ?? 0).toBe(original.mirrors?.length ?? 0);
+    for (const mirror of map.mirrors ?? []) {
+      expect(mirrorWallFace(map.collisions, mirror), mirror.id).toBeDefined();
+      const authored = original.mirrors!.find(m => m.id === mirror.id)!;
+      expect(mirror.width).toBeCloseTo(authored.width * S, 6);
+      expect(mirror.position.y).toBe(authored.position.y);
+      expect(mirror.height).toBe(authored.height);
     }
   });
 

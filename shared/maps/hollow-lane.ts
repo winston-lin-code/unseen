@@ -351,6 +351,11 @@ export const hollowLaneMap: GrayboxMap = {
     { id: 'ward-backyards', label: 'Backyards', position: { x: -4, y: 0, z: -19 } },
     { id: 'ward-tool-shed', label: 'Tool Shed', position: { x: 27.2, y: 0, z: -14.5 } },
   ],
+  // Glass faces the room (east = +x, north = +z, like wall signs). Client-only: shows the Unseen.
+  mirrors: [
+    { id: 'mirror-no7-hall', position: { x: -26.295, y: 1.7, z: -13 }, facing: 'east', width: 0.9, height: 1.4 },
+    { id: 'mirror-no9-bedroom', position: { x: 12.6, y: 1.6, z: -16.795 }, facing: 'north', width: 0.9, height: 1.5 },
+  ],
   atmosphere: {
     mood: 'A moonlit dead-end street where one sodium lamp works, backyards are black, and the ravine breathes mist.',
     fogColor: 0x111c2a,

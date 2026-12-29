@@ -287,6 +287,12 @@ export const ashgroveManorMap: GrayboxMap = {
     { id: 'ward-entrance-hall', label: 'Entrance Hall', position: { x: -2.5, y: 0, z: 14 } },
     { id: 'ward-billiard-room', label: 'Billiard Room', position: { x: 11, y: 0, z: 3.5 } },
   ],
+  // Glass faces the room (north = +z, south = -z, like wall signs). Client-only: shows the Unseen.
+  mirrors: [
+    { id: 'mirror-ballroom', position: { x: 0, y: 1.8, z: -8.795 }, facing: 'north', width: 1.6, height: 2.1 },
+    { id: 'mirror-entrance-hall', position: { x: -5.2, y: 1.6, z: 16.395 }, facing: 'south', width: 1.1, height: 1.7 },
+    { id: 'mirror-long-gallery', position: { x: 7.5, y: 1.65, z: 19.795 }, facing: 'south', width: 1.1, height: 1.7 },
+  ],
   atmosphere: {
     mood: 'A sealed, rotting manor: warm candle pools, a moonlit glasshouse, and black service corridors between them.',
     fogColor: 0x1d1b1a,

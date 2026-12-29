@@ -1,6 +1,8 @@
 import type { ClientVoiceMessage, ServerVoiceMessage, VoiceSnapshotFields } from './voiceProtocol.js';
+import type { ClingState, OmenState, PhotoEvent, PounceState, PrimaryWeapon, RoundReel, ScanBand, ToolKind, WeaponKind, WeaponState } from './wave3.js';
 export type Role = 'human' | 'entity';
-export type Mode = 'hunt' | 'sandbox';
+/** purge: soldiers with guns vs a killable Unseen (see shared/wave3.ts). */
+export type Mode = 'hunt' | 'sandbox' | 'purge';
 export type RoomPhase = 'lobby' | 'playing';
 export type MapId = 'research-facility' | 'hollow-lane' | 'ashgrove-manor';
 
@@ -46,9 +48,25 @@ export interface PlayerState {
   echo?: boolean;
   /** Human is carrying a ward flame (lantern): a visible beacon that kindles unlit wards. */
   lantern?: boolean;
+  // ---- Wave 3 (shared/wave3.ts) ----
+  /** Lobby choice (Hunt humans). Server-validated. */
+  tool?: ToolKind;
+  toolCharges?: number;
+  /** Lobby choice (Purge soldiers). */
+  primary?: PrimaryWeapon;
+  /** Purge soldiers only. */
+  weapon?: WeaponState;
+  /** Purge entity: max health at round start (health is the usual field). */
+  maxHealth?: number;
+  /** Entity attached to a wall. Position y is CLING_HEIGHT while set. */
+  cling?: ClingState;
+  /** Entity mid-pounce. */
+  pounce?: PounceState;
+  /** Human knocked down by a pounce until this time (no movement). */
+  knockedUntil?: number;
 }
-export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping';
-export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'; targetId: string; startedAt: number; endsAt: number }
+export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping'|'cling'|'pounce'|'tool'|'reload'|'swap';
+export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'|'feed'; targetId: string; startedAt: number; endsAt: number }
 /** `region` is the radius (m) of the ward's light region: lit regions recharge flashlights and weaken veil regen. */
 export interface WardState {
   id: string; label: string; position: Vec3; lit: boolean;
@@ -71,7 +89,7 @@ export interface PropState {
   velocity: Vec3;
   carrierId?: string;
 }
-export interface NoiseState { id: string; position: Vec3; kind: 'whisper' | 'footsteps' | 'disturb' | 'decoy' | 'ward'; expiresAt: number }
+export interface NoiseState { id: string; position: Vec3; kind: 'whisper' | 'footsteps' | 'disturb' | 'decoy' | 'ward' | 'gunfire' | 'bell' | 'voice'; expiresAt: number; /** Who made it, when known (sound-sight colouring). */ sourceId?: string }
 export interface RoomSnapshot {
   roomCode: string;
   mode: Mode;
@@ -104,6 +122,10 @@ export interface RoomSnapshot {
   longDarkEndsAt?: number;
   /** Dropped lanterns waiting to be picked up (or snuffed by the Unseen). */
   lanterns?: DroppedLanternState[];
+  /** Active omen, if any. */
+  omen?: OmenState;
+  /** Server time the next omen starts (display only; absent outside rounds). */
+  nextOmenAt?: number;
 }
 
 export interface InputIntent {
@@ -116,6 +138,8 @@ export interface InputIntent {
   yaw: number;
   /** Human focus beam held (right mouse). Anything but `true` is treated as false. */
   focus?: boolean;
+  /** Camera pitch (radians, up positive, clamped to ±1.45). Used for hitscan and camera aim. */
+  pitch?: number;
 }
 export type ClientMessage =
   | { type: 'join'; name: string; roomCode?: string }
@@ -131,13 +155,26 @@ export type ClientMessage =
   | { type: 'interact'; action: 'grab'|'drop'|'throw'|'use'; propId?: string }
   | { type: 'ability'; ability: AbilityName }
   | { type: 'chat'; text: string }
+  /** Lobby loadout (any player, own choice only). */
+  | { type: 'setLoadout'; tool?: ToolKind; primary?: PrimaryWeapon }
+  /** Purge: one trigger pull. `viewTime` = the server time the client was rendering (for lag compensation). */
+  | { type: 'fire'; yaw: number; pitch: number; viewTime: number; weapon: WeaponKind }
   | ClientVoiceMessage;
 
 export type ServerMessage =
   | { type: 'welcome'; id: string }
   | { type: 'snapshot'; snapshot: RoomSnapshot }
   | { type: 'chat'; id: string; name: string; text: string }
-  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3 }
+  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
+      /** 'shot': shooter, muzzle and impact points, whether the Unseen was hit (and damage). */
+      shot?: { by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number };
+      /** 'scan' (scanner tool): private to the scanner's owner. */
+      band?: ScanBand;
+      targetId?: string }
+  /** Instant camera shot, broadcast to the room. */
+  | { type: 'photo'; photo: PhotoEvent }
+  /** Sent once at round end to every player in the room. */
+  | { type: 'reel'; reel: RoundReel }
   | { type: 'error'; text: string }
   | ServerVoiceMessage;
 

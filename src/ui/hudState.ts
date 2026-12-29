@@ -1,6 +1,7 @@
 // Pure HUD decisions for the ward / revive / battery / hunger / cooldown features.
 // No DOM here: everything is unit-testable and safe when the server has not shipped a field yet.
-import type { AbilityName, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
+import type { AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
+import { OMEN_COPY, TOOL_CHARGES, WEAPONS, type OmenKind, type OmenState, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
 import { classifyRoundResult, type RoundWinner } from '../clientInput';
 
 export const REVIVE_RANGE = 2;
@@ -212,6 +213,7 @@ export function channelLabel(local: PlayerState, snapshot: Pick<RoomSnapshot, 'p
     const ward = snapshot.wards?.find((w) => w.id === channel.targetId);
     return `Placing the flame${ward ? ` at ${ward.label}` : ''}…`;
   }
+  if (channel.kind === 'feed') return `Feeding${target ? ` on ${target.name}` : ''}… keep holding E`;
   if ((channel.kind as string) === 'snuff') {
     const ward = snapshot.wards?.find((w) => w.id === channel.targetId);
     return `Snuffing ward${ward ? ` ${ward.label}` : ''}… stay close`;
@@ -226,7 +228,7 @@ export function findReviver(players: PlayerState[], playerId: string): PlayerSta
 
 /** A downed human can be revived when the server tracks downs and another human is still up. */
 export function isRevivable(local: PlayerState, snapshot: Pick<RoomSnapshot, 'mode' | 'players'>): boolean {
-  if (local.alive || local.role !== 'human' || snapshot.mode !== 'hunt' || local.downedAt === undefined) return false;
+  if (local.alive || local.role !== 'human' || snapshot.mode === 'sandbox' || local.downedAt === undefined) return false;
   return snapshot.players.some((p) => p.id !== local.id && p.role === 'human' && p.alive);
 }
 
@@ -269,20 +271,22 @@ export type InteractionPrompt =
   | { kind: 'pickup'; lanternId: string }
   | { kind: 'snuffLantern'; lanternId: string }
   | { kind: 'needFlame'; wardId: string; label: string }
-  | { kind: 'grab'; propId: string; item: PropState['kind'] };
+  | { kind: 'grab'; propId: string; item: PropState['kind'] }
+  /** Purge: the Unseen over a downed soldier (hold E). */
+  | { kind: 'feed'; targetId: string; name: string };
 
 /**
  * Mirrors the server's E priority. Humans: drop > bind (unveiled / Binding Hour) > revive > kindle ward > grab.
  * The Unseen: drop > snuff a lit ward > grab. Echoes and the downed get no prompt.
  */
-export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'props' | 'wards'>, localId: string, serverNow = Date.now()): InteractionPrompt {
+export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'props' | 'wards'> & { mode?: Mode }, localId: string, serverNow = Date.now()): InteractionPrompt {
   const carrying = snapshot.props.find((prop) => prop.carrierId === localId);
   if (!local.alive || isEcho(local)) return { kind: 'none' };
   if (carrying) return { kind: 'drop', item: carrying.kind };
   if (local.channel) return { kind: 'none' };
   if (local.role === 'human') {
     const binding = isBindingHour(snapshot, serverNow);
-    const entity = snapshot.players.find((p) => p.role === 'entity' && (binding || isUnveiled(p, serverNow)));
+    const entity = snapshot.mode === 'purge' ? undefined : snapshot.players.find((p) => p.role === 'entity' && (binding || isUnveiled(p, serverNow)));
     if (entity && dist2d(entity.position, local.position) <= BIND_RANGE) return { kind: 'bind', targetId: entity.id };
     let best: PlayerState | undefined;
     let bestDistance = REVIVE_RANGE;
@@ -319,6 +323,16 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
       if (ward) return { kind: 'ward', wardId: ward.id, label: ward.label };
     }
   } else {
+    if (snapshot.mode === 'purge') {
+      let prey: PlayerState | undefined;
+      let preyDistance = REVIVE_RANGE;
+      for (const p of snapshot.players) {
+        if (p.role !== 'human' || p.alive || p.downedAt === undefined) continue;
+        const d = dist2d(p.position, local.position);
+        if (d <= preyDistance) { preyDistance = d; prey = p; }
+      }
+      if (prey) return { kind: 'feed', targetId: prey.id, name: prey.name };
+    }
     const lantern = nearestLantern(snapshot, local);
     if (lantern) return { kind: 'snuffLantern', lanternId: lantern.id };
     let ward: WardState | undefined;
@@ -352,9 +366,178 @@ function nearestLantern(snapshot: object, local: PlayerState): DroppedLantern | 
 }
 
 /** Keycap ability for each HUD key (E and other non-ability keys are absent). */
-export function abilityForKey(role: PlayerState['role'], key: string): AbilityName | undefined {
+export function abilityForKey(role: PlayerState['role'], key: string, mode?: Mode): AbilityName | undefined {
   const map: Record<string, AbilityName> = role === 'entity'
-    ? { '1': 'attack', '2': 'whisper', '3': 'disturb', F: 'blackout', Q: 'decoy', R: 'reveal' }
-    : { R: 'flare', F: 'flashlight', Q: 'motion' };
+    ? { '1': 'attack', '2': 'whisper', '3': 'disturb', F: 'blackout', Q: 'decoy', R: 'reveal', Space: 'cling' }
+    : mode === 'purge'
+      ? { R: 'reload', Q: 'swap', F: 'flashlight' }
+      : { R: 'flare', F: 'flashlight', Q: 'motion', G: 'tool' };
   return map[key];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wave 3: tools, weapons (Purge), omens, cling / pounce, photos. All pure and null-safe.
+
+export const isPurge = (mode: Mode | undefined) => mode === 'purge';
+
+/** Side names: humans are Soldiers in Purge. */
+export function roleDisplayName(role: PlayerState['role'], mode?: Mode): string {
+  if (role === 'entity') return 'The Unseen';
+  return mode === 'purge' ? 'Soldier' : 'Human';
+}
+
+export const TOOL_COPY: Record<ToolKind, { name: string; key: string; charges: string; line: string }> = {
+  camera: { name: 'Instant camera', key: 'Camera', charges: `${TOOL_CHARGES.camera} shots · +1 every 45 s`, line: 'Flash a photo. If the Unseen is in frame, everyone sees it and its veil burns.' },
+  scanner: { name: 'Scanner', key: 'Scan+', charges: `${TOOL_CHARGES.scanner} scans`, line: 'Direction and distance (near / mid / far) to the Unseen. Works in blackouts.' },
+  medkit: { name: 'Med kit', key: 'Medkit', charges: `${TOOL_CHARGES.medkit} use`, line: 'Heal 50 — yourself, or a downed friend within reach (revives them).' },
+  battery: { name: 'Spare battery', key: 'Battery', charges: `${TOOL_CHARGES.battery} use`, line: 'Refills your flashlight; your next lantern burns 20 s longer.' },
+};
+
+const reserveText = (n: number) => (Number.isFinite(n) ? String(n) : 'unlimited');
+export const WEAPON_COPY: Record<WeaponKind, { name: string; mag: string; line: string }> = {
+  rifle: { name: 'Rifle', mag: `${WEAPONS.rifle.magazine}-round mag · ${reserveText(WEAPONS.rifle.reserve)} spare`, line: 'Fast and accurate at range. Keep up steady pressure.' },
+  shotgun: { name: 'Shotgun', mag: `${WEAPONS.shotgun.magazine} shells · ${reserveText(WEAPONS.shotgun.reserve)} spare`, line: `${WEAPONS.shotgun.pellets} pellets. Brutal up close, weak past ${WEAPONS.shotgun.range} m.` },
+  pistol: { name: 'Pistol', mag: `${WEAPONS.pistol.magazine}-round mag · unlimited`, line: 'Always carried. Q swaps to it.' },
+};
+
+/** Loadout label for the roster ("Camera", "Shotgun"), or '' for the Unseen / unknown. */
+export function loadoutLabel(p: Pick<PlayerState, 'role' | 'tool' | 'primary'>, mode: Mode): string {
+  if (p.role !== 'human') return '';
+  if (mode === 'purge') return WEAPON_COPY[p.primary ?? 'rifle']?.name ?? '';
+  return p.tool ? TOOL_COPY[p.tool]?.name ?? '' : '';
+}
+
+export type AmmoState = 'ok' | 'low' | 'empty' | 'dry';
+export interface AmmoView {
+  weapon: WeaponKind;
+  name: string;
+  mag: number;
+  magSize: number;
+  /** null = unlimited (pistol; JSON turns Infinity into null). */
+  reserve: number | null;
+  reloading: boolean;
+  /** 0..1 while reloading. */
+  reloadProgress: number;
+  state: AmmoState;
+  /** Short call to action under the counter ('' when none). */
+  hint: string;
+  /** What Q swaps to. */
+  swapTo: WeaponKind;
+}
+
+/** Purge soldier ammo counter. Undefined for anyone without a weapon. */
+export function resolveAmmoView(local: PlayerState | undefined, serverNow: number): AmmoView | undefined {
+  const w = local?.weapon;
+  if (!w) return undefined;
+  const weapon: WeaponKind = WEAPONS[w.equipped] ? w.equipped : w.primary;
+  const spec = WEAPONS[weapon];
+  const ammo = w.ammo?.[weapon];
+  const mag = Math.max(0, Math.round(ammo?.mag ?? 0));
+  const rawReserve = ammo?.reserve as number | null | undefined;
+  // Infinity (pistol) arrives as null over JSON.
+  const reserve = weapon === 'pistol' || rawReserve === null || rawReserve === Infinity ? null : Math.max(0, Math.round(Number(rawReserve) || 0));
+  const reloading = (w.reloadUntil ?? 0) > serverNow;
+  const reloadProgress = reloading ? Math.max(0, Math.min(1, 1 - (w.reloadUntil! - serverNow) / spec.reloadMs)) : 0;
+  const hasReserve = reserve === null || reserve > 0;
+  const state: AmmoState = mag === 0 ? (hasReserve ? 'empty' : 'dry') : mag <= Math.max(1, Math.floor(spec.magazine * 0.25)) ? 'low' : 'ok';
+  const swapTo: WeaponKind = weapon === 'pistol' ? w.primary : 'pistol';
+  let hint = '';
+  if (reloading) hint = 'Reloading…';
+  else if (state === 'empty') hint = 'EMPTY · R to reload';
+  else if (state === 'dry') hint = `OUT OF AMMO · Q ${WEAPON_COPY[swapTo].name}`;
+  else if (state === 'low' && hasReserve) hint = 'Low · R to reload';
+  return { weapon, name: WEAPON_COPY[weapon].name, mag, magSize: spec.magazine, reserve, reloading, reloadProgress, state, hint, swapTo };
+}
+
+export function formatAmmo(view: Pick<AmmoView, 'mag' | 'reserve'>): string {
+  return `${view.mag} / ${view.reserve === null ? '∞' : view.reserve}`;
+}
+
+export interface BossView { health: number; max: number; fraction: number; self: boolean; label: string; critical: boolean }
+
+/** Purge: the Unseen's health, the objective for everyone. */
+export function resolveBossView(snapshot: Pick<RoomSnapshot, 'mode' | 'players'>, localId: string): BossView | undefined {
+  if (snapshot.mode !== 'purge') return undefined;
+  const entity = snapshot.players.find((p) => p.role === 'entity');
+  if (!entity) return undefined;
+  const max = Math.max(1, entity.maxHealth ?? entity.health ?? 1);
+  const health = Math.max(0, Math.min(max, entity.health));
+  const fraction = health / max;
+  const self = entity.id === localId;
+  return { health, max, fraction, self, label: self ? 'Your body' : 'The Unseen', critical: fraction <= 0.25 };
+}
+
+/** Purge: soldiers still on their feet. */
+export function soldiersStanding(snapshot: Pick<RoomSnapshot, 'players'>): { standing: number; total: number } {
+  const humans = snapshot.players.filter((p) => p.role === 'human');
+  return { standing: humans.filter((p) => p.alive).length, total: humans.length };
+}
+
+export interface ToolView { tool: ToolKind; name: string; key: string; charges: number; max: number; empty: boolean }
+
+/** Hunt / Sandbox human tool (G). */
+export function resolveToolView(local: PlayerState | undefined, mode: Mode): ToolView | undefined {
+  if (!local || local.role !== 'human' || mode === 'purge' || !local.tool || !TOOL_COPY[local.tool]) return undefined;
+  const max = TOOL_CHARGES[local.tool];
+  const charges = Math.max(0, Math.round(local.toolCharges ?? max));
+  return { tool: local.tool, name: TOOL_COPY[local.tool].name, key: TOOL_COPY[local.tool].key, charges, max, empty: charges <= 0 };
+}
+
+const BAND_TEXT: Record<ScanBand, string> = { near: 'near', mid: 'mid-range', far: 'far' };
+const BEARING_SHORT: Record<MotionBearing, string> = { ahead: 'ahead', left: 'left', right: 'right', behind: 'behind' };
+
+/** Scanner result toast: "Movement · left · near". */
+export function resolveScanToast(bearing: MotionBearing | undefined, band: ScanBand | undefined, text = ''): MotionToast & { band?: ScanBand } {
+  if (!bearing && !band) {
+    if (/nothing|clear|no movement/i.test(text)) return { arrow: '○', text: 'Scanner · nothing moving', clear: true };
+    return { arrow: '•', text: text.trim() || 'Scanner · no reading', clear: false };
+  }
+  const parts = ['Movement'];
+  if (bearing) parts.push(BEARING_SHORT[bearing] ?? bearing);
+  if (band) parts.push(BAND_TEXT[band] ?? band);
+  return { arrow: bearing ? bearingArrow(bearing) : '•', text: parts.join(' · '), clear: false, band };
+}
+
+export interface ClingView { clinging: boolean; remainingMs: number; text: string }
+
+export function resolveClingView(local: PlayerState | undefined, serverNow: number): ClingView {
+  const cling = local?.role === 'entity' ? local.cling : undefined;
+  if (!cling || !local?.alive) return { clinging: false, remainingMs: 0, text: '' };
+  const remainingMs = Math.max(0, cling.until - serverNow);
+  return { clinging: true, remainingMs, text: `Clinging · ${Math.ceil(remainingMs / 1000)} s · Click pounce · Space let go` };
+}
+
+export interface OmenView { kind: OmenKind; title: string; line: string; remainingMs: number; chip: string; key: string }
+
+export const OMEN_BANNER_MS = 3500;
+
+export function resolveOmenView(omen: OmenState | undefined, serverNow: number): OmenView | undefined {
+  if (!omen || !OMEN_COPY[omen.kind] || omen.endsAt <= serverNow) return undefined;
+  const copy = OMEN_COPY[omen.kind];
+  const remainingMs = Math.max(0, omen.endsAt - serverNow);
+  return { kind: omen.kind, title: copy.title, line: copy.line, remainingMs, chip: `${copy.title} · ${Math.ceil(remainingMs / 1000)} s`, key: `${omen.kind}:${omen.startedAt}` };
+}
+
+/** How long the big omen banner should still show (0 once it has had its moment). */
+export function omenBannerRemaining(omen: OmenState | undefined, serverNow: number, bannerMs = OMEN_BANNER_MS): number {
+  if (!omen || omen.endsAt <= serverNow) return 0;
+  const age = serverNow - omen.startedAt;
+  return age >= bannerMs ? 0 : bannerMs - Math.max(0, age);
+}
+
+/** Pounced human: ms left on the knockdown (0 when standing). */
+export function knockedRemaining(local: PlayerState | undefined, serverNow: number): number {
+  const until = local?.knockedUntil ?? 0;
+  return local?.alive && until > serverNow ? until - serverNow : 0;
+}
+
+/** Polaroid caption for an instant-camera photo. */
+export function photoCaption(photo: Pick<PhotoEvent, 'byId' | 'caught'>, players: Array<Pick<PlayerState, 'id' | 'name'>>, localId: string): string {
+  const name = photo.byId === localId ? 'You' : players.find((p) => p.id === photo.byId)?.name ?? 'Someone';
+  return photo.caught ? `${name} caught it on camera` : 'Nothing there… or was it?';
+}
+
+/** True when a 'shot' event is the local player's own hit on the Unseen (hit marker). */
+export function isOwnHit(shot: { by: string; hit: boolean } | undefined, localId: string): boolean {
+  return !!shot && shot.by === localId && !!shot.hit;
 }

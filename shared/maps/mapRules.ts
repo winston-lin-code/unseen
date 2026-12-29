@@ -14,6 +14,33 @@ export function pointInBounds(map: GrayboxMap, x: number, z: number, margin = 0.
   return x - margin >= map.bounds.minX && x + margin <= map.bounds.maxX && z - margin >= map.bounds.minZ && z + margin <= map.bounds.maxZ;
 }
 
+export interface WallFace {
+  collisionId: string;
+  /** Unit outward normal of the face (axis-aligned), pointing from the wall toward the point. */
+  normal: { x: number; z: number };
+  /** Horizontal distance from the point to the face. */
+  distance: number;
+  /** Closest point on the wall footprint. */
+  point: { x: number; z: number };
+}
+
+/**
+ * Nearest wall face within `reach` of (x, z) across the map's collision footprints (wall-cling).
+ * Points inside a footprint are ignored. At a corner the face is the axis with the larger offset.
+ */
+export function nearestWallFace(map: Pick<GrayboxMap, 'collisions'>, x: number, z: number, reach: number): WallFace | undefined {
+  let best: WallFace | undefined;
+  for (const c of map.collisions) {
+    const px = Math.max(c.minX, Math.min(c.maxX, x)), pz = Math.max(c.minZ, Math.min(c.maxZ, z));
+    const dx = x - px, dz = z - pz;
+    const distance = Math.hypot(dx, dz);
+    if (distance < 1e-9 || distance > reach || (best && distance >= best.distance)) continue;
+    const normal = Math.abs(dx) >= Math.abs(dz) ? { x: Math.sign(dx), z: 0 } : { x: 0, z: Math.sign(dz) };
+    best = { collisionId: c.id, normal, distance, point: { x: px, z: pz } };
+  }
+  return best;
+}
+
 type Occupant = Pick<PlayerState, 'role' | 'position'>;
 
 // Keep allies more than two player radii apart and enemies beyond the 6-unit flare.
