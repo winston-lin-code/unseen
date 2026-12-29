@@ -1,0 +1,91 @@
+# Progress
+
+## Status (2026-12-29, integration of the polish + feature wave)
+Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
+
+## Wave 2 (2026-12-29): look, feel, and the light tug-of-war
+Built by coordinated agents with non-overlapping file scopes, then integrated and validated by the lead session.
+- Originality: map ids that referenced existing games were renamed (`hollow-lane`, `ashgrove-manor`) and both layouts were redesigned as original spaces. Ward/heartbeat/perk mechanics were redesigned to avoid resembling Dead by Daylight's generator loop and terror radius.
+- Visuals (`src/world.ts`, `src/visual/*`): procedural textures, per-map moods, merged map geometry, post-process (grade, vignette, grain, subtle aberration), refraction shimmer for the Unseen (never fully invisible), jointed human avatars with name tags, prop models, pooled effects, quality levels with auto-downgrade. Integration fixes: an albedo floor (map palettes were too dark to read), double-sided signs (no mirrored text), rendering continues when the window loses focus (it previously froze), spawns auto-face open space.
+- HUD/lobby (`src/ui/*`, `src/style.css`): invite links (`?room=CODE`), copy code/link, role cards, how-to-play, collapsible controls (H), ward list and light meter, battery/flares/veil/hunger meters, channel bar, cooldown overlays from server cooldowns, motion toast, Binding Hour / Long Dark banners, Echo view, host "End round → lobby", narrow and short layouts, reduced motion.
+- Feel/audio (`src/feel/*`, `src/audio.ts`): snapshot interpolation for remotes, local movement prediction with reconciliation, camera bob/roll/FOV, per-map procedural ambience, spatial one-shots, limiter, louder default mix (0.65), flashlight-flicker proximity warning (no heartbeat), lantern/ward/snuff/bind/Long Dark cues. Audio unlock now retries on any click/key.
+- Server rules (`shared/features.ts`, `server/index.ts`): light tug-of-war (carry the flame between 4–6 wards, Unseen snuffs; Binding Hour; Long Dark; time-out by lit count), Veil/focus beam/flares/Unveil/Bind, battery (160 s drain, 1.25x in the dark), 3 flare charges, private motion bearing, flashlight exposure with LOS, hunger, blackout, decoy, ambush, revive, Echoes with ping, cooldowns in snapshots, structured round winner, input validation.
+- Voice (`src/voice/*`, `server/voice.ts`, `shared/voiceProtocol.ts`): opt-in WebRTC proximity voice; the Unseen hears nearby humans; V walkie-talkie with server-owned battery and blackout jamming; Mimic (the Unseen replays stolen 3.5 s clips at its aim, key 2) with consent checkbox, host toggle, in-memory-only clips purged at round end; STUN by default, TURN via `VOICE_ICE_SERVERS`.
+- Network: WebSocket permessage-deflate (about 22x less traffic), snapshots serialized once per audience, decoys masked as footsteps for humans, 64 KB message cap.
+
+## Known Limitations (current)
+- Voice has only been unit-tested; no real microphones, devices or NAT traversal have been tried. Mic needs HTTPS or localhost. No TURN relay is configured. Proximity rules are enforced client-side (a modified client could overhear).
+- Audio has not been listened to by a person: loudness balance, flicker crackle, choir/stinger levels and Echo muffling need a listening pass.
+- No full first-person traversal of every door/route in the browser; reachability is covered by grid flood-fill tests only. Stairs/balconies are visual only.
+- The 60 s Long Dark grace, 45 s expiry and round timer are covered by pure tests, not over a socket.
+- Render deployment config (`render.yaml`) is verified locally only; no online service exists yet. CPU/bandwidth were measured on a desktop, not on Render.
+- Next wave (approved, not started): wall-cling + pounce, Purge mode (soldiers vs a killable Unseen), round-end reveal reel, instant camera, mirrors, Omens, sound-sight, per-player tools.
+
+
+## Decisions
+- Desktop-browser-first Vite + Three.js client.
+- Authoritative custom WebSocket server instead of Colyseus for the prototype to reduce dependencies and room-runtime complexity.
+- Custom deterministic physics uses server-owned props and facility AABBs rather than Rapier. This meets the prototype requirement and avoids a large engine dependency.
+- Procedural audio and geometry keep the slice original and dependency-light.
+- No accounts, persistence, progression, paid APIs or external AI. Public STUN (Google) is the only third-party service, used only for voice.
+
+## Implemented
+- Repository conventions and authoritative gameplay specification.
+- Vite/TypeScript/Three.js client shell, lobby, HUD, pointer-lock controls, chat, and host controls.
+- Procedural abandoned-facility map with reception, labs, security, containment, maintenance, break room, courtyard, vertical balconies, fog, shadows, flickering lights, signs, and 14 interactive props.
+- Custom authoritative WebSocket server with 6-character rooms, 8-player room cap, role assignment, snapshots, server movement validation, walls, AABBs, props, cooldowns, health, round state, and disconnect cleanup.
+- Human movement, flashlight, motion detector, stun flare, grab/drop/throw, and incapacitation.
+- Entity near-invisibility, stronger movement, attack, whisper, disturb, reveal, and marked-state feedback.
+- Procedural spatialized-style Web Audio, ambience, footsteps, impact, UI tones, and supernatural noise tones.
+- Windows startup documentation and a shared protocol plus pure-rule unit tests.
+
+## Known Issues
+- Not yet validated: package availability, TypeScript compilation, browser rendering, WebSocket behavior, multi-client networking, input edge cases, and tests.
+- Server movement has no client-side prediction/interpolation, so network feel under latency is not yet tuned.
+- Physics is intentionally lightweight and prop-to-prop/player collisions are not implemented.
+- Wall, floor, and ceiling attachment for the entity is represented by vertical jump boost and map balconies, not true ceiling traversal.
+- The entity can reveal, but decoy silhouettes and possession are not yet implemented.
+- Reconnection and room persistence are not implemented.
+- No structured camera/equipment 3D model, animation rig, or licensed third-party asset attribution is needed because the prototype uses procedural assets.
+
+## Static Correctness Pass
+- Per-player movement now uses finite/clamped input and a per-player elapsed-time timestamp instead of room tick phase.
+- Express 5 uses a catch-all middleware fallback; it does not rely on an Express 4-style wildcard route.
+- Lobby and role HUD DOM are rebuilt only on structural role/settings changes, preserving chat focus and event history.
+- Chat and event text are inserted through `textContent`; server names/chat are sanitized and player names are escaped in lobby markup.
+- Keyboard game actions are suppressed in form fields and keys clear on blur/pointer-lock loss.
+- WebSocket URLs use `wss/ws` same-origin in production and port 8080 when using Vite port 5173.
+- Join codes are validated, generated room codes avoid collisions, role assignment enforces one entity, and disconnect handling transfers host/ends entity-less Hunt rounds.
+
+## Map Integration Pass
+- Added authoritative `mapId` to room snapshots and host map selection.
+- Preserved the research facility as the default map.
+- Integrated the suburban and manor grayboxes through the shared map registry.
+- Server movement, prop physics, join/reset/respawn spawns, and bounds now resolve against the selected map.
+- Client geometry, labels, fog, and procedural atmosphere cues switch with the selected map.
+- Added focused source tests for map selection, role-aware spawns, collision bounds, and Hunt/Sandbox round transitions.
+
+## Facility Walls and Spawn Allocation
+- The 26 existing Research Facility wall boxes now live in `shared/maps/facility.ts`. Three.js draws the boxes and the server uses their derived horizontal footprints for movement, moving props and spawn checks. The previous private server rectangles are gone.
+- Moved the courtyard spawn from (20, 12) to (23, 14) and the chair from (20, -10) to (20, -8) to clear visible partitions. Added three spare facility starts for crowded rooms.
+- Round starts, restarts and map changes reserve the entity first and apply a complete set of placements together. Joins and Hunt respawns check current living players, including earlier respawns in the same tick.
+- Spawn clearance is horizontal. Allies need one unit and opponents need seven, beyond the six-unit flare range. If every eligible start is covered, the server declines a join or retries a respawn on the next tick. Players can still move together after spawning.
+- Added `tests/facility-walls.test.ts` and `tests/spawn-allocation.test.ts` for wall alignment, routes, clear starts, all entity assignments at 2–8 players, replacement joins, respawns and unavailable starts. Neither suite was run in this pass.
+
+## Remaining Map Validation
+- Check the build and tests, then walk the facility shell, reception partition, lab gaps and containment entrances from both sides. Decorative furniture and balconies remain visual-only.
+- Visual traversal of house entrances, mansion loops, and flanks requires browser playtesting.
+- Check 3/4/8-player rooms across all maps with a non-host entity, map changes, restarts, late joins and simultaneous respawns. Check sightlines and whether the seven-unit buffer feels sufficient.
+- Graybox stair and balcony cues are visual-only; no vertical traversal is claimed.
+
+## Sandbox Recovery and Prop Flight
+- Flare hits refresh the mark in both modes. Only Hunt increments the containment counter and ends on hit four. Hunt retains its timer, elimination rules and optional next-tick respawn.
+- Sandbox uses a server-only 1,500 ms recovery deadline independent of the respawn toggle. The first eligible tick restores configured health, spawn facing and grounded movement state. The server checks live occupancy again for each arrival. Deadlines are cleared on recovery, reset and departure.
+- At the usual 50 ms tick, expect roughly 1.5–1.55 seconds before recovery. Server stalls can extend this. A capacity regression checks the three current maps for a free human start at the eight-player cap. If no safe position exists, the server retries each tick without relaxing spacing. This also applies if a downed player inherits the entity role.
+- Free props use gravity of 18 units/s², horizontal drag and the existing map footprints and bounds. Elapsed simulation time is capped at 100 ms per tick with steps of at most 50 ms. Extended stalls slow simulation. Floor contact at y = 0 stops all velocity. Drop, incapacitation and disconnect ground held props immediately at their last horizontal position.
+- Added real WebSocket coverage in `tests/gameplay-websocket.test.ts`. A separate server binds an OS-assigned loopback port, which the startup log now reports. Tests use normal player intents, ordered events and fresh snapshots for four distinct flare hits, both respawn settings in both modes, movement after recovery, throws, disturbance and carrier departure. The routes and prop selections depend on the current facility and suburban layouts.
+- Added unit coverage for uneven ticks, vertical-only flight, held props, wall response, settling and human spawn capacity. No commands, tests or browser playchecks were run during this pass.
+
+## Other Open Integration Work
+- The host still needs an in-round restart control. Verify Sandbox recovery in a full room, host migration and role changes during incapacitation.
+- Grab, carry and release still need wall and bounds checks. Flight uses horizontal collision footprints at all heights and a flat ground plane. There is no prop stacking, impact damage or collision with players. Other maps' prop placements and prop visuals after map switches need separate validation.

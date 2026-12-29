@@ -1,0 +1,81 @@
+// Small DOM helpers for the lobby/HUD. Everything here is presentation-only.
+import { resolveHudHotkey } from '../clientInput';
+
+const NAME_KEY='the-unseen:name';
+const CONTROLS_KEY='the-unseen:controls-collapsed';
+
+function readStorage(key:string):string|null {
+  try{return localStorage.getItem(key);}catch{return null;}
+}
+function writeStorage(key:string,value:string) {
+  try{localStorage.setItem(key,value);}catch{/* storage may be blocked; preferences are optional */}
+}
+
+export function loadDisplayName():string { return readStorage(NAME_KEY)??'Guest'; }
+export function saveDisplayName(name:string) { writeStorage(NAME_KEY,name); }
+
+const ROUND_SEEN_KEY='the-unseen:played-round';
+let controlsCollapsed:boolean|undefined;
+let roundDefault:boolean|undefined;
+/**
+ * An explicit choice (H / the toggle) always wins. Otherwise the list starts open for a first-time
+ * player on a roomy screen, and collapsed after their first round or when the screen is short.
+ */
+export function getControlsCollapsed():boolean {
+  if(controlsCollapsed===undefined){
+    const stored=readStorage(CONTROLS_KEY);
+    if(stored!==null)return stored==='1';
+    return roundDefault??defaultCollapsed();
+  }
+  return controlsCollapsed;
+}
+function defaultCollapsed() { return readStorage(ROUND_SEEN_KEY)==='1'||innerHeight<700||innerWidth<480; }
+/** Call once when a round starts (before its HUD renders). Fixes this round's default, then marks rounds as seen. */
+export function noteRoundStarted() { roundDefault=defaultCollapsed(); writeStorage(ROUND_SEEN_KEY,'1'); }
+export function setControlsCollapsed(value:boolean) {
+  controlsCollapsed=value;writeStorage(CONTROLS_KEY,value?'1':'0');
+  const panel=document.querySelector<HTMLElement>('#controlsPanel');
+  panel?.classList.toggle('collapsed',value);
+  document.querySelector('#controlsToggle')?.setAttribute('aria-expanded',String(!value));
+}
+
+export async function copyText(text:string):Promise<boolean> {
+  try{
+    if(navigator.clipboard&&window.isSecureContext){await navigator.clipboard.writeText(text);return true;}
+  }catch{/* fall through to the legacy path */}
+  const area=document.createElement('textarea');
+  area.value=text;area.setAttribute('readonly','');
+  area.style.cssText='position:fixed;left:-9999px;top:0;opacity:0';
+  document.body.append(area);area.select();
+  let ok=false;
+  try{ok=document.execCommand('copy');}catch{ok=false;}
+  area.remove();
+  return ok;
+}
+
+export function isTypingTarget(target:EventTarget|null):boolean {
+  return target instanceof HTMLElement&&(target.matches('input, textarea, select')||target.isContentEditable);
+}
+
+/** Restarts a CSS animation by toggling a class with a forced reflow in between. */
+export function pulseClass(el:HTMLElement|null,className:string) {
+  if(!el)return;
+  el.classList.remove(className);
+  void el.offsetWidth;
+  el.classList.add(className);
+}
+
+/** HUD-only hotkeys (H toggles controls, Enter opens chat, Esc leaves chat). Separate from game input. */
+export function installHudHotkeys(isPlaying:()=>boolean) {
+  addEventListener('keydown',(e)=>{
+    const typing=isTypingTarget(e.target);
+    if(typing&&e.key==='Escape'&&(e.target as HTMLElement).id==='chatInput'){(e.target as HTMLInputElement).blur();return;}
+    if(e.repeat)return;
+    const action=resolveHudHotkey(e.code,typing,isPlaying());
+    if(action==='toggleControls')setControlsCollapsed(!getControlsCollapsed());
+    if(action==='focusChat'){
+      const chat=document.querySelector<HTMLInputElement>('#chatInput');
+      if(chat){e.preventDefault();chat.focus();}
+    }
+  });
+}

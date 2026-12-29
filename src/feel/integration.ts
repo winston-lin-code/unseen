@@ -1,0 +1,862 @@
+/**
+ * One-stop wiring for gameplay feel: interpolated remotes/props, predicted
+ * local camera, procedural camera motion, and snapshot-derived audio/effects.
+ *
+ * Display-only. The server stays authoritative for every position, health,
+ * role, inventory and cooldown value; this controller only smooths what the
+ * snapshots already say and plays cosmetic feedback.
+ */
+import type { AbilityName, MotionBearing, NoiseState, PlayerState, PropState, RoomSnapshot, Role, RoundWinner, ServerMessage, Vec3 } from '../../shared/protocol';
+import { getMap } from '../../shared/maps/registry';
+import { pointBlocked } from '../../shared/maps/mapRules';
+import { carriedPropOffset } from '../../shared/physics';
+import { CAMERA_LIMITS, CAMERA_PROFILES, CameraFeel } from './camera';
+import { EVENT_THRESHOLDS, SnapshotEventDetector, bindingHourActive, lanternFields, lightFields, longDarkActive, objectiveFields, type FeelEvent } from './events';
+import { evaluateProximity, type ProximityStep } from './proximity';
+import { INTERPOLATION_TUNING, LocalMotionPredictor, ServerClock, SnapshotInterpolator, type CollideFn } from './interpolation';
+import type { AudioListenerPose, AudioPosition, AudioRole, FootstepOptions, ImpactKind, RoundTransition, AudioCue, AmbienceMap, ChannelKind, FireSource } from '../audio';
+
+export type FeelEffectKind = 'flare' | 'attack' | 'hit' | 'incapacitated' | 'reveal' | 'throw' | 'whisper' | 'disturb';
+
+export interface CameraPoseOptions { crouching: boolean; roll: number; fovOffset: number; bobY: number }
+
+/** Minimal world surface the controller needs; `FacilityWorld` satisfies it structurally. */
+export interface FeelWorld {
+  updatePlayers(players: PlayerState[], localId: string, now: number): void;
+  updateProps(props: PropState[]): void;
+  setCameraPosition(p: Vec3, yaw: number, pitch: number, crouching?: boolean): void;
+  setCameraPose?(p: Vec3, yaw: number, pitch: number, options: CameraPoseOptions): void;
+  playEffect?(kind: FeelEffectKind, position?: Vec3): void;
+}
+
+/** Minimal audio surface; `GameAudio` satisfies it structurally. */
+export interface FeelAudio {
+  footstep(role: AudioRole, options?: FootstepOptions): void;
+  setListener(pose: AudioListenerPose | undefined): void;
+  setHeartbeat(intensity: number): void;
+  setTension(level: number): void;
+  setAmbienceMap(mapId: AmbienceMap): void;
+  update(): void;
+  playCue(cue: AudioCue, position?: AudioPosition): void;
+  impact(kind: ImpactKind | string, speed: number, position?: AudioPosition): void;
+  noise(kind: string, sourcePosition?: AudioPosition): void;
+  roundTransition(transition: RoundTransition): void;
+  pickup(): void;
+  ui(): void;
+  /** Shared path for real 'footsteps' noises and entity decoys (must stay identical). */
+  footstepTrail(position: AudioPosition, steps?: number): void;
+  wardPulse(position: AudioPosition, emphasis?: boolean): void;
+  motionPing(bearing?: MotionBearing): void;
+  containment(points: number, goal?: number, delay?: number): void;
+  reviveRelief(position?: AudioPosition): void;
+  roundEnd(winner: RoundWinner | undefined, localRole: Role | undefined): void;
+  setChannel(kind: ChannelKind | undefined, progress?: number): void;
+  setHunger(hunger: number, empowered: boolean): void;
+  setExposed(active: boolean): void;
+  setMuffle(amount: number): void;
+  setFocus(active: boolean, burning: boolean): void;
+  setPain(level: number): void;
+  /** Lit-ward fraction, or undefined for a neutral bed (no wards / not playing). */
+  setLightBalance(litFraction: number | undefined): void;
+  setBindingHour(active: boolean): void;
+  setLongDark(active: boolean): void;
+  setEcho(active: boolean): void;
+  setPresence(level: number, pan: number): void;
+  pingBell(position: AudioPosition): void;
+  snuffed(position: AudioPosition | undefined, near: boolean): void;
+  /** Proximity flashlight crackle step 0–3 (see proximity.ts). */
+  setFlicker(step: number): void;
+  /** Flames to sonify this frame (carriers + dropped lanterns). */
+  setFireSources(sources: readonly FireSource[]): void;
+}
+
+export interface FeelFrameInput { forward: number; strafe: number; sprint: boolean; crouch: boolean; yaw: number; pitch: number }
+
+export interface FeelOptions {
+  reducedMotion?: boolean;
+  /**
+   * Default false: the controller smooths the crouch eye drop itself and passes
+   * `crouching:false` with the drop folded into `bobY` (eye height 1.65 assumed).
+   * Set true if `world.setCameraPose` applies its own (smoothed) crouch height.
+   */
+  worldHandlesCrouch?: boolean;
+  remoteDelayMs?: number;
+}
+
+export interface FeelCameraPose {
+  /** Feet position (predicted); the world adds eye height. Sway already applied. */
+  position: Vec3;
+  yaw: number;
+  pitch: number;
+  roll: number;
+  fovOffset: number;
+  bobY: number;
+  crouching: boolean;
+}
+
+export type LocalAbility = 'attack' | 'flare' | 'whisper' | 'disturb' | 'reveal' | 'motion' | 'flashlight' | 'blackout' | 'decoy' | 'ping';
+export const LOCAL_ABILITIES: readonly LocalAbility[] = ['attack', 'flare', 'whisper', 'disturb', 'reveal', 'motion', 'flashlight', 'blackout', 'decoy', 'ping'];
+
+/** Tuning for dread, remote footsteps and cosmetic cue gating. */
+export const FEEL_TUNING = {
+  /** Legacy continuous proximity curve (kept for `threatFromDistance`; drives nothing). */
+  threatNear: 2,
+  threatFar: 16,
+  remoteFootstepEntityGain: 0.55,
+  /** Cosmetic throttles used only when the server has not reported a cooldown for that ability. */
+  localAttackThrottleMs: 1200,
+  localFlareThrottleMs: 8000,
+  localMirrorMs: { attack: 1200, flare: 8000, blackout: 20000, decoy: 9000, flashlight: 250, ping: 6000 } as Partial<Record<LocalAbility, number>>,
+  /** With server cooldowns: minimum gap covering the round trip before the snapshot echoes the new ready-at. */
+  serverCooldownEchoMs: 400,
+  /** Accept a local cue this early (ms) before the server ready-at (clock jitter). */
+  cooldownToleranceMs: 80,
+  /** Window in which a snapshot-derived cue and its server event count as the same occurrence. */
+  dedupWindowMs: 1500,
+  hitDedupWindowMs: 350,
+  /** Default blackout radius if only the event (no snapshot entry) is known. */
+  blackoutDefaultRadius: 9,
+  blackoutMuffle: 0.7,
+  blackoutTension: 0.35,
+  /** Exposure sting for the human whose beam likely caught the entity. */
+  exposeStingRange: 16,
+  exposeStingCone: 0.82,
+  /** Battery low flicker interval (ms) at 20 % and at 0 %. */
+  batteryFlickerSlowMs: 4200,
+  batteryFlickerFastMs: 1400,
+  /** Dropped lanterns gutter this long (ms) after being dropped; sputter ramps over this window. */
+  lanternGutterMs: 10_000,
+  /** Veil burn rate (veil/s) that maps to full entity pain. */
+  veilBurnFullRate: 0.35,
+  /** How long (ms) a burn observation keeps pain/sizzle alive without a new snapshot drop. */
+  veilBurnHoldMs: 260,
+  /** Minimum gap between sizzle one-shots. */
+  sizzleIntervalMs: 140,
+  /** The Unseen's own pounding pulse while unveiled (not a proximity signal). */
+  unveiledHeartbeat: 0.75,
+  /** Snuff heard as the close choking hiss within this distance; beyond it, a map-wide thud. */
+  snuffNearRange: 12,
+  /** Extra tension when every ward is dark (scaled by the dark fraction). */
+  darkTension: 0.25,
+  bindingHourTension: 0.2,
+  longDarkTension: 0.35,
+  /** Long Dark clock ticks during the final N ms. */
+  longDarkTickMs: 15000,
+  /** Echo presence: quantized to 3 levels inside `AUDIO_TUNING.presenceRange` (18 m). */
+  presenceRange: 18,
+  /** Smoothing time constant (s) for remote speed estimates used by flicker suppression. */
+  remoteSpeedTau: 0.25,
+};
+
+/** One-shot cue de-duplication across snapshot-derived and event-derived sources. */
+export class CueDedup {
+  private readonly last = new Map<string, number>();
+  /** Returns true (and records) if `key` was not claimed within `windowMs`. */
+  claim(key: string, now: number, windowMs: number): boolean {
+    const at = this.last.get(key);
+    if (at !== undefined && now - at < windowMs) return false;
+    this.last.set(key, now);
+    if (this.last.size > 128) for (const [k, t] of this.last) if (now - t > 10_000) this.last.delete(k);
+    return true;
+  }
+  lastAt(key: string): number { return this.last.get(key) ?? -Infinity; }
+  clear(): void { this.last.clear(); }
+}
+
+/** Parse a bearing out of legacy motion-detector text when the event has no `bearing` field. */
+export function parseMotionBearing(text: string): MotionBearing | undefined {
+  const m = /\b(ahead|left|right|behind)\b/i.exec(text ?? '');
+  return m ? (m[1].toLowerCase() as MotionBearing) : undefined;
+}
+
+/**
+ * Whether a cosmetic local ability cue may play. Uses the server-owned
+ * ready-at time when the latest snapshot carries one (plus a short echo
+ * window for the round trip), otherwise the local mirror throttle.
+ */
+export function localCueReady(options: {
+  readyAt?: number; serverNow?: number; sinceLastCueMs: number; mirrorMs: number;
+}): boolean {
+  const { readyAt, serverNow, sinceLastCueMs, mirrorMs } = options;
+  if (typeof readyAt === 'number' && Number.isFinite(readyAt) && typeof serverNow === 'number' && Number.isFinite(serverNow)) {
+    return serverNow >= readyAt - FEEL_TUNING.cooldownToleranceMs && sinceLastCueMs >= FEEL_TUNING.serverCooldownEchoMs;
+  }
+  return sinceLastCueMs >= mirrorMs;
+}
+
+export function createMapCollider(mapId: string): CollideFn {
+  const map = getMap(mapId);
+  return (from, dx, dz) => {
+    const nx = Math.max(map.bounds.minX + 0.38, Math.min(map.bounds.maxX - 0.38, from.x + dx));
+    const nz = Math.max(map.bounds.minZ + 0.38, Math.min(map.bounds.maxZ - 0.38, from.z + dz));
+    let x = from.x, z = from.z;
+    if (!pointBlocked(map, nx, from.z)) x = nx;
+    if (!pointBlocked(map, x, nz)) z = nz;
+    return { x, z };
+  };
+}
+
+export function threatFromDistance(distance: number): number {
+  if (!Number.isFinite(distance)) return 0;
+  return Math.max(0, Math.min(1, 1 - (distance - FEEL_TUNING.threatNear) / (FEEL_TUNING.threatFar - FEEL_TUNING.threatNear)));
+}
+
+export class FeelController {
+  private readonly clock = new ServerClock();
+  private readonly interpolator = new SnapshotInterpolator();
+  private readonly predictor = new LocalMotionPredictor();
+  private readonly camera = new CameraFeel();
+  private readonly detector = new SnapshotEventDetector();
+  private readonly dedup = new CueDedup();
+  private readonly remoteSteps = new Map<string, { x: number; z: number; travelled: number }>();
+  private readonly remoteSpeed = new Map<string, { x: number; z: number; speed: number }>();
+  private readonly lastLocalCue = new Map<LocalAbility, number>();
+  private snapshot?: RoomSnapshot;
+  private localId = '';
+  private roomKey = '';
+  private lastFrameAt = 0;
+  private lastLocalAlive?: boolean;
+  private lastYaw = 0;
+  private lastPredicted?: Vec3;
+  private proximityDistanceStep: ProximityStep = 0;
+  private flicker: ProximityStep = 0;
+  private nextFlickerAt = 0;
+  private burnRate = 0;
+  private burnSeenAt = -Infinity;
+  /** Local human's beam is burning the entity (for the burning whine). */
+  private beamBurningAt = -Infinity;
+  private lastTickSecond = -1;
+  private reducedMotion: boolean;
+  private readonly worldHandlesCrouch: boolean;
+  private readonly remoteDelayMs: number;
+
+  constructor(private readonly world: FeelWorld, private readonly audio: FeelAudio, options: FeelOptions = {}) {
+    this.reducedMotion = !!options.reducedMotion;
+    this.worldHandlesCrouch = !!options.worldHandlesCrouch;
+    this.remoteDelayMs = options.remoteDelayMs ?? INTERPOLATION_TUNING.remoteDelayMs;
+  }
+
+  setReducedMotion(value: boolean): void { this.reducedMotion = value; }
+
+  /**
+   * Current proximity flicker step 0–3 for the local human's flashlight (0 for
+   * the Unseen, echoes, or a light that is off). The world can read this each
+   * frame to drive its visual flicker in lockstep with the audio crackle.
+   */
+  get flickerStep(): ProximityStep { return this.flicker; }
+
+  /** Call for every `snapshot` message. */
+  onSnapshot(snapshot: RoomSnapshot, localId: string, localNow = Date.now()): void {
+    const key = `${snapshot.roomCode}:${snapshot.mapId}`;
+    if (key !== this.roomKey || localId !== this.localId) {
+      this.interpolator.clear();
+      this.predictor.reset();
+      this.remoteSteps.clear();
+      this.remoteSpeed.clear();
+      this.predictor.setCollision(createMapCollider(snapshot.mapId));
+      this.audio.setAmbienceMap(snapshot.mapId);
+      if (snapshot.roomCode !== this.roomKey.split(':')[0]) this.detector.reset();
+      this.roomKey = key;
+      this.lastLocalAlive = undefined;
+      this.proximityDistanceStep = 0;
+    }
+    this.localId = localId;
+    this.clock.observe(snapshot.serverTime, localNow);
+    this.interpolator.push(snapshot);
+    const local = snapshot.players.find(p => p.id === localId);
+    if (local) {
+      const lifeChanged = this.lastLocalAlive !== undefined && this.lastLocalAlive !== local.alive;
+      const phaseChanged = !!this.snapshot && this.snapshot.phase !== snapshot.phase;
+      this.predictor.reconcile(local.position, localNow, lifeChanged || phaseChanged);
+      this.lastLocalAlive = local.alive;
+    }
+    this.snapshot = snapshot;
+    for (const event of this.detector.process(snapshot, localId)) this.handle(event, localNow);
+  }
+
+  /** Call for every `event` message. Replaces main.ts's per-event audio calls. */
+  onEvent(msg: Extract<ServerMessage, { type: 'event' }>, localNow = Date.now()): void {
+    const local = this.localPlayer();
+    switch (msg.kind) {
+      case 'roundStart':
+        this.audio.roundTransition(msg.text === 'Room restarted' ? 'restart' : 'start');
+        this.camera.reset();
+        break;
+      case 'roundEnd':
+        if (msg.winner) this.audio.roundEnd(msg.winner, local?.role);
+        else this.audio.roundTransition('end');
+        this.silenceStates();
+        break;
+      case 'noise':
+        // Legacy: server text is the only discriminator for flashlight/motion pings.
+        if (/motion/i.test(msg.text)) {
+          if (this.dedup.claim('motion', localNow, 300)) {
+            if (/clear|no motion|nothing/i.test(msg.text)) this.audio.motionPing(undefined);
+            else if (parseMotionBearing(msg.text)) this.audio.motionPing(parseMotionBearing(msg.text));
+            else this.audio.playCue('motion');
+          }
+        } else if (/flashlight/i.test(msg.text)) {
+          if (localNow - (this.lastLocalCue.get('flashlight') ?? -Infinity) > 1000) this.audio.playCue('flashlight');
+        }
+        break;
+      case 'motion':
+        if (this.dedup.claim('motion', localNow, 300)) this.audio.motionPing(msg.bearing ?? parseMotionBearing(msg.text));
+        break;
+      case 'ward':
+        this.wardLit(localNow);
+        break;
+      case 'revive':
+        this.revived(msg.playerId, msg.position, localNow);
+        break;
+      case 'blackout':
+        this.blackout(msg.position, undefined, localNow);
+        break;
+      case 'hit': {
+        const id = msg.playerId ?? '?';
+        if (!this.dedup.claim(`hit:${id}`, localNow, FEEL_TUNING.hitDedupWindowMs)) break;
+        if (msg.playerId && msg.playerId === this.localId) { this.audio.playCue('hit'); this.world.playEffect?.('hit'); this.camera.addTrauma(0.3); }
+        else if (msg.position) { this.audio.playCue('hit', msg.position); this.world.playEffect?.('hit', msg.position); }
+        break;
+      }
+      case 'flare':
+        // The local thrower already heard their own cue in onLocalAbility.
+        if (msg.playerId !== this.localId && msg.position && this.dedup.claim(`flare:${msg.playerId ?? '?'}`, localNow, 600)) {
+          this.audio.playCue('flare', msg.position);
+          this.world.playEffect?.('flare', msg.position);
+        }
+        break;
+      case 'joined': case 'left': case 'role':
+        this.audio.ui();
+        break;
+      // 'incapacitated' and 'propMove' are derived from snapshots (with positions).
+      default: {
+        // Kinds the server is adding ("light is the weapon"); compared as strings until protocol.ts has them.
+        const kind = msg.kind as string;
+        if (kind === 'unveiled') this.unveiled(localNow);
+        else if (kind === 'snuff') this.snuffed(msg.position, localNow);
+        else if (kind === 'bindingHour') { if (this.dedup.claim('bindingHour', localNow, 5000)) this.audio.playCue('bindingHour'); }
+        else if (kind === 'longDark') { if (this.dedup.claim('longDark', localNow, 5000)) this.audio.playCue('longDark'); }
+        else if (kind === 'ping') {
+          // Echo ping: humans (and echoes) hear a bell at the pinged location; the Unseen hears nothing.
+          if (msg.position && local?.role === 'human' && this.dedup.claim('ping', localNow, 300)) this.audio.pingBell(msg.position);
+        }
+        else if (kind === 'bind' && this.dedup.claim('bind', localNow, FEEL_TUNING.dedupWindowMs)) {
+          this.audio.playCue('bindSeal');
+          this.camera.addTrauma(0.25);
+        }
+        break;
+      }
+    }
+  }
+
+  /** Immediate cosmetic feedback when the local player sends an ability. Gated by server cooldowns when known. */
+  onLocalAbility(ability: LocalAbility, localNow = Date.now()): void {
+    const local = this.localPlayer();
+    if (!local || this.snapshot?.phase !== 'playing') return;
+    const echo = !!lightFields(local).echo;
+    if (ability === 'ping' ? !echo : !local.alive) return;
+    const role = local.role;
+    const relevant = (ability === 'attack' || ability === 'blackout' || ability === 'decoy') ? role === 'entity'
+      : (ability === 'flare' || ability === 'flashlight') ? role === 'human' : ability === 'ping';
+    if (!relevant || !this.cueReady(local, ability, localNow)) return;
+    this.lastLocalCue.set(ability, localNow);
+    const at = this.predictor.position ?? local.position;
+    switch (ability) {
+      case 'attack':
+        this.audio.playCue('attack');
+        this.world.playEffect?.('attack', at);
+        this.camera.addTrauma(0.12);
+        break;
+      case 'flare':
+        this.audio.playCue('flare');
+        this.world.playEffect?.('flare', at);
+        break;
+      case 'blackout':
+        this.audio.playCue('blackoutCast');
+        this.camera.addTrauma(0.08);
+        break;
+      case 'decoy':
+        this.audio.playCue('decoyCast');
+        break;
+      case 'flashlight':
+        this.audio.playCue('flashlight');
+        break;
+      case 'ping':
+        this.audio.playCue('pingCast');
+        break;
+    }
+  }
+
+  /**
+   * Call once per animation frame. Updates remote/prop meshes and the camera,
+   * drives footsteps/flicker/listener/state layers, and returns the pose it applied.
+   */
+  frame(localNow: number, input: FeelFrameInput): FeelCameraPose | undefined {
+    const dt = this.lastFrameAt ? Math.max(0, Math.min(0.1, (localNow - this.lastFrameAt) / 1000)) : 0;
+    this.lastFrameAt = localNow;
+    const snapshot = this.snapshot;
+    if (!snapshot) { this.audio.update(); return undefined; }
+    const serverNow = this.clock.serverNow(localNow);
+    const sampled = this.interpolator.sample(serverNow - this.remoteDelayMs);
+    const local = snapshot.players.find(p => p.id === this.localId);
+    const playing = snapshot.phase === 'playing';
+    const canMove = !!local && local.alive && playing;
+    const crouch = canMove && input.crouch;
+    const sprint = canMove && input.sprint && !crouch;
+    const role: Role = local?.role ?? 'human';
+    const predicted = local
+      ? this.predictor.step(localNow, dt, { canMove, role, intent: { forward: input.forward, strafe: input.strafe, sprint: input.sprint, crouch: input.crouch, jump: false, yaw: input.yaw } }) ?? local.position
+      : undefined;
+
+    const players = sampled.players.filter(p => p.id !== this.localId);
+    if (local && predicted) players.push({ ...local, position: predicted, rotation: canMove ? input.yaw : local.rotation, crouching: crouch });
+    const props = sampled.props.map(prop => {
+      if (!predicted || prop.carrierId !== this.localId) return prop;
+      const offset = carriedPropOffset(input.yaw);
+      return { ...prop, position: { x: predicted.x + offset.x, y: 1.1, z: predicted.z + offset.z }, rotation: prop.rotation };
+    });
+    this.world.updatePlayers(players, this.localId, localNow);
+    this.world.updateProps(props);
+    this.remoteFootsteps(players);
+    this.trackRemoteSpeed(players, dt);
+
+    if (!local || !predicted) { this.silenceStates(); this.audio.update(); return undefined; }
+    this.lastYaw = input.yaw;
+    this.lastPredicted = predicted;
+    const alive = playing && local.alive;
+
+    // Coarse proximity warning (see proximity.ts): flashlight crackle only — no heartbeat, no FOV squeeze.
+    let flicker: ProximityStep = 0;
+    if (playing && role === 'human') {
+      let nearest: PlayerState | undefined;
+      let nearestDistance = Infinity;
+      for (const other of players) {
+        if (other.id === this.localId || !other.alive || other.role === role) continue;
+        const d = Math.hypot(other.position.x - predicted.x, other.position.z - predicted.z);
+        if (d < nearestDistance) { nearestDistance = d; nearest = other; }
+      }
+      const result = evaluateProximity({
+        distance: nearestDistance, entityCrouching: nearest?.crouching, entitySpeed: nearest ? this.remoteSpeed.get(nearest.id)?.speed : 0,
+        entityHunger: nearest?.hunger, previousDistanceStep: this.proximityDistanceStep,
+      });
+      this.proximityDistanceStep = result.distanceStep;
+      flicker = result.step;
+    } else this.proximityDistanceStep = 0;
+
+    const insideBlackout = alive && (snapshot.blackouts ?? []).some(b => b.until > serverNow && Math.hypot(b.position.x - predicted.x, b.position.z - predicted.z) <= b.radius);
+    const exposed = alive && role === 'entity' && (local.exposedUntil ?? 0) > serverNow;
+    const hunger = role === 'entity' && typeof local.hunger === 'number' ? local.hunger : 0;
+    const empowered = alive && role === 'entity' && hunger >= EVENT_THRESHOLDS.hungerEmpowered;
+    const channel = alive && local.channel && local.channel.endsAt > serverNow ? local.channel : undefined;
+    const light = lightFields(local);
+    const burning = alive && role === 'entity' && localNow - this.burnSeenAt < FEEL_TUNING.veilBurnHoldMs;
+    const unveiled = alive && role === 'entity' && (light.unveiledUntil ?? 0) > serverNow;
+    const focusing = alive && role === 'human' && !!light.focusing && local.flashlightOn !== false;
+    const echo = playing && !!light.echo;
+    const wards = snapshot.wards ?? [];
+    const litFraction = wards.length ? wards.filter(w => w.lit).length / wards.length : undefined;
+    const bindingHour = playing && bindingHourActive(snapshot);
+    const longDark = playing && longDarkActive(snapshot, serverNow);
+    const objectiveTension = !playing || litFraction === undefined ? 0
+      : (1 - litFraction) * FEEL_TUNING.darkTension + (bindingHour ? FEEL_TUNING.bindingHourTension : 0) + (longDark ? FEEL_TUNING.longDarkTension : 0);
+
+    const velocity = this.predictor.velocity;
+    const feel = this.camera.update({
+      dt, time: localNow / 1000, role, speed: Math.hypot(velocity.x, velocity.z), sprint, crouch, height: predicted.y,
+      alive: local.alive, health: local.health, maxHealth: snapshot.settings.humanHealth || 100,
+      marked: local.markedUntil > serverNow, threat: 0, reducedMotion: this.reducedMotion,
+      dread: insideBlackout ? 1 : 0, exposed: exposed || burning || unveiled, empowered, channeling: !!channel,
+    });
+    if (feel.footstep && canMove) this.audio.footstep(role, { sprint, crouch });
+
+    const position = {
+      x: predicted.x + Math.cos(input.yaw) * feel.swayX,
+      y: predicted.y,
+      z: predicted.z - Math.sin(input.yaw) * feel.swayX,
+    };
+    const bobY = this.worldHandlesCrouch ? feel.bobY + feel.crouchBlend * CAMERA_LIMITS.crouchDrop : feel.bobY;
+    const pose: FeelCameraPose = {
+      position, yaw: input.yaw, pitch: Math.max(-1.5, Math.min(1.5, input.pitch + feel.pitchOffset)),
+      roll: feel.roll, fovOffset: feel.fovOffset, bobY, crouching: this.worldHandlesCrouch ? crouch : false,
+    };
+    if (this.world.setCameraPose) {
+      this.world.setCameraPose(pose.position, pose.yaw, pose.pitch, { crouching: pose.crouching, roll: pose.roll, fovOffset: pose.fovOffset, bobY: pose.bobY });
+    } else {
+      this.world.setCameraPosition({ x: position.x, y: position.y + bobY, z: position.z }, pose.yaw, pose.pitch, pose.crouching);
+    }
+
+    const eyeY = predicted.y + (this.worldHandlesCrouch && crouch ? 1.05 : 1.65) + bobY;
+    this.audio.setListener({ position: { x: predicted.x, y: eyeY, z: predicted.z }, yaw: input.yaw });
+    this.flicker = alive && role === 'human' && local.flashlightOn !== false ? flicker : 0;
+    this.audio.setFlicker(this.flicker);
+    this.audio.setHeartbeat(unveiled ? FEEL_TUNING.unveiledHeartbeat : 0);
+    this.audio.setTension(alive || echo ? Math.min(1, (insideBlackout ? FEEL_TUNING.blackoutTension : 0) + objectiveTension) : 0);
+    this.audio.setFireSources(this.fireSources(snapshot, players, serverNow));
+    this.audio.setLightBalance(playing ? litFraction : undefined);
+    this.audio.setBindingHour(bindingHour);
+    this.audio.setLongDark(longDark);
+    this.longDarkClock(longDark ? (objectiveFields(snapshot).longDarkEndsAt ?? 0) - serverNow : Infinity);
+    this.audio.setEcho(echo);
+    this.echoPresence(echo, players, predicted, input.yaw);
+    this.audio.setMuffle(insideBlackout ? FEEL_TUNING.blackoutMuffle : 0);
+    this.audio.setExposed(exposed);
+    this.audio.setPain(burning ? Math.min(1, this.burnRate / FEEL_TUNING.veilBurnFullRate) : 0);
+    this.audio.setFocus(focusing, focusing && localNow - this.beamBurningAt < FEEL_TUNING.veilBurnHoldMs);
+    this.audio.setHunger(alive && role === 'entity' ? hunger : 0, empowered);
+    if (channel) {
+      const span = Math.max(1, channel.endsAt - channel.startedAt);
+      this.audio.setChannel(channel.kind, (serverNow - channel.startedAt) / span);
+    } else this.audio.setChannel(undefined);
+    this.batteryFlicker(local, alive, localNow);
+    this.audio.update();
+    return pose;
+  }
+
+  /** Clear all state (leave room / connection lost). */
+  reset(): void {
+    this.interpolator.clear();
+    this.predictor.reset();
+    this.camera.reset();
+    this.detector.reset();
+    this.dedup.clear();
+    this.clock.reset();
+    this.remoteSteps.clear();
+    this.remoteSpeed.clear();
+    this.lastLocalCue.clear();
+    this.snapshot = undefined;
+    this.localId = '';
+    this.roomKey = '';
+    this.lastFrameAt = 0;
+    this.lastLocalAlive = undefined;
+    this.lastPredicted = undefined;
+    this.proximityDistanceStep = 0;
+    this.flicker = 0;
+    this.nextFlickerAt = 0;
+    this.burnRate = 0;
+    this.burnSeenAt = -Infinity;
+    this.beamBurningAt = -Infinity;
+    this.lastTickSecond = -1;
+    this.silenceStates();
+    this.audio.setListener(undefined);
+  }
+
+  private localPlayer(): PlayerState | undefined { return this.snapshot?.players.find(p => p.id === this.localId); }
+
+  private silenceStates(): void {
+    this.audio.setHeartbeat(0);
+    this.audio.setFlicker(0);
+    this.audio.setFireSources([]);
+    this.audio.setTension(0);
+    this.audio.setMuffle(0);
+    this.audio.setExposed(false);
+    this.audio.setHunger(0, false);
+    this.audio.setChannel(undefined);
+    this.audio.setFocus(false, false);
+    this.audio.setPain(0);
+    this.audio.setBindingHour(false);
+    this.audio.setLongDark(false);
+    this.audio.setEcho(false);
+    this.audio.setPresence(0, 0);
+    this.audio.setLightBalance(undefined);
+  }
+
+  /** Carriers (interpolated/predicted positions) and dropped lanterns, as fire loops. */
+  private fireSources(snapshot: RoomSnapshot, players: PlayerState[], serverNow: number): FireSource[] {
+    if (snapshot.phase !== 'playing') return [];
+    const out: FireSource[] = [];
+    for (const p of players) {
+      if (!p.alive || !lanternFields(p).lantern) continue;
+      out.push({ id: `p:${p.id}`, position: { x: p.position.x, y: p.position.y + 1.1, z: p.position.z }, local: p.id === this.localId });
+    }
+    for (const l of lanternFields(snapshot).lanterns ?? []) {
+      if (!l || typeof l.id !== 'string' || !l.position) continue;
+      const remaining = typeof l.gutterAt === 'number' ? l.gutterAt - serverNow : FEEL_TUNING.lanternGutterMs;
+      if (remaining <= 0) continue;
+      const sputter = Math.pow(Math.max(0, Math.min(1, 1 - remaining / FEEL_TUNING.lanternGutterMs)), 1.5);
+      out.push({ id: `l:${l.id}`, position: { x: l.position.x, y: l.position.y + 0.3, z: l.position.z }, sputter });
+    }
+    return out;
+  }
+
+  private longDarkClock(remainingMs: number): void {
+    if (!(remainingMs > 0) || remainingMs > FEEL_TUNING.longDarkTickMs) { this.lastTickSecond = -1; return; }
+    const second = Math.ceil(remainingMs / 1000);
+    if (second !== this.lastTickSecond) {
+      this.lastTickSecond = second;
+      this.audio.playCue('clockTick');
+    }
+  }
+
+  /** Echo-only: the nearest Unseen within 18 m as a faint, coarse (3-step), panned low presence. */
+  private echoPresence(echo: boolean, players: PlayerState[], me: Vec3, yaw: number): void {
+    if (!echo) { this.audio.setPresence(0, 0); return; }
+    let best: PlayerState | undefined, bestD = Infinity;
+    for (const p of players) {
+      if (p.role !== 'entity' || !p.alive) continue;
+      const d = Math.hypot(p.position.x - me.x, p.position.z - me.z);
+      if (d < bestD) { bestD = d; best = p; }
+    }
+    if (!best || bestD > FEEL_TUNING.presenceRange) { this.audio.setPresence(0, 0); return; }
+    const level = bestD <= 6 ? 1 : bestD <= 12 ? 0.66 : 0.33;
+    const dx = best.position.x - me.x, dz = best.position.z - me.z;
+    const pan = bestD > 0.01 ? Math.max(-1, Math.min(1, (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / bestD)) : 0;
+    this.audio.setPresence(level, pan);
+  }
+
+  private snuffed(position: Vec3 | undefined, localNow: number): void {
+    if (!this.dedup.claim('snuff', localNow, FEEL_TUNING.dedupWindowMs)) return;
+    const local = this.localPlayer();
+    const me = this.lastPredicted ?? local?.position;
+    const channeling = (local?.channel?.kind as string | undefined) === 'snuff';
+    const near = channeling || (!!position && !!me && Math.hypot(position.x - me.x, position.z - me.z) <= FEEL_TUNING.snuffNearRange);
+    this.audio.snuffed(position, near);
+  }
+
+  private unveiled(localNow: number): void {
+    if (!this.dedup.claim('unveiled', localNow, FEEL_TUNING.dedupWindowMs)) return;
+    this.audio.playCue('unveiled');
+    this.camera.addTrauma(this.localPlayer()?.role === 'entity' ? 0.4 : 0.15);
+  }
+
+  private cueReady(local: PlayerState, ability: LocalAbility, localNow: number): boolean {
+    const readyAt = local.cooldowns?.[ability as AbilityName];
+    return localCueReady({
+      readyAt,
+      serverNow: this.clock.ready ? this.clock.serverNow(localNow) : undefined,
+      sinceLastCueMs: localNow - (this.lastLocalCue.get(ability) ?? -Infinity),
+      mirrorMs: FEEL_TUNING.localMirrorMs[ability as AbilityName] ?? 0,
+    });
+  }
+
+  private batteryFlicker(local: PlayerState, alive: boolean, localNow: number): void {
+    const battery = local.battery;
+    if (!alive || local.role !== 'human' || typeof battery !== 'number' || local.flashlightOn === false
+      || battery >= EVENT_THRESHOLDS.batteryLow || battery <= 0) { this.nextFlickerAt = 0; return; }
+    const t = battery / EVENT_THRESHOLDS.batteryLow;
+    const interval = FEEL_TUNING.batteryFlickerFastMs + (FEEL_TUNING.batteryFlickerSlowMs - FEEL_TUNING.batteryFlickerFastMs) * t;
+    if (this.nextFlickerAt === 0) { this.nextFlickerAt = localNow + interval * 0.5; return; }
+    if (localNow >= this.nextFlickerAt) {
+      this.audio.playCue('batteryLow');
+      this.nextFlickerAt = localNow + interval * (0.75 + Math.random() * 0.5);
+    }
+  }
+
+  private trackRemoteSpeed(players: PlayerState[], dt: number): void {
+    const seen = new Set<string>();
+    for (const p of players) {
+      if (p.id === this.localId) continue;
+      seen.add(p.id);
+      const state = this.remoteSpeed.get(p.id);
+      if (!state) { this.remoteSpeed.set(p.id, { x: p.position.x, z: p.position.z, speed: 0 }); continue; }
+      if (dt <= 0) continue;
+      const moved = Math.hypot(p.position.x - state.x, p.position.z - state.z);
+      state.x = p.position.x; state.z = p.position.z;
+      const instant = moved > 2 ? 0 : moved / dt;
+      state.speed += (instant - state.speed) * (1 - Math.exp(-dt / FEEL_TUNING.remoteSpeedTau));
+    }
+    for (const id of [...this.remoteSpeed.keys()]) if (!seen.has(id)) this.remoteSpeed.delete(id);
+  }
+
+  private remoteFootsteps(players: PlayerState[]): void {
+    const seen = new Set<string>();
+    const playing = this.snapshot?.phase === 'playing';
+    for (const p of players) {
+      if (p.id === this.localId) continue;
+      seen.add(p.id);
+      const state = this.remoteSteps.get(p.id);
+      if (!state) { this.remoteSteps.set(p.id, { x: p.position.x, z: p.position.z, travelled: 0 }); continue; }
+      const moved = Math.hypot(p.position.x - state.x, p.position.z - state.z);
+      state.x = p.position.x; state.z = p.position.z;
+      if (moved > 2 || !p.alive || !playing || p.position.y > 0.08) { state.travelled = 0; continue; }
+      state.travelled += moved;
+      const stride = CAMERA_PROFILES[p.role].stepLength;
+      if (state.travelled >= stride) {
+        state.travelled -= stride;
+        this.audio.footstep(p.role, {
+          position: p.position, crouch: p.crouching,
+          gain: p.role === 'entity' ? FEEL_TUNING.remoteFootstepEntityGain : 1,
+        });
+      }
+    }
+    for (const id of [...this.remoteSteps.keys()]) if (!seen.has(id)) this.remoteSteps.delete(id);
+  }
+
+  private wardLit(localNow: number): void {
+    if (this.dedup.claim('ward', localNow, FEEL_TUNING.dedupWindowMs)) this.audio.playCue('wardLit');
+  }
+
+  private revived(playerId: string | undefined, position: Vec3 | undefined, localNow: number): void {
+    if (!this.dedup.claim('revive', localNow, FEEL_TUNING.dedupWindowMs)) return;
+    if (playerId && playerId === this.localId) {
+      this.audio.reviveRelief();
+    } else {
+      const at = position ?? (playerId ? this.snapshot?.players.find(p => p.id === playerId)?.position : undefined);
+      this.audio.reviveRelief(at ?? this.lastPredicted ?? { x: 0, y: 0, z: 0 });
+    }
+  }
+
+  private blackout(position: Vec3 | undefined, radius: number | undefined, localNow: number): void {
+    if (!this.dedup.claim('blackout', localNow, FEEL_TUNING.dedupWindowMs)) return;
+    const me = this.lastPredicted ?? this.localPlayer()?.position;
+    const r = radius ?? FEEL_TUNING.blackoutDefaultRadius;
+    if (!position || !me || Math.hypot(position.x - me.x, position.z - me.z) <= r) {
+      this.audio.playCue('blackout');
+      this.camera.addTrauma(0.12);
+    } else this.audio.playCue('blackoutDistant', position);
+  }
+
+  /** Whether the local human is plausibly the one whose beam exposed the entity at `position`. */
+  private localBeamOn(position: Vec3): boolean {
+    const local = this.localPlayer();
+    const me = this.lastPredicted ?? local?.position;
+    if (!local || !me || local.role !== 'human' || !local.alive || local.flashlightOn === false) return false;
+    const dx = position.x - me.x, dz = position.z - me.z;
+    const d = Math.hypot(dx, dz);
+    if (d > FEEL_TUNING.exposeStingRange) return false;
+    if (d < 0.5) return true;
+    const facing = (-Math.sin(this.lastYaw) * dx - Math.cos(this.lastYaw) * dz) / d;
+    return facing >= FEEL_TUNING.exposeStingCone;
+  }
+
+  private handle(event: FeelEvent, localNow: number): void {
+    const effect = this.world.playEffect?.bind(this.world);
+    switch (event.kind) {
+      case 'localHit':
+        if (!this.dedup.claim(`hit:${this.localId}`, localNow, FEEL_TUNING.hitDedupWindowMs)) break;
+        this.audio.playCue('hit');
+        effect?.('hit');
+        break;
+      case 'remoteHit':
+        if (!this.dedup.claim(`hit:${event.playerId}`, localNow, FEEL_TUNING.hitDedupWindowMs)) break;
+        this.audio.playCue('hit', event.position);
+        effect?.('hit', event.position);
+        break;
+      case 'localIncapacitated':
+        this.audio.setHeartbeat(0);
+        this.audio.playCue('incapacitated');
+        effect?.('incapacitated');
+        break;
+      case 'remoteIncapacitated':
+        this.audio.playCue('remoteIncapacitated', event.position);
+        effect?.('incapacitated', event.position);
+        break;
+      case 'localRespawned':
+        this.camera.reset();
+        break;
+      case 'localMarked':
+        this.audio.playCue('marked');
+        effect?.('flare', this.predictor.position);
+        break;
+      case 'entityMarked':
+        this.audio.playCue('marked', event.position);
+        effect?.('flare', event.position);
+        break;
+      case 'reveal':
+        this.audio.playCue('reveal', event.local ? undefined : event.position);
+        effect?.('reveal', event.position);
+        break;
+      case 'pickup':
+        this.audio.pickup();
+        break;
+      case 'throw':
+        this.audio.playCue('throw', event.local ? undefined : event.position);
+        effect?.('throw', event.position);
+        break;
+      case 'impact':
+        this.audio.impact(event.propKind, event.speed, event.position);
+        break;
+      case 'noise':
+        this.noise(event.noise);
+        break;
+      case 'wardLit':
+        this.wardLit(localNow);
+        break;
+      case 'containment': {
+        // Let a simultaneous ward stinger breathe before the toll.
+        const sinceWard = localNow - this.dedup.lastAt('ward');
+        this.audio.containment(event.points, event.goal, sinceWard < 1400 ? (1400 - sinceWard) / 1000 : 0);
+        break;
+      }
+      case 'blackoutStart':
+        this.blackout(event.blackout.position, event.blackout.radius, localNow);
+        break;
+      case 'revived':
+        this.revived(event.playerId, event.position, localNow);
+        break;
+      case 'exposed':
+        if (event.local) { this.audio.playCue('exposedHiss'); }
+        else if (this.localBeamOn(event.position)) this.audio.playCue('exposeSting');
+        break;
+      case 'empowered':
+        if (event.local) this.audio.playCue('empowered');
+        break;
+      case 'veilBurn':
+        if (event.local) {
+          this.burnRate = event.rate;
+          this.burnSeenAt = localNow;
+          if (this.dedup.claim('sizzle', localNow, FEEL_TUNING.sizzleIntervalMs)) this.audio.playCue('veilSizzle');
+        } else {
+          const local = this.localPlayer();
+          if (local && lightFields(local).focusing && this.localBeamOn(event.position)) {
+            this.beamBurningAt = localNow;
+            if (this.dedup.claim('sizzle', localNow, FEEL_TUNING.sizzleIntervalMs)) this.audio.playCue('veilSizzle', event.position);
+          }
+        }
+        break;
+      case 'unveiled':
+        this.unveiled(localNow);
+        break;
+      case 'wardSnuffed':
+        this.snuffed(event.position, localNow);
+        break;
+      case 'lanternTake':
+        this.audio.playCue('lanternTake', event.local ? undefined : event.position);
+        break;
+      case 'lanternPlace':
+        this.audio.playCue('lanternPlace', event.local ? undefined : event.position);
+        break;
+      case 'lanternGutter':
+        this.audio.playCue('gutter', event.position);
+        break;
+      case 'bindingHourStart':
+        if (this.dedup.claim('bindingHour', localNow, 5000)) this.audio.playCue('bindingHour');
+        break;
+      case 'longDarkStart':
+        if (this.dedup.claim('longDark', localNow, 5000)) this.audio.playCue('longDark');
+        break;
+      case 'batteryLow':
+        this.audio.playCue('batteryLow');
+        break;
+      case 'batteryDead':
+        this.audio.playCue('batteryDead');
+        break;
+    }
+  }
+
+  private noise(noise: NoiseState): void {
+    const role = this.localPlayer()?.role;
+    switch (noise.kind) {
+      case 'footsteps':
+      case 'decoy':
+        // One shared path: a decoy must never sound different from a real human walking.
+        this.audio.footstepTrail(noise.position);
+        break;
+      case 'ward': {
+        const local = this.localPlayer();
+        const me = this.lastPredicted ?? local?.position;
+        // The channeler hears their own choir instead of their own pulse.
+        if (local?.channel?.kind === 'ward' && me && Math.hypot(noise.position.x - me.x, noise.position.z - me.z) < 2.5) break;
+        this.audio.wardPulse(noise.position, role === 'entity');
+        break;
+      }
+      default:
+        this.audio.noise(noise.kind, noise.position);
+        if (noise.kind === 'whisper' || noise.kind === 'disturb') this.world.playEffect?.(noise.kind, noise.position);
+        break;
+    }
+  }
+}
+
+export function createFeelController(world: FeelWorld, audio: FeelAudio, options?: FeelOptions): FeelController {
+  return new FeelController(world, audio, options);
+}

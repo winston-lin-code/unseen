@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-server/
+coverage/
+*.log
+.env
+.env.*
+
+# Local Copilot/agent runtime hooks (not part of the game)
+.github/modernize/

@@ -1,0 +1,145 @@
+import type { ClientVoiceMessage, ServerVoiceMessage, VoiceSnapshotFields } from './voiceProtocol.js';
+export type Role = 'human' | 'entity';
+export type Mode = 'hunt' | 'sandbox';
+export type RoomPhase = 'lobby' | 'playing';
+export type MapId = 'research-facility' | 'hollow-lane' | 'ashgrove-manor';
+
+export interface Vec3 { x: number; y: number; z: number }
+export interface PlayerState {
+  id: string;
+  name: string;
+  role: Role;
+  position: Vec3;
+  rotation: number;
+  health: number;
+  alive: boolean;
+  crouching: boolean;
+  carrying?: string;
+  revealUntil: number;
+  markedUntil: number;
+  stunHits: number;
+  ready: boolean;
+  lastInputAt: number;
+  /** Server-owned ready-at times (server clock ms) per ability. Display only. */
+  cooldowns?: Partial<Record<AbilityName, number>>;
+  /** Human flashlight state, owned by the server (toggled via the 'flashlight' ability). */
+  flashlightOn?: boolean;
+  /** Human flashlight battery 0..1; drains while on, recharges while off. */
+  battery?: number;
+  /** Human stun-flare charges remaining. */
+  flares?: number;
+  /** Entity hunger 0..1; builds while stalking unseen near humans, empowers the next attack. */
+  hunger?: number;
+  /** Entity is caught in a human flashlight beam until this server time (more visible). */
+  exposedUntil?: number;
+  /** Active channel (ward lighting or reviving a downed ally). */
+  channel?: ChannelState;
+  /** Server time the player was incapacitated, if down. */
+  downedAt?: number;
+  /** Entity veil 0..1 (default 1). Focused beams and flares burn it; at 0 the entity is unveiled. */
+  veil?: number;
+  /** Entity is unveiled (fully visible, slowed, cannot attack/blackout/decoy, bindable) until this server time. */
+  unveiledUntil?: number;
+  /** Human focus beam is on (focus held, flashlight lit). Server-owned. */
+  focusing?: boolean;
+  /** Downed human in Hunt with respawn off: a ghostly Echo (alive=false) that can move and 'ping' until revived. */
+  echo?: boolean;
+  /** Human is carrying a ward flame (lantern): a visible beacon that kindles unlit wards. */
+  lantern?: boolean;
+}
+export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping';
+export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'; targetId: string; startedAt: number; endsAt: number }
+/** `region` is the radius (m) of the ward's light region: lit regions recharge flashlights and weaken veil regen. */
+export interface WardState {
+  id: string; label: string; position: Vec3; lit: boolean;
+  /** Lit 1 / unlit 0; while the Unseen snuffs a lit ward it drains from 1 toward 0. */
+  progress: number;
+  region: number;
+  /** Server time a lit ward can hand out its next flame (one per 8 s). */
+  flameReadyAt?: number;
+}
+/** A lantern dropped on the floor. It gutters out at `gutterAt` unless a human picks it up. */
+export interface DroppedLanternState { id: string; position: Vec3; gutterAt: number }
+export interface BlackoutState { id: string; position: Vec3; radius: number; until: number }
+export type RoundWinner = 'humans'|'entity'|'none';
+export type MotionBearing = 'ahead'|'left'|'right'|'behind';
+export interface PropState {
+  id: string;
+  kind: 'chair' | 'crate' | 'barrier' | 'bottle' | 'case';
+  position: Vec3;
+  rotation: number;
+  velocity: Vec3;
+  carrierId?: string;
+}
+export interface NoiseState { id: string; position: Vec3; kind: 'whisper' | 'footsteps' | 'disturb' | 'decoy' | 'ward'; expiresAt: number }
+export interface RoomSnapshot {
+  roomCode: string;
+  mode: Mode;
+  phase: RoomPhase;
+  hostId: string;
+  roundEndsAt: number;
+  serverTime: number;
+  players: PlayerState[];
+  props: PropState[];
+  noises: NoiseState[];
+  settings: {
+    roundLength: number;
+    humanHealth: number;
+    respawn: boolean;
+    friendlyFire: boolean;
+  };
+  mapId: MapId;
+  /** Voice roster (consent), radio state and active mimics. Merged by the voice relay. */
+  voice?: VoiceSnapshotFields;
+  /** Ward anchors humans can light (Hunt). Each lit ward counts as one containment point. */
+  wards?: WardState[];
+  /** Active entity blackouts: map lights and flashlights fail inside the radius. */
+  blackouts?: BlackoutState[];
+  /** HUD only: number of lit wards (containment) out of the map's ward count (containmentGoal). Not a win condition. */
+  containment?: number;
+  containmentGoal?: number;
+  /** All wards lit: entity veil capped at 0.5 and it stays exposed; one bind wins the Hunt for humans. */
+  bindingHour?: boolean;
+  /** Every ward is dark: if none is relit before this server time, the Unseen wins. Absent when not running. */
+  longDarkEndsAt?: number;
+  /** Dropped lanterns waiting to be picked up (or snuffed by the Unseen). */
+  lanterns?: DroppedLanternState[];
+}
+
+export interface InputIntent {
+  type: 'input';
+  forward: number;
+  strafe: number;
+  sprint: boolean;
+  crouch: boolean;
+  jump: boolean;
+  yaw: number;
+  /** Human focus beam held (right mouse). Anything but `true` is treated as false. */
+  focus?: boolean;
+}
+export type ClientMessage =
+  | { type: 'join'; name: string; roomCode?: string }
+  | { type: 'create'; name: string }
+  | { type: 'setRole'; targetId: string; role: Role }
+  | { type: 'setMode'; mode: Mode }
+  | { type: 'setMap'; mapId: MapId }
+  | { type: 'setSetting'; key: 'roundLength'|'humanHealth'|'respawn'|'friendlyFire'; value: number|boolean }
+  | { type: 'startRound' }
+  | { type: 'restartRound' }
+  | { type: 'leave' }
+  | InputIntent
+  | { type: 'interact'; action: 'grab'|'drop'|'throw'|'use'; propId?: string }
+  | { type: 'ability'; ability: AbilityName }
+  | { type: 'chat'; text: string }
+  | ClientVoiceMessage;
+
+export type ServerMessage =
+  | { type: 'welcome'; id: string }
+  | { type: 'snapshot'; snapshot: RoomSnapshot }
+  | { type: 'chat'; id: string; name: string; text: string }
+  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3 }
+  | { type: 'error'; text: string }
+  | ServerVoiceMessage;
+
+export const FACILITY_BOUNDS = { minX: -30, maxX: 30, minZ: -22, maxZ: 22 };
+export const SNAPSHOT_INTERVAL = 50;

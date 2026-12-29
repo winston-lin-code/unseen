@@ -1,0 +1,85 @@
+# The Unseen — Phase 1 Prototype
+
+## Windows Startup (after dependencies are approved and installed)
+
+From PowerShell in this folder:
+
+```powershell
+npm install
+npm run dev
+```
+
+Open `http://localhost:5173` in the first browser tab. Other tabs or PCs join at `http://<server-host-lan-ip>:5173` and enter the room code. The server must be reachable on port `5173` (HTTP/Vite) and `8080` (WebSocket). For local Windows testing, Windows Firewall may need to allow Node.js for Private networks. Browsers only allow microphones on HTTPS or `localhost`, so proximity voice will not work for LAN players on plain `http://<lan-ip>`; text chat still works. Use the hosted HTTPS deployment for voice.
+
+Useful scripts:
+
+- `npm run dev` — Vite client and authoritative WebSocket server.
+- `npm run build` — type-check and production build.
+- `npm test` — unit and real-WebSocket tests (about 350).
+- `npm start` — run the compiled server (run `npm run build` first).
+
+For a single-instance Render free-tier online playtest, see [deployment instructions](docs/deployment.md).
+
+## How to play (30 seconds)
+
+One player is **the Unseen**; everyone else is **human**. The HUD always shows your objective and keys (press **H** to hide/show).
+
+- **Humans:** carry the flame between wards (E at a lit ward takes a lantern, E at a dark ward places it). Light every ward to start the **Binding Hour**, then burn the Unseen's veil with a focused beam (hold right-click) and flares until it is **Unveiled**, and hold E next to it to **Bind** it. Having 3+ wards lit when time runs out also wins.
+- **The Unseen:** snuff wards and dropped lanterns (E). If every ward is dark for 45 s (**the Long Dark**), or fewer than 3 are lit at time-out, you win. Light burns your veil, so black out lamps first.
+- Downed humans (respawn off) become **Echoes**: ghosts who can ping the Unseen's position (Q) and wait for a revive (E).
+
+## Controls
+
+| Key | Human | The Unseen |
+|---|---|---|
+| WASD / Mouse / Shift / C / Space | move / look / sprint / crouch / jump | same (crouch still 2 s = ambush) |
+| E | take/place flame, bind, revive, grab/drop | snuff ward or lantern, grab/drop |
+| Click | stun flare (or throw held prop) | slash (or throw) |
+| Right-click (hold) | focus beam: burns the veil, drains battery | — |
+| F | flashlight | blackout (lights die nearby) |
+| Q | motion scan (direction only) | decoy footsteps |
+| R | stun flare | reveal surge |
+| 2 | — | mimic a stolen voice (or whisper) |
+| 3 | — | disturb nearest prop |
+| V (hold) | walkie-talkie | — |
+| Enter / H / Esc | chat / hide controls / free cursor | same |
+
+Your flashlight flickers when the Unseen is close. Voice is optional and opt-in in the lobby; see the disclosure there about Mimic.
+
+## Multiplayer
+
+Create or join a private room from the lobby. The host assigns roles and starts/restarts rounds. State such as health, position, inventory, and props is owned and validated by the server.
+
+## Dependencies
+
+Install the pinned packages with `npm install` if they are not present.
+
+| Package | Version | Source |
+|---|---:|---|
+| three | 0.180.0 | npm: `three` |
+| express | 5.1.0 | npm: `express` |
+| ws | 8.18.3 | npm: `ws` |
+| vite | 7.1.5 | npm: `vite` |
+| typescript | 5.9.2 | npm: `typescript` |
+| concurrently | 9.2.1 | npm: `concurrently` |
+| tsx | 4.20.5 | npm: `tsx` |
+| vitest | 3.2.4 | npm: `vitest` |
+| @types/node | 24.3.0 | npm: `@types/node` |
+| @types/ws | 8.18.1 | npm: `@types/ws` |
+| @types/express | 5.0.3 | npm: `@types/express` |
+
+Versions are pinned for reproducibility. Vite 7 expects Node.js 20.19+ or 22.12+.
+
+## Scope Boundary
+
+This is the Phase 1 prototype, not a public commercial service. It includes a playable facility, roles, gadgets, abilities, props, private-room networking, and host controls. It does not include profiles, progression, achievements, unlockables, matchmaking, public deployment, or persistent storage.
+
+## Maps
+
+The lobby host can select:
+
+- Research Facility — labs, tunnels and a sealed containment chamber (5 wards).
+- Hollow Lane — a dead-end cul-de-sac at night: a half-built house frame, playground, culvert and ravine (6 wards).
+- Ashgrove Manor — a decaying manor loop: conservatory, chapel, collapsed ballroom and a servants' passage (4 wards).
+
+All maps are original procedural layouts with no downloaded assets. Stairs and balconies are visual only; there is no vertical traversal yet.
