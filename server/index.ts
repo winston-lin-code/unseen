@@ -16,7 +16,7 @@ import {
 import {
   CROUCH_EYE_HEIGHT, EYE_HEIGHT, FEED_RANGE, HISTORY_MS, PositionHistory, ReelRecorder, cameraCatches, clampPitch, clampRewind,
   createWeaponState, finishReload, firstTouched, hashSeed, isWeaponKind, mulberry32, omenActive, omenText, parseLoadout,
-  pelletDirections, pounceEnd, scanBand, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
+  damageAt, pelletDirections, pounceEnd, scanBand, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
   type OmenSchedule, type ShotTarget,
 } from '../shared/wave3Rules.js';
 import { calculateMovementDelta, ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName } from '../shared/gameRules.js';
@@ -719,7 +719,7 @@ function toggleCling(room: Room, entity: PlayerState, now: number) {
   entity.crouching=false;
   const vertical=getVerticalState(entity.id); vertical.velocityY=0; vertical.grounded=false;
   // Private: humans only learn what the snapshot already shows.
-  sendToPlayer(entity.id,{type:'event',kind:'cling',text:'You cling to the wall. Attack to pounce',playerId:entity.id,position:{...entity.position}});
+  sendToPlayer(entity.id,{type:'event',kind:'cling',text:'You cling to the wall. Click to pounce',playerId:entity.id,position:{...entity.position}});
 }
 
 function startPounce(room: Room, entity: PlayerState, now: number) {
@@ -863,9 +863,12 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
     const result=tracePellet(map,origin,dir,spec.range,targets);
     to.push({x:Math.round(result.point.x*100)/100,y:Math.round(result.point.y*100)/100,z:Math.round(result.point.z*100)/100});
     if (!result.targetId) continue;
-    if (result.targetId===entity?.id) entityDamage+=spec.damage;
-    else friendly.set(result.targetId,(friendly.get(result.targetId)??0)+spec.damage);
+    const dealt=damageAt(spec,result.distance);
+    if (result.targetId===entity?.id) entityDamage+=dealt;
+    else friendly.set(result.targetId,(friendly.get(result.targetId)??0)+dealt);
   }
+  entityDamage=Math.round(entityDamage);
+  for (const [id,d] of friendly) friendly.set(id,Math.round(d));
   broadcast(room,{type:'event',kind:'shot',text:'',playerId:shooter.id,shot:{by:shooter.id,from:origin,to,hit:entityDamage>0,...(entityDamage>0?{damage:entityDamage}:{})}});
   // One gunfire noise per shooter, refreshed rather than stacked (snapshot size).
   const existing=room.noises.find(n=>n.kind==='gunfire' && n.sourceId===shooter.id);

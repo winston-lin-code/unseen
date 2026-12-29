@@ -1,3 +1,4 @@
+import { damageAt } from '../shared/wave3Rules';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
@@ -269,13 +270,18 @@ describe('wave 3 over real WebSockets', () => {
     const dist = Math.hypot(it.x - pa.x, it.z - pa.z);
     const yaw = Math.atan2(-(it.x - pa.x), -(it.z - pa.z));
     const pitch = Math.atan2(0.95 - 1.6, dist);
+    // Long shot: damage falls off with distance (see damageAt).
+    const dealt = Math.round(damageAt(WEAPONS.rifle, Math.hypot(dist, 0.65) - 0.5));
+    expect(dealt).toBeLessThanOrEqual(WEAPONS.rifle.damage);
     a.send({ type: 'fire', yaw, pitch, viewTime: state.serverTime, weapon: 'pistol' }); // not equipped: ignored
     a.send({ type: 'fire', yaw, pitch, viewTime: state.serverTime, weapon: 'rifle' });
     const hit = await b.event('hit shot', e => e.kind === 'shot');
-    expect(hit.shot).toMatchObject({ by: player(state, a).id, hit: true, damage: WEAPONS.rifle.damage });
+    expect(hit.shot).toMatchObject({ by: player(state, a).id, hit: true });
+    expect(Math.abs(hit.shot!.damage! - dealt)).toBeLessThanOrEqual(1);
+    const taken = hit.shot!.damage!;
     expect(hit.shot!.to).toHaveLength(1);
     expect(Math.hypot(hit.shot!.to[0].x - it.x, hit.shot!.to[0].z - it.z)).toBeLessThan(0.6);
-    state = await host.next('damage', s => player(s, host).health === max - WEAPONS.rifle.damage);
+    state = await host.next('damage', s => player(s, host).health === max - taken);
     expect(state.noises.filter(n => n.kind === 'gunfire')).toEqual([expect.objectContaining({ sourceId: player(state, a).id })]);
     expect(player(state, a).weapon!.ammo.rifle!.mag).toBe(29);
     expect(host.events.filter(e => e.kind === 'shot')).toHaveLength(1);
@@ -286,7 +292,7 @@ describe('wave 3 over real WebSockets', () => {
     a.send({ type: 'fire', yaw, pitch, viewTime: state.serverTime, weapon: 'rifle' }); // refused mid-reload
     state = await host.next('reloaded', s => player(s, a).weapon!.ammo.rifle!.mag === 30, 5000);
     expect(player(state, a).weapon!.ammo.rifle!.reserve).toBe(89);
-    expect(player(state, host).health).toBe(max - WEAPONS.rifle.damage);
+    expect(player(state, host).health).toBe(max - taken);
     a.send({ type: 'ability', ability: 'swap' });
     state = await host.next('swapped', s => player(s, a).weapon!.equipped === 'pistol');
 
@@ -300,7 +306,7 @@ describe('wave 3 over real WebSockets', () => {
     expect(blocked.shot!.to).toHaveLength(WEAPONS.shotgun.pellets);
     for (const p of blocked.shot!.to) expect(p.z).toBeGreaterThan(17);
     state = await host.next('after blocked', s => player(s, b).weapon!.ammo.shotgun!.mag === 5);
-    expect(player(state, host).health).toBe(max - WEAPONS.rifle.damage);
+    expect(player(state, host).health).toBe(max - taken);
 
     // The Unseen goes around the wall and downs B; A comes over (but not too close).
     await Promise.all([
@@ -318,8 +324,8 @@ describe('wave 3 over real WebSockets', () => {
     expect(player(feeding, host).channel!.targetId).toBe(player(state, b).id);
     const fed = await a.event('fed', e => e.kind === 'feed', 6000);
     expect(fed).toMatchObject({ text: 'The Unseen fed on Human1', targetId: player(state, b).id });
-    state = await host.next('healed', s => player(s, host).health > max - WEAPONS.rifle.damage);
-    expect(player(state, host).health).toBe(Math.min(max, Math.round(max - WEAPONS.rifle.damage + FEED_HEAL_FRACTION * max)));
+    state = await host.next('healed', s => player(s, host).health > max - taken);
+    expect(player(state, host).health).toBe(Math.min(max, Math.round(max - taken + FEED_HEAL_FRACTION * max)));
     expect(player(state, b)).toMatchObject({ alive: false, echo: false });
 
     // A cannot revive a fed soldier.

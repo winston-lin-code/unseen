@@ -272,3 +272,33 @@ describe('reveal reel', () => {
     expect(decimateSamples([0, 1, 1, 1, 1, 2, 2, 1, 2, 3, 3, 1], 2)).toEqual([0, 1, 1, 1, 2, 3, 3, 1]);
   });
 });
+
+describe('shots and cover height', () => {
+  const eye = { x: 0, y: 1.6, z: 0 };
+  const forward = { x: 0, y: 0, z: -1 };
+  const footprint = { id: 'c', minX: -1, maxX: 1, minZ: -5, maxZ: -4, purpose: 'cover' };
+  const box = (y: number, h: number) => ({ id: 'c-box', kind: 'cover' as const, position: { x: 0, y, z: -4.5 }, size: { x: 2, y: h, z: 1 }, color: 0, collisionId: 'c' });
+  const target = [{ id: 'e', base: { x: 0, y: 0, z: -10 } }];
+
+  it('flies over low cover but stops at a full wall', () => {
+    expect(tracePellet({ collisions: [footprint], geometry: [box(0.5, 1)] }, eye, forward, 60, target).targetId).toBe('e');
+    expect(tracePellet({ collisions: [footprint], geometry: [box(2, 4)] }, eye, forward, 60, target).targetId).toBeUndefined();
+    // No visual box: the footprint counts as full height.
+    expect(rayWallDistance({ collisions: [footprint] }, eye, forward, 60)).toBeCloseTo(4);
+  });
+
+  it('a downward shot hits the top of low cover', () => {
+    const down = viewDirection(0, -Math.atan(0.6 / 4.5));
+    const d = rayWallDistance({ collisions: [footprint], geometry: [box(0.5, 1)] }, eye, down, 60);
+    expect(eye.y + down.y * d).toBeCloseTo(1, 1);
+  });
+
+  it('falls off with distance, never below half', async () => {
+    const { damageAt } = await import('../shared/wave3Rules');
+    const rifle = { damage: 14, range: 60 };
+    expect(damageAt(rifle, 10)).toBe(14);
+    expect(damageAt(rifle, 60)).toBe(7);
+    expect(damageAt(rifle, 40)).toBeGreaterThan(7);
+    expect(damageAt(rifle, 40)).toBeLessThan(14);
+  });
+});

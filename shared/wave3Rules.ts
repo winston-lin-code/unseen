@@ -129,16 +129,61 @@ export function segmentBoxEntry(a: Flat, b: Flat, box: Pick<MapCollision, 'minX'
   return t0;
 }
 
-/** Distance along a unit 3D ray to the first wall footprint (full height) or the floor, capped at range. */
-export function rayWallDistance(map: Pick<GrayboxMap, 'collisions'>, origin: Vec3, dir: Vec3, range: number): number {
+type ShotMap = Pick<GrayboxMap, 'collisions'> & Partial<Pick<GrayboxMap, 'geometry'>>;
+const spanCache = new WeakMap<object, Map<string, [number, number]>>();
+/** Vertical extent [bottom, top] of each collision footprint, from the visual boxes that use it. */
+export function collisionSpans(map: ShotMap): Map<string, [number, number]> {
+  let spans = spanCache.get(map);
+  if (spans) return spans;
+  spans = new Map();
+  for (const box of map.geometry ?? []) {
+    if (!box.collisionId) continue;
+    const lo = box.position.y - box.size.y / 2, hi = box.position.y + box.size.y / 2;
+    const prev = spans.get(box.collisionId);
+    spans.set(box.collisionId, prev ? [Math.min(prev[0], lo), Math.max(prev[1], hi)] : [lo, hi]);
+  }
+  spanCache.set(map, spans);
+  return spans;
+}
+
+/**
+ * Distance along a unit 3D ray to the first solid it really touches, or the floor, capped at range.
+ * A footprint only stops the ray if the ray is inside the box's height while crossing it, so shots
+ * pass over crates and low walls (and under nothing: footprints without a visual box are full height).
+ */
+export function rayWallDistance(map: ShotMap, origin: Vec3, dir: Vec3, range: number): number {
   const end = { x: origin.x + dir.x * range, z: origin.z + dir.z * range };
+  const spans = collisionSpans(map);
   let best = range;
   for (const box of map.collisions) {
     const t = segmentBoxEntry(origin, end, box);
-    if (t !== undefined) best = Math.min(best, t * range);
+    if (t === undefined || t * range >= best) continue;
+    const span = spans.get(box.id);
+    if (span) {
+      // Exit distance: enter the reversed segment, then convert back.
+      const back = segmentBoxEntry(end, origin, box) ?? 0;
+      const tIn = t * range, tOut = (1 - back) * range;
+      const y0 = origin.y + dir.y * tIn, y1 = origin.y + dir.y * tOut;
+      if (Math.min(y0, y1) > span[1] || Math.max(y0, y1) < span[0]) continue;
+      // Entering from above/below: the hit point is where the ray reaches the box's height.
+      let hit = tIn;
+      if (y0 > span[1] && dir.y < 0) hit = (span[1] - origin.y) / dir.y;
+      else if (y0 < span[0] && dir.y > 0) hit = (span[0] - origin.y) / dir.y;
+      best = Math.min(best, Math.max(tIn, hit));
+      continue;
+    }
+    best = Math.min(best, t * range);
   }
   if (dir.y < -1e-9 && origin.y >= 0) best = Math.min(best, origin.y / -dir.y);
   return best;
+}
+
+/** Damage of one pellet at a distance: full out to 35% of range, easing to half at max range. */
+export function damageAt(spec: Pick<WeaponSpec, 'damage' | 'range'>, distance: number): number {
+  const start = spec.range * 0.35;
+  if (distance <= start) return spec.damage;
+  const f = Math.min(1, (distance - start) / (spec.range - start));
+  return spec.damage * (1 - 0.5 * f);
 }
 
 /** Ray (unit dir) vs vertical cylinder standing on `base`. Returns the entry distance within range. */
@@ -173,7 +218,7 @@ export function rayCylinderHit(origin: Vec3, dir: Vec3, range: number, base: Vec
 export interface ShotTarget { id: string; base: Vec3 }
 export interface PelletResult { point: Vec3; distance: number; targetId?: string }
 /** One pellet: nearest of the wall/floor stop and every target cylinder. */
-export function tracePellet(map: Pick<GrayboxMap, 'collisions'>, origin: Vec3, dir: Vec3, range: number, targets: readonly ShotTarget[]): PelletResult {
+export function tracePellet(map: ShotMap, origin: Vec3, dir: Vec3, range: number, targets: readonly ShotTarget[]): PelletResult {
   let best = rayWallDistance(map, origin, dir, range);
   let targetId: string | undefined;
   for (const target of targets) {

@@ -18,14 +18,19 @@ function geo(key: string, make: () => THREE.BufferGeometry) {
   return g;
 }
 
-let sharedMaterials: { metal: THREE.MeshStandardMaterial; polymer: THREE.MeshStandardMaterial; wood: THREE.MeshStandardMaterial; worn: THREE.MeshStandardMaterial } | undefined;
+type Mat = THREE.MeshStandardMaterial;
+let sharedMaterials: { metal: Mat; polymer: Mat; wood: Mat; worn: Mat; brass: Mat; shell: Mat } | undefined;
 function materials() {
   if (!sharedMaterials) {
     sharedMaterials = {
-      metal: new THREE.MeshStandardMaterial({ color: 0x2b2e31, roughness: 0.42, metalness: 0.75 }),
-      polymer: new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.82, metalness: 0.05 }),
-      wood: new THREE.MeshStandardMaterial({ color: 0x4d3423, roughness: 0.66, metalness: 0 }),
-      worn: new THREE.MeshStandardMaterial({ color: 0x55585a, roughness: 0.35, metalness: 0.85 }),
+      // No environment map in the scene, so strongly metallic surfaces would render black. Keep them
+      // mostly diffuse (they pick up the flashlight and ambient light) with a faint self-glow floor.
+      metal: new THREE.MeshStandardMaterial({ color: 0x4a4f55, roughness: 0.38, metalness: 0.35, emissive: 0x0c0e10 }),
+      polymer: new THREE.MeshStandardMaterial({ color: 0x2a2c2f, roughness: 0.78, metalness: 0.05, emissive: 0x08090a }),
+      wood: new THREE.MeshStandardMaterial({ color: 0x6b4630, roughness: 0.6, metalness: 0, emissive: 0x0d0805 }),
+      worn: new THREE.MeshStandardMaterial({ color: 0x7c8186, roughness: 0.3, metalness: 0.45, emissive: 0x0e1012 }),
+      brass: new THREE.MeshStandardMaterial({ color: 0xb08a3e, roughness: 0.35, metalness: 0.5, emissive: 0x140f06 }),
+      shell: new THREE.MeshStandardMaterial({ color: 0x8e2a22, roughness: 0.55, metalness: 0.05, emissive: 0x100403 }),
     };
     for (const m of Object.values(sharedMaterials)) m.userData.shared = true;
   }
@@ -69,6 +74,10 @@ export function createWeaponModel(kind: WeaponKind): WeaponModel {
     part(group, box('r-grip', 0.035, 0.1, 0.045), m.polymer, 0, -0.065, 0.02, 0.3);
     part(group, box('r-sight', 0.02, 0.035, 0.06), m.metal, 0, 0.08, -0.08);
     part(group, box('r-front', 0.012, 0.04, 0.015), m.metal, 0, 0.07, -0.47);
+    part(group, box('r-rail', 0.03, 0.012, 0.3), m.worn, 0, 0.068, -0.12);
+    part(group, box('r-port', 0.004, 0.025, 0.07), m.worn, 0.029, 0.035, -0.06);
+    part(group, tube('r-brake', 0.016, 0.05), m.metal, 0, 0.03, -0.72);
+    part(group, box('r-pad', 0.05, 0.09, 0.02), m.worn, 0, 0.0, 0.31);
     mag = part(group, box('r-mag', 0.032, 0.13, 0.06), m.metal, 0, -0.09, -0.15, -0.18);
     muzzle = new THREE.Vector3(0, 0.03, -0.74);
   } else if (kind === 'shotgun') {
@@ -77,6 +86,9 @@ export function createWeaponModel(kind: WeaponKind): WeaponModel {
     part(group, tube('s-tube', 0.013, 0.5), m.metal, 0, 0.005, -0.44);
     part(group, box('s-stock', 0.05, 0.09, 0.28), m.wood, 0, -0.01, 0.2, 0.08);
     part(group, box('s-grip', 0.036, 0.09, 0.05), m.wood, 0, -0.06, 0.05, 0.35);
+    part(group, box('s-bead', 0.008, 0.01, 0.01), m.brass, 0, 0.066, -0.8);
+    part(group, box('s-guard', 0.012, 0.03, 0.06), m.metal, 0, -0.035, -0.02);
+    for (let i = 0; i < 4; i++) part(group, tube('s-shell', 0.009, 0.045), m.shell, 0.034, 0.03, -0.14 + i * 0.026).rotation.set(Math.PI / 2, 0, 0);
     mag = part(group, box('s-pump', 0.055, 0.05, 0.16), m.wood, 0, 0.0, -0.38);
     muzzle = new THREE.Vector3(0, 0.045, -0.82);
   } else {
@@ -84,16 +96,62 @@ export function createWeaponModel(kind: WeaponKind): WeaponModel {
     part(group, box('p-frame', 0.03, 0.025, 0.15), m.polymer, 0, 0.005, -0.05);
     part(group, box('p-grip', 0.03, 0.1, 0.048), m.polymer, 0, -0.045, 0.02, 0.22);
     part(group, box('p-sight', 0.01, 0.012, 0.012), m.worn, 0, 0.062, -0.14);
+    part(group, box('p-rear', 0.022, 0.012, 0.01), m.worn, 0, 0.062, 0.025);
+    part(group, box('p-hammer', 0.01, 0.018, 0.012), m.metal, 0, 0.055, 0.04, -0.4);
+    part(group, box('p-port', 0.004, 0.018, 0.04), m.brass, 0.017, 0.04, -0.03);
     mag = part(group, box('p-mag', 0.024, 0.04, 0.036), m.metal, 0, -0.095, 0.035, 0.22);
     muzzle = new THREE.Vector3(0, 0.035, -0.16);
   }
   return { group, kind, muzzle, mag };
 }
 
+/**
+ * First-person guns use matcap shading (lighting baked into a tiny texture). The flashlight sits at
+ * the camera, 30 cm from the gun, which blew top faces out to white and left the sides black; a
+ * matcap reads the same in every room, dimmed to sit in the dark. Remote guns keep scene lighting.
+ */
+let matcap: THREE.Texture | null | undefined;
+function matcapTexture(): THREE.Texture | null {
+  if (matcap !== undefined) return matcap;
+  if (typeof document === 'undefined') return (matcap = null);
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d');
+  if (!g) return (matcap = null);
+  // Box faces seen side-on sample the outer ring, so the edge must stay mid-grey, not black.
+  g.fillStyle = '#2a2f33'; g.fillRect(0, 0, 128, 128);
+  const body = g.createRadialGradient(50, 40, 4, 64, 64, 66);
+  body.addColorStop(0, '#c9d0d6'); body.addColorStop(0.5, '#7d868e'); body.addColorStop(0.85, '#4b535a'); body.addColorStop(1, '#353b40');
+  g.fillStyle = body; g.beginPath(); g.arc(64, 64, 64, 0, Math.PI * 2); g.fill();
+  // Cool rim from the left, faint warm bounce from below: reads as metal without a light rig.
+  const rim = g.createLinearGradient(0, 0, 128, 0);
+  rim.addColorStop(0, 'rgba(150,190,215,0.35)'); rim.addColorStop(0.18, 'rgba(150,190,215,0)');
+  g.fillStyle = rim; g.beginPath(); g.arc(64, 64, 64, 0, Math.PI * 2); g.fill();
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return (matcap = tex);
+}
+const viewMaterials = new Map<THREE.Material, THREE.Material>();
+function viewMaterial(source: THREE.Material): THREE.Material {
+  let m = viewMaterials.get(source);
+  if (!m) {
+    const color = (source as THREE.MeshStandardMaterial).color?.clone() ?? new THREE.Color(0x888888);
+    m = new THREE.MeshMatcapMaterial({ color: color.multiplyScalar(1.6), matcap: matcapTexture(), fog: false });
+    m.userData.shared = true;
+    viewMaterials.set(source, m);
+  }
+  return m;
+}
+/** A weapon model for the first-person view: same shapes, matcap materials. */
+export function createViewWeaponModel(kind: WeaponKind): WeaponModel {
+  const model = createWeaponModel(kind);
+  model.group.traverse((o) => { const mesh = o as THREE.Mesh; if (mesh.isMesh) mesh.material = viewMaterial(mesh.material as THREE.Material); });
+  return model;
+}
+
 /** First-person pose per weapon: where it rests relative to the camera. */
 const HOLD: Record<WeaponKind, { x: number; y: number; z: number; scale: number }> = {
-  rifle: { x: 0.2, y: -0.2, z: -0.36, scale: 1 },
-  shotgun: { x: 0.21, y: -0.21, z: -0.34, scale: 1 },
+  rifle: { x: 0.21, y: -0.21, z: -0.4, scale: 0.85 },
+  shotgun: { x: 0.22, y: -0.215, z: -0.38, scale: 0.85 },
   pistol: { x: 0.17, y: -0.16, z: -0.38, scale: 1.15 },
 };
 
@@ -126,7 +184,7 @@ export class Viewmodel {
   private readonly scratch = new THREE.Vector3();
 
   constructor(textures: TextureLibrary) {
-    this.models = { rifle: createWeaponModel('rifle'), shotgun: createWeaponModel('shotgun'), pistol: createWeaponModel('pistol') };
+    this.models = { rifle: createViewWeaponModel('rifle'), shotgun: createViewWeaponModel('shotgun'), pistol: createViewWeaponModel('pistol') };
     for (const model of Object.values(this.models)) {
       model.group.visible = false;
       model.group.traverse((o) => { o.renderOrder = 21; o.frustumCulled = false; });
