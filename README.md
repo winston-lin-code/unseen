@@ -18,7 +18,7 @@ Useful scripts:
 - `npm test` — unit and real-WebSocket tests (about 350).
 - `npm start` — run the compiled server (run `npm run build` first).
 
-For a single-instance Render free-tier online playtest, see [deployment instructions](docs/deployment.md).
+Online playtest: https://the-unseen-playtest.onrender.com (Render free plan; the first visit after it sleeps takes about a minute). See [deployment instructions](docs/deployment.md).
 
 ## How to play (30 seconds)
 
@@ -82,4 +82,4 @@ The lobby host can select:
 - Hollow Lane — a dead-end cul-de-sac at night: a half-built house frame, playground, culvert and ravine (6 wards).
 - Ashgrove Manor — a decaying manor loop: conservatory, chapel, collapsed ballroom and a servants' passage (4 wards).
 
-All maps are original procedural layouts with no downloaded assets. Stairs and balconies are visual only; there is no vertical traversal yet.
+All maps are original procedural layouts with no downloaded assets, played at 96x70 m (authored on a 60x44 grid and spread out at load). Stairs and balconies are visual only; there is no vertical traversal yet.

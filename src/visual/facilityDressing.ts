@@ -4,7 +4,8 @@
  * Nothing here has collision. Other maps are dressed generically from their data.
  */
 import * as THREE from 'three';
-import type { MapBox, MapLabel } from '../../shared/maps/types';
+import type { GrayboxMap, MapBox, MapLabel } from '../../shared/maps/types';
+import { layoutPoint, scaleBox } from '../../shared/maps/scale';
 import type { PlannedLight } from './mapMood';
 
 let detailCount = 0;
@@ -12,32 +13,36 @@ function detail(x: number, y: number, z: number, w: number, h: number, d: number
   return { id: `facility-dressing-${detailCount++}`, kind: 'detail', position: { x, y, z }, size: { x: w, y: h, z: d }, color, material };
 }
 
-export function facilityDressingBoxes(): MapBox[] {
+export function facilityDressingBoxes(map: GrayboxMap): MapBox[] {
   detailCount = 0;
   const boxes: MapBox[] = [];
+  const s = map.layoutScale ?? 1;
+  const free = (box: MapBox) => boxes.push(scaleBox(box, s));
+  const onWall = (box: MapBox) => { const p = layoutPoint(map, box.position.x, box.position.z); boxes.push({ ...box, position: { ...box.position, ...p } }); };
   // Ceiling cable runs and vents.
-  boxes.push(detail(-16, 3.72, -7, 0.07, 0.07, 11, 0x2d3839, 'metal'));
-  boxes.push(detail(12, 3.72, -7, 0.07, 0.07, 13, 0x2d3839, 'metal'));
-  boxes.push(detail(2, 3.72, 15, 24, 0.07, 0.07, 0x2d3839, 'metal'));
-  for (const [x, z] of [[-20, -10], [0, -20], [16, -10], [24, 10]] as const) boxes.push(detail(x, 3.92, z, 1.4, 0.08, 0.85, 0x596266, 'metal'));
+  free(detail(-16, 3.72, -7, 0.07, 0.07, 11, 0x2d3839, 'metal'));
+  free(detail(12, 3.72, -7, 0.07, 0.07, 13, 0x2d3839, 'metal'));
+  free(detail(2, 3.72, 15, 24, 0.07, 0.07, 0x2d3839, 'metal'));
+  for (const [x, z] of [[-20, -10], [0, -20], [16, -10], [24, 10]] as const) free(detail(x, 3.92, z, 1.4, 0.08, 0.85, 0x596266, 'metal'));
   // Warning plates and conduits mounted on existing walls.
-  boxes.push(detail(17.96, 2.65, -10, 0.035, 0.16, 2.2, 0x8d4e43, 'brick'));
-  boxes.push(detail(17.96, 2.65, 12, 0.035, 0.16, 2.2, 0x8d4e43, 'brick'));
-  for (const x of [-10, -2, 6]) boxes.push(detail(x, 3.45, -12.735, 0.07, 0.62, 0.035, 0x465357, 'metal'));
+  onWall(detail(17.96, 2.65, -10, 0.035, 0.16, 2.2, 0x8d4e43, 'brick'));
+  onWall(detail(17.96, 2.65, 12, 0.035, 0.16, 2.2, 0x8d4e43, 'brick'));
+  for (const x of [-10, -2, 6]) onWall(detail(x, 3.45, -12.735, 0.07, 0.62, 0.035, 0x465357, 'metal'));
   // Balconies (visual vertical spaces).
-  boxes.push(detail(-17, 3, -8, 7, 0.18, 5, 0x343a3c, 'metal'));
-  boxes.push(detail(17, 3, -15, 8, 0.18, 5, 0x343a3c, 'metal'));
+  free(detail(-17, 3, -8, 7, 0.18, 5, 0x343a3c, 'metal'));
+  free(detail(17, 3, -15, 8, 0.18, 5, 0x343a3c, 'metal'));
   // Lab benches, cases and a table: environmental storytelling.
-  for (let i = 0; i < 5; i++) boxes.push(detail(-12 + i * 2.2, 0.6, -16, 1.5, 1.2, 0.7, 0x66716d, 'metal'));
-  for (let i = 0; i < 3; i++) boxes.push(detail(22 + i * 1.5, 0.8, 8, 1.2, 1.6, 0.9, 0x353d42, 'metal'));
-  boxes.push(detail(0, 1, -19, 5, 0.3, 0.45, 0x59625d, 'metal'));
+  for (let i = 0; i < 5; i++) free(detail(-12 + i * 2.2, 0.6, -16, 1.5, 1.2, 0.7, 0x66716d, 'metal'));
+  for (let i = 0; i < 3; i++) free(detail(22 + i * 1.5, 0.8, 8, 1.2, 1.6, 0.9, 0x353d42, 'metal'));
+  free(detail(0, 1, -19, 5, 0.3, 0.45, 0x59625d, 'metal'));
   // Courtyard industrial blocks.
-  boxes.push(detail(-27, 0.6, 19, 4, 1.2, 2, 0x884b40, 'brick'));
-  boxes.push(detail(27, 0.6, -17, 4, 1.2, 2, 0x884b40, 'brick'));
+  free(detail(-27, 0.6, 19, 4, 1.2, 2, 0x884b40, 'brick'));
+  free(detail(27, 0.6, -17, 4, 1.2, 2, 0x884b40, 'brick'));
   return boxes;
 }
 
-export function facilityDressingLights(ceiling: number, practicalScale: number): PlannedLight[] {
+export function facilityDressingLights(map: GrayboxMap, ceiling: number, practicalScale: number): PlannedLight[] {
+  const s = map.layoutScale ?? 1;
   const fixtures: Array<[string, number, number, number, number, boolean]> = [
     ['reception', -20, 11, 0xffc184, 1.0, false],
     ['lab', -8, -8, 0x8fd1d2, 0.95, true],
@@ -47,7 +52,7 @@ export function facilityDressingLights(ceiling: number, practicalScale: number):
   ];
   const lights: PlannedLight[] = fixtures.map(([id, x, z, color, intensity, faulty], index) => ({
     id: `facility-${id}`,
-    position: { x, y: ceiling - 0.06, z },
+    position: { x: x * s, y: ceiling - 0.06, z: z * s },
     color,
     intensity: intensity * practicalScale,
     distance: 13,
@@ -59,7 +64,7 @@ export function facilityDressingLights(ceiling: number, practicalScale: number):
   for (const [x, z, index] of [[-29.05, 4, 0], [29.05, -4, 1], [0, -21.05, 2]] as const) {
     lights.push({
       id: `facility-emergency-${index}`,
-      position: { x, y: 2.25, z },
+      position: { ...layoutPoint(map, x, z), y: 2.25 },
       color: 0xff3a30,
       intensity: 0.5 * practicalScale,
       distance: 7,
@@ -72,19 +77,20 @@ export function facilityDressingLights(ceiling: number, practicalScale: number):
   return lights;
 }
 
-export function facilityDressingLabels(): MapLabel[] {
-  return [
+export function facilityDressingLabels(map: GrayboxMap): MapLabel[] {
+  return ([
     { id: 'facility-sign-reception', text: 'Reception', position: { x: -20, y: 2.4, z: 21 }, facing: 'south' },
     { id: 'facility-sign-lab', text: 'Lab 01', position: { x: -11, y: 2.4, z: -20 }, facing: 'north' },
     { id: 'facility-sign-security', text: 'Security', position: { x: 20, y: 2.4, z: -20 }, facing: 'north' },
     { id: 'facility-sign-containment', text: 'Containment', position: { x: 27, y: 2.4, z: -1 }, facing: 'west' },
     { id: 'facility-sign-maintenance', text: 'Maintenance', position: { x: -28, y: 2.4, z: 10 }, facing: 'east' },
     { id: 'facility-sign-breakroom', text: 'Break Room', position: { x: 3, y: 2.4, z: 20 }, facing: 'south' },
-  ];
+  ] as MapLabel[]).map(label => ({ ...label, position: { ...label.position, ...layoutPoint(map, label.position.x, label.position.z) } }) as MapLabel);
 }
 
 /** Wall consoles, coloured route inlays and door thresholds. */
-export function addFacilityDecor(group: THREE.Group) {
+export function addFacilityDecor(group: THREE.Group, map: GrayboxMap) {
+  const s = map.layoutScale ?? 1;
   const casing = new THREE.MeshStandardMaterial({ color: 0x343e40, roughness: 0.62, metalness: 0.3 });
   const shellGeo = new THREE.BoxGeometry(1.05, 1.38, 0.07);
   const screenGeo = new THREE.BoxGeometry(0.78, 0.47, 0.018);
@@ -105,7 +111,8 @@ export function addFacilityDecor(group: THREE.Group) {
     [28.035, 1.85, -7, Math.PI / 2, 0xe1a35b], [-5, 1.85, 17.265, 0, 0xb98d5e],
   ] as const) {
     const consoleGroup = new THREE.Group();
-    consoleGroup.position.set(x, y, z);
+    const at = layoutPoint(map, x, z);
+    consoleGroup.position.set(at.x, y, at.z);
     consoleGroup.rotation.y = rotation;
     const screen = screenMaterial(accent);
     consoleGroup.add(new THREE.Mesh(shellGeo, casing));
@@ -125,8 +132,8 @@ export function addFacilityDecor(group: THREE.Group) {
     const material = new THREE.MeshStandardMaterial({ color, emissive: color, emissiveIntensity: 0.35, transparent: true, opacity, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
     const m = new THREE.Mesh(inlayGeo, material);
     m.rotation.set(-Math.PI / 2, 0, rotation);
-    m.scale.set(w, d, 1);
-    m.position.set(x, 0.028, z);
+    m.scale.set(w > 1.2 ? w * s : w, d > 1.2 ? d * s : d, 1);
+    m.position.set(x * s, 0.028, z * s);
     m.renderOrder = 1;
     group.add(m);
   };

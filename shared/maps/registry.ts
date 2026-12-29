@@ -3,13 +3,15 @@ import { facilityMap } from './facility.js';
 import { hollowLaneMap } from './hollow-lane.js';
 import { ashgroveManorMap } from './ashgrove-manor.js';
 import { openFacing } from './mapRules.js';
+import { scaleMap } from './scale.js';
 
 export type MapId = typeof facilityMap.id | typeof hollowLaneMap.id | typeof ashgroveManorMap.id;
 export const MAP_IDS: readonly MapId[] = [facilityMap.id, hollowLaneMap.id, ashgroveManorMap.id];
 export const MAPS: Record<MapId, GrayboxMap> = {
-  [facilityMap.id]: facilityMap,
-  [hollowLaneMap.id]: hollowLaneMap,
-  [ashgroveManorMap.id]: ashgroveManorMap,
+  // Authored on a compact grid; spread out so 8 players have room to split up and hide.
+  [facilityMap.id]: scaleMap(facilityMap),
+  [hollowLaneMap.id]: scaleMap(hollowLaneMap),
+  [ashgroveManorMap.id]: scaleMap(ashgroveManorMap),
 };
 
 // Normalize every spawn to face open space (authored facings near walls looked straight at them).
@@ -22,5 +24,5 @@ export function isMapId(value: unknown): value is MapId {
 }
 
 export function getMap(value: unknown): GrayboxMap {
-  return isMapId(value) ? MAPS[value] : facilityMap;
+  return isMapId(value) ? MAPS[value] : MAPS[facilityMap.id];
 }

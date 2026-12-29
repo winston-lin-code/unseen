@@ -1,7 +1,8 @@
+import { AUTHORED_PROPS } from '../shared/maps/props';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { getMap, isMapId, MAP_IDS } from '../shared/maps/registry';
+import { getMap, isMapId, MAP_IDS, type MapId } from '../shared/maps/registry';
 import { isSpawnClear, pointBlocked, pointInBounds, pointInsideCollision, roundTransition, safeSpawn } from '../shared/maps/mapRules';
 import type { GrayboxMap, MapLabel } from '../shared/maps/types';
 
@@ -100,10 +101,7 @@ function labelAnchor(label: MapLabel) {
 
 /** Prop placements are server data; read them from the makeProps source without starting a server. */
 function propPositions(mapId: string): Array<[number, number, number, string]> {
-  const source = readFileSync(fileURLToPath(new URL('../server/index.ts', import.meta.url)), 'utf8');
-  const match = source.match(new RegExp(`if\\(mapId==='${mapId}'\\) positions=(\\[.*?\\]);`));
-  if (!match) throw new Error(`No prop placement line for ${mapId}`);
-  return JSON.parse(match[1].replace(/'/g, '"'));
+  return AUTHORED_PROPS[mapId as MapId];
 }
 
 describe('iconic map integration',()=>{

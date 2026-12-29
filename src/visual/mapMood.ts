@@ -35,7 +35,7 @@ export interface MapMood {
 const MOODS: Record<MapTheme, MapMood> = {
   facility: {
     theme: 'facility', indoor: true,
-    background: 0x0b0f11, fogColor: 0x121a1d, fogDensity: 0.02,
+    background: 0x0b0f11, fogColor: 0x121a1d, fogDensity: 0.011,
     hemiSky: 0x9fb6bf, hemiGround: 0x3a342c, hemiIntensity: 0.95,
     moonColor: 0xa9c0ca, moonIntensity: 0.32, moonDirection: { x: -0.4, y: 1, z: 0.5 },
     exposure: 1.45, practicalScale: 16, practicalColor: 0xbfe3e0,
@@ -44,7 +44,7 @@ const MOODS: Record<MapTheme, MapMood> = {
   },
   suburb: {
     theme: 'suburb', indoor: false,
-    background: 0x0e1626, fogColor: 0x16213a, fogDensity: 0.016,
+    background: 0x0e1626, fogColor: 0x16213a, fogDensity: 0.009,
     hemiSky: 0x6f86b4, hemiGround: 0x2a3024, hemiIntensity: 0.9,
     moonColor: 0xb0c2ee, moonIntensity: 0.55, moonDirection: { x: 0.45, y: 1, z: -0.35 },
     exposure: 1.4, practicalScale: 18, practicalColor: 0xffa24c,
@@ -53,7 +53,7 @@ const MOODS: Record<MapTheme, MapMood> = {
   },
   manor: {
     theme: 'manor', indoor: true,
-    background: 0x110d0b, fogColor: 0x1d1714, fogDensity: 0.018,
+    background: 0x110d0b, fogColor: 0x1d1714, fogDensity: 0.01,
     hemiSky: 0xa8957c, hemiGround: 0x3a2d22, hemiIntensity: 1.0,
     moonColor: 0x9aaccc, moonIntensity: 0.38, moonDirection: { x: 0.3, y: 1, z: 0.6 },
     exposure: 1.5, practicalScale: 22, practicalColor: 0xffc07a,
@@ -137,7 +137,7 @@ export function planMapLights(map: GrayboxMap, theme: MapTheme, mood: MapMood = 
       position: { ...cue.position },
       color: cue.color,
       intensity: Math.min(1.2, Math.max(0.15, cue.intensity)) * mood.practicalScale,
-      distance: Math.min(18, Math.max(6, cue.radius * 1.35)),
+      distance: Math.min(26, Math.max(7, cue.radius * 1.35)),
       style: styleForCue(theme, cue),
       faulty: seed < 0.3,
       seed,

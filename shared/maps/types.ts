@@ -85,6 +85,8 @@ export interface GrayboxMap {
   inspiration: string;
   /** Explicitly distinguish an original approximation from an exact recreation. */
   fidelityNote: string;
+  /** Horizontal spread applied to the authored 60x44 layout (see scale.ts); 1 when unscaled. */
+  layoutScale?: number;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   floors: MapFloor[];
   geometry: MapBox[];

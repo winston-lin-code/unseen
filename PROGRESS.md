@@ -3,6 +3,13 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Online + feedback pass (2026-12-29)
+- Hosted on Render (free plan, Oregon): https://the-unseen-playtest.onrender.com. Verified live: `/health`, HTTPS page, invite deep links, `wss://` with 8 scripted players (20 snapshots/s, 9th rejected, no errors), ~107 ms ping from the developer's machine.
+- Render's Cloudflare edge strips WebSocket permessage-deflate, so snapshots are now deflated in-app (`/ws?z=1`, binary frames): live traffic fell from 141 to 26 KB/s per player (9.3 to 1.7 Mbit/s per full room).
+- Maps felt small (60x44 m): every layout is now spread 1.6x at load (`shared/maps/scale.ts`) to 96x70 m. Walls, floors and buildings stretch while furniture, cars and crates keep real size; signs and wall fixtures stay on their walls. `tests/map-scale.test.ts` checks no wall joints open, everything stays reachable, and spawns, wards and props stay clear. Fog was thinned to match. Rule tests run on authored coordinates (`UNSEEN_LAYOUT_SCALE=1` in the test env).
+- HUD felt cluttered: while the mouse is captured, the HUD keeps only the timer, light pips, a one-line objective, the wards that still need you ("Still dark" / "Still lit"), vitals and keys. Esc brings back the full objective, controls, chat input, volume and room buttons.
+- Limitations: wall heights were not raised, so large indoor rooms can still feel low-ceilinged. Frame rate on the test laptop measured 44 fps in this pass for both the old and new builds (60 fps earlier in the day), so the larger maps were not the cause, but performance on other machines is unmeasured.
+
 ## Wave 2 (2026-12-29): look, feel, and the light tug-of-war
 Built by coordinated agents with non-overlapping file scopes, then integrated and validated by the lead session.
 - Originality: map ids that referenced existing games were renamed (`hollow-lane`, `ashgrove-manor`) and both layouts were redesigned as original spaces. Ward/heartbeat/perk mechanics were redesigned to avoid resembling Dead by Daylight's generator loop and terror radius.

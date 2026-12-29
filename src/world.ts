@@ -81,7 +81,7 @@ export function wardRegionInfluence(distance: number, region: number): number {
 
 export class FacilityWorld {
   scene = new THREE.Scene();
-  camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 180);
+  camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 260);
   renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
   /** Player id -> avatar root group (kept public for callers that inspect avatars). */
   playerMeshes = new Map<string, THREE.Group>();

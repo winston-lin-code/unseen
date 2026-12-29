@@ -178,10 +178,10 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   const labels: MapLabel[] = [...map.labels];
   let planned = planMapLights(map, theme, mood);
   if (theme === 'facility' && map.id === 'research-facility') {
-    boxes.push(...facilityDressingBoxes());
-    labels.push(...facilityDressingLabels());
-    planned = [...facilityDressingLights(ceiling ?? 4, mood.practicalScale), ...planned];
-    addFacilityDecor(group);
+    boxes.push(...facilityDressingBoxes(map));
+    labels.push(...facilityDressingLabels(map));
+    planned = [...facilityDressingLights(map, ceiling ?? 4, mood.practicalScale), ...planned];
+    addFacilityDecor(group, map);
   }
   // Fixtures must hang below whatever ceiling covers them.
   for (const light of planned) {

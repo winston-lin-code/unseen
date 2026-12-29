@@ -1,0 +1,98 @@
+import { describe, expect, it } from 'vitest';
+import { facilityMap } from '../shared/maps/facility';
+import { hollowLaneMap } from '../shared/maps/hollow-lane';
+import { ashgroveManorMap } from '../shared/maps/ashgrove-manor';
+import { isWallLike, layoutPoint, scaleMap } from '../shared/maps/scale';
+import { AUTHORED_PROPS } from '../shared/maps/props';
+import type { GrayboxMap, MapCollision } from '../shared/maps/types';
+import type { MapId } from '../shared/maps/registry';
+
+const S = 1.6;
+const RADIUS = 0.38;
+const STEP = 0.5;
+
+function clear(map: GrayboxMap, x: number, z: number) {
+  const b = map.bounds;
+  if (x < b.minX + RADIUS || x > b.maxX - RADIUS || z < b.minZ + RADIUS || z > b.maxZ - RADIUS) return false;
+  return !map.collisions.some(c => x > c.minX - RADIUS && x < c.maxX + RADIUS && z > c.minZ - RADIUS && z < c.maxZ + RADIUS);
+}
+
+/** Grid flood fill of walkable cells (player radius) from a start point. */
+function reachable(map: GrayboxMap, sx: number, sz: number) {
+  const b = map.bounds;
+  const cols = Math.ceil((b.maxX - b.minX) / STEP), rows = Math.ceil((b.maxZ - b.minZ) / STEP);
+  const cell = (x: number, z: number) => [Math.round((x - b.minX) / STEP), Math.round((z - b.minZ) / STEP)] as const;
+  const seen = new Uint8Array(cols * rows);
+  const [c0, r0] = cell(sx, sz);
+  const queue: number[] = [r0 * cols + c0];
+  seen[queue[0]] = 1;
+  while (queue.length) {
+    const i = queue.pop()!; const c = i % cols, r = (i / cols) | 0;
+    for (const [dc, dr] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      const nc = c + dc, nr = r + dr; if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+      const j = nr * cols + nc; if (seen[j]) continue;
+      if (!clear(map, b.minX + nc * STEP, b.minZ + nr * STEP)) continue;
+      seen[j] = 1; queue.push(j);
+    }
+  }
+  return { has: (x: number, z: number) => { const [c, r] = cell(x, z); return c >= 0 && r >= 0 && c < cols && r < rows && seen[r * cols + c] === 1; }, count: seen.reduce((a, v) => a + v, 0) };
+}
+
+function touching(a: MapCollision, b: MapCollision, eps = 0.02) {
+  return a.minX <= b.maxX + eps && b.minX <= a.maxX + eps && a.minZ <= b.maxZ + eps && b.minZ <= a.maxZ + eps;
+}
+
+const authored: Array<[MapId, GrayboxMap]> = [['research-facility', facilityMap], ['hollow-lane', hollowLaneMap], ['ashgrove-manor', ashgroveManorMap]];
+
+describe.each(authored.map(([id, original]) => ({ id, original })))('$id spread layout', ({ id, original }) => {
+  const map = scaleMap(original, S);
+  const spawn = map.spawns.find(sp => sp.team !== 'entity')!;
+  const walk = reachable(map, spawn.position.x, spawn.position.z);
+  const walkBefore = reachable(original, original.spawns.find(sp => sp.team !== 'entity')!.position.x, original.spawns.find(sp => sp.team !== 'entity')!.position.z);
+
+  it('is about 2.5x the floor area', () => {
+    const w = map.bounds.maxX - map.bounds.minX, d = map.bounds.maxZ - map.bounds.minZ;
+    expect(w * d).toBeCloseTo(60 * 44 * S * S, 0);
+    expect(walk.count / walkBefore.count).toBeGreaterThan(S * S * 0.9);
+  });
+
+  it('keeps every wall joint closed (no new gaps between wall pieces that touched)', () => {
+    const gaps: string[] = [];
+    const kindOf = new Map(original.geometry.map(g => [g.collisionId, g.kind]));
+    const wall = (c: MapCollision) => ['wall', 'building'].includes(kindOf.get(c.id) ?? '') || isWallLike(c.maxX - c.minX, c.maxZ - c.minZ);
+    for (let i = 0; i < original.collisions.length; i++) for (let j = i + 1; j < original.collisions.length; j++) {
+      if (!wall(original.collisions[i]) || !wall(original.collisions[j])) continue;
+      if (touching(original.collisions[i], original.collisions[j]) && !touching(map.collisions[i], map.collisions[j], 0.05)) gaps.push(`${original.collisions[i].id}|${original.collisions[j].id}`);
+    }
+    expect(gaps).toEqual([]);
+  });
+
+  it('can still reach everywhere that was reachable before', () => {
+    let lost = 0, total = 0;
+    const b = original.bounds;
+    for (let x = b.minX; x <= b.maxX; x += 1) for (let z = b.minZ; z <= b.maxZ; z += 1) {
+      if (!walkBefore.has(x, z)) continue;
+      total++;
+      if (!walk.has(x * S, z * S)) lost++;
+    }
+    expect(lost / total).toBeLessThan(0.02);
+  });
+
+  it('keeps every spawn, ward and prop on reachable floor', () => {
+    for (const sp of map.spawns) expect(clear(map, sp.position.x, sp.position.z), sp.id).toBe(true);
+    for (const w of map.wards) expect(walk.has(w.position.x, w.position.z), w.id).toBe(true);
+    for (const [x, , z, kind] of AUTHORED_PROPS[id]) {
+      const inside = map.collisions.some(c => x * S > c.minX && x * S < c.maxX && z * S > c.minZ && z * S < c.maxZ);
+      expect(inside, `${kind} at ${x},${z}`).toBe(false);
+    }
+  });
+
+  it('keeps wall signs on their wall instead of floating or buried', () => {
+    for (const label of original.labels) {
+      const p = layoutPoint(map, label.position.x, label.position.z);
+      const scaledLabel = map.labels.find(l => l.id === label.id)!;
+      expect(scaledLabel.position.x).toBeCloseTo(p.x, 5);
+      expect(scaledLabel.position.z).toBeCloseTo(p.z, 5);
+    }
+  });
+});

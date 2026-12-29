@@ -433,3 +433,30 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 @keyframes banner-still{0%,85%{opacity:1}100%{opacity:0}}
 
 @keyframes toast-still{0%,85%{opacity:1}100%{opacity:0}}
+
+/* ---- Calm HUD -------------------------------------------------------------------------------
+ * While the mouse is captured (playing), show only what you act on: timer, light pips, what to do
+ * next, your vitals and keys. Menus, the full controls list, chat input, volume and room buttons
+ * return the moment you press Esc. Everything stays readable in the 30-second onboarding: the
+ * role banner states the objective at round start, and Esc shows the full panel. */
+.hud .game-info{background:linear-gradient(90deg,rgba(6,9,10,.72),rgba(6,9,10,.35) 75%,transparent);border-left-width:2px}
+.hud.locked .topbar .status-pill:not(.timer):not(.role-pill){display:none}
+.hud.locked .role-pill{opacity:.8}
+.hud.locked .game-objective{display:none}
+.hud.locked .game-objective-short{display:block;font-size:14px}
+.hud.locked .game-objective-short::before{content:none}
+.hud.locked .game-info{max-width:min(360px,100%);padding:7px 11px}
+/* Only the wards that need you: dark ones for humans (bring the flame), lit ones for the Unseen. */
+.hud.locked.role-human .ward-list .ward-lit,.hud.locked.role-entity .ward-list .ward-dark{display:none}
+.hud.locked .chip-calm{display:none}
+.hud.locked .controls-panel,.hud.locked .hud-tr,.hud.locked .pointer-hint{display:none}
+.hud.locked ~ #volume{opacity:0;pointer-events:none}
+.hud.locked .chatbox:not(:focus-within){opacity:0;pointer-events:none;height:0;overflow:hidden;margin:0}
+.hud.locked .chatbox label{display:none}
+.hud .vitals{width:min(240px,100%)}
+/* Paused (cursor free): a soft scrim tells you the game is not taking input. */
+.hud:not(.locked):not(.hidden)::before{content:"";position:fixed;inset:0;background:radial-gradient(ellipse at center,transparent 40%,rgba(0,0,0,.35));pointer-events:none;z-index:1}
+.hud.locked .ward-list{font-size:12px;gap:3px 12px;margin-top:5px}
+.hud.locked.role-human .ward-dark .ward-state,.hud.locked.role-entity .ward-lit .ward-state{display:none}
+.hud.locked .ward-list::before{content:"Still dark:";color:var(--muted);font-size:11px}
+.hud.locked.role-entity .ward-list::before{content:"Still lit:"}
