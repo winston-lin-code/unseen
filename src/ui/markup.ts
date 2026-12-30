@@ -161,7 +161,7 @@ export function getAbilityKeys(role:Role,echo=false,ctx?:LoadoutContext):Ability
 }
 
 function abilityMarkup(a:AbilityKey):string {
-  return `<div class="ability${a.minor?' minor':''}${a.key.length>3?' wide-key':''}"${a.ability?` data-ability="${a.ability}"`:''}${a.slot?` data-slot="${a.slot}"`:''}><span class="ability-icon" data-icon="${escapeHtml(a.label)}">${icon(keycapIcon(a.label,a.slot))}</span><kbd>${escapeHtml(a.key)}</kbd><small>${escapeHtml(a.label)}</small>${a.ability?'<span class="cd" aria-hidden="true"></span>':''}${a.ability==='tool'?'<span class="charges hidden" aria-hidden="true"></span>':''}</div>`;
+  return `<div class="ability${a.minor?' minor':''}"${a.ability?` data-ability="${a.ability}"`:''}${a.slot?` data-slot="${a.slot}"`:''}><span class="ability-icon" data-icon="${escapeHtml(a.label)}">${icon(keycapIcon(a.label,a.slot))}</span><kbd>${escapeHtml(a.key)}</kbd><small>${escapeHtml(a.label)}</small>${a.ability?'<span class="cd" aria-hidden="true"></span>':''}${a.ability==='tool'?'<span class="charges hidden" aria-hidden="true"></span>':a.ability==='flare'?'<span id="flarePips" class="charges"></span>':''}</div>`;
 }
 
 /** Keycaps in two groups, so a narrow HUD breaks between groups and never strands a single key. */
@@ -329,7 +329,6 @@ export function renderHudMarkup(m:HudModel):string {
   const entity=m.role==='entity';
   const purge=m.mode==='purge';
   const soldier=purge&&!entity;
-  const roleName=getRoleCopy(m.role,m.mode).name;
   const timerLabel=purge?'Time remaining. If the Unseen survives until time-out, it wins.':`Time remaining. ${TIMER_WIN_LIT_WARDS} or more lit wards at time-out means the humans win.`;
   const timerTitle=purge?'Unseen alive at time-out = it wins':`≥${TIMER_WIN_LIT_WARDS} lit wards at time-out = humans win`;
   return `<div class="vignette" id="hudVignette" aria-hidden="true"></div>
@@ -339,7 +338,7 @@ export function renderHudMarkup(m:HudModel):string {
 <div id="clingChip" class="cling-chip hidden" role="status"></div>
 <div id="knockOverlay" class="knock-overlay hidden" role="alert"></div>
 <div id="polaroidStack" class="polaroid-stack" aria-live="polite"></div>
-<div class="hud-area hud-tc"><div id="omenChip" class="omen-chip hidden" role="status"></div><div id="bossBar" class="boss-bar hidden" role="meter" aria-label="${entity?'Your health':'The Unseen health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="boss-row"><span id="bossLabel" class="boss-label">${entity?'Your health':'The Unseen'}</span><span id="bossValue" class="boss-value"></span></div><div class="boss-track"><div id="bossLag" class="boss-lag"></div><div id="bossFill" class="boss-fill"></div></div></div><div id="squadCount" class="squad-count hidden"></div>
+<div class="hud-area hud-tc"><div class="round-line"><span id="roundTimer" class="timer hidden" aria-label="${timerLabel}" title="${timerTitle}"></span><span id="squadCount" class="squad-count hidden"></span></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div><div id="bossBar" class="boss-bar hidden" role="meter" aria-label="${entity?'Your health':'The Unseen health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="boss-row"><span id="bossLabel" class="boss-label">${entity?'Your health':'The Unseen'}</span><span id="bossValue" class="boss-value"></span></div><div class="boss-track"><div id="bossLag" class="boss-lag"></div><div id="bossFill" class="boss-fill"></div></div></div>${entity?'':meter('veil','Its veil','veil-meter enemy-veil')}<div id="omenChip" class="omen-chip hidden" role="status"></div>
 <div id="phaseBanner" class="phase-banner hidden" role="alert"></div>
 <div id="unveilAlert" class="unveil-alert hidden" role="alert"></div>
 <div id="echoBar" class="echo-bar hidden" role="status"></div>
@@ -352,32 +351,38 @@ ${renderRoleBannerMarkup(m)}
 <div id="interaction" class="interaction hidden"></div>
 <div class="hud-area hud-tl">
 <div id="minimap" class="minimap" role="img" aria-label="Map of the area around you"><span class="minimap-key"><kbd>M</kbd><span class="minimap-key-text">Map</span></span></div>
-<div class="topbar"><span class="status-pill role-pill role-${m.role}">${escapeHtml(roleName)}</span><span class="status-pill">${escapeHtml((MODE_COPY[m.mode]??MODE_COPY.hunt).name)}</span><span class="status-pill pill-map">${escapeHtml(m.mapName)}</span><span id="roundTimer" class="status-pill timer hidden" aria-label="${timerLabel}" title="${timerTitle}"></span></div>
-<div id="gameInfo" class="game-info role-${m.role}"><div id="gameObjective" class="game-objective"></div><div id="gameObjectiveShort" class="game-objective-short"></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div><ul id="wardList" class="ward-list hidden" aria-label="Wards"></ul>${entity?'':veilMeter('Unseen veil')}<div id="statusChips" class="status-chips" aria-live="polite"></div></div>
-<section id="controlsPanel" class="controls-panel${m.controlsCollapsed?' collapsed':''}"><button id="controlsToggle" class="controls-toggle" type="button" aria-expanded="${!m.controlsCollapsed}" aria-controls="gameControls"><span>Controls</span><kbd>H</kbd></button><ul id="gameControls" class="game-controls">${getControlEntries(m.role,{mode:m.mode,tool:m.tool}).map(c=>`<li><span class="keys">${kbd(c.keys)}</span><span>${escapeHtml(c.action)}</span></li>`).join('')}</ul></section>
+<div id="gameInfo" class="game-info role-${m.role}"><div id="gameObjectiveShort" class="game-objective-short"></div><ul id="wardList" class="ward-list hidden" aria-label="Wards"></ul><div id="statusChips" class="status-chips" aria-live="polite"></div></div>
 </div>
-<div class="hud-area hud-tr"><div class="tray-spacer" aria-hidden="true"></div><div class="room-actions">${m.isHost?'<button id="endRound" class="hud-button end-round" type="button" aria-label="End the round and return everyone to the lobby">End round → lobby</button>':''}<button id="leaveRoom" class="hud-button" type="button" aria-label="Leave room and return to the intro">Leave room</button></div></div>
 <div class="hud-area hud-feed"><div id="eventFeed" class="event-feed" role="log" aria-live="polite" aria-relevant="additions"></div></div>
-${renderPlayCardMarkup(m)}
-<div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat <kbd>Enter</kbd></label><input id="chatInput" maxlength="120" placeholder="Say something… Enter to send" autocomplete="off" enterkeyhint="send"></div><div class="vitals"><div id="gear" class="gear">${entity
-  ?veilMeter('Your veil')+'<div id="hungerMeter" class="meter hunger-meter hidden"><span class="meter-icon">'+icon('hunger')+'</span><div class="meter-row"><span id="hungerLabel" class="meter-label">Hunger</span><span id="hungerValue" class="meter-value"></span></div><div class="meter-track"><div id="hungerFill" class="meter-fill"></div></div></div>'
-  :`<div id="batteryMeter" class="meter battery-meter hidden"><span class="meter-icon">${icon('battery')}</span><div class="meter-row"><span id="batteryLabel" class="meter-label">Battery</span><span id="batteryValue" class="meter-value"></span></div><div class="meter-track"><div id="batteryFill" class="meter-fill"></div></div></div>${soldier?'':'<div id="flareMeter" class="flare-meter hidden"><span class="meter-icon">'+icon('flare')+'</span><span class="meter-label">Flares</span><span id="flarePips" class="flare-pips"></span></div>'}`}</div><div id="healthRow" class="vitals-row${entity?' entity-state':''}"><span class="meter-icon">${icon(entity?'reveal':'heart')}</span><span class="health-label" id="healthLabel"></span><span class="health-value" id="healthValue"></span>${entity?'':'<div class="healthbar"><div id="healthFill"></div></div>'}</div></div></div>
+${renderPauseCardMarkup(m)}
+<div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat</label><input id="chatInput" maxlength="120" placeholder="Enter to chat" autocomplete="off" enterkeyhint="send"></div><div class="vitals">${entity
+  ?`<div id="healthRow" class="state-line"><span id="healthLabel"></span></div>${meter('hunger','Hunger','hunger-meter')}${meter('veil','Veil','veil-meter primary-meter')}`
+  :`<div class="gear">${meter('battery','Battery','battery-meter')}</div><div id="healthRow" class="meter primary-meter health-meter"><span class="meter-label" id="healthLabel"></span><div class="meter-track"><div id="healthFill" class="meter-fill"></div></div><span class="meter-value" id="healthValue"></span></div>`}</div></div>
 <div class="hud-area hud-br">${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
 <div id="downOverlay" class="down-overlay hidden" role="alert"></div>`;
 }
 
-function veilMeter(label:string):string {
-  return `<div id="veilMeter" class="meter veil-meter hidden"><span class="meter-icon">${icon('veil')}</span><div class="meter-row"><span id="veilLabel" class="meter-label">${label}</span><span id="veilValue" class="meter-value"></span></div><div class="meter-track"><div id="veilFill" class="meter-fill"></div></div></div>`;
+/** Every bar in the HUD: name, bar, number. */
+function meter(id:string,label:string,cls:string):string {
+  return `<div id="${id}Meter" class="meter ${cls} hidden"><span id="${id}Label" class="meter-label">${label}</span><div class="meter-track"><div id="${id}Fill" class="meter-fill"></div></div><span id="${id}Value" class="meter-value"></span></div>`;
 }
 
 function briefActions(actions:RoleBrief['actions']):string {
   return `<ul class="brief-actions">${actions.map(a=>`<li>${kbd(a.keys)}<span>${escapeHtml(a.text)}</span></li>`).join('')}</ul>`;
 }
 
-/** Cursor free (round start for guests, or after Esc): the goal, the three key actions, and how to get in. */
-export function renderPlayCardMarkup(m:Pick<HudModel,'mode'|'role'>):string {
-  const brief=getRoleBrief(m.mode,m.role);
-  return `<div id="pointerHint" class="pointer-hint" role="status"><span class="play-goal">${escapeHtml(brief.goal)}</span>${briefActions(brief.actions)}<strong class="play-cta">Click to play</strong><span><kbd>Esc</kbd> brings this back</span></div>`;
+/**
+ * Cursor free (round start for guests, or after Esc): one card with the full objective, the way in,
+ * keys, settings and the room. The settings block is a live element that main.ts puts in the slot.
+ */
+export function renderPauseCardMarkup(m:HudModel):string {
+  const collapsed=m.controlsCollapsed;
+  return `<div id="pointerHint" class="pointer-hint role-${m.role}" role="region" aria-label="Paused">
+<div class="pause-head"><div class="pause-role">${escapeHtml(getRoleCopy(m.role,m.mode).name)}</div><div class="pause-place">${escapeHtml((MODE_COPY[m.mode]??MODE_COPY.hunt).name)} · ${escapeHtml(m.mapName)} · Room ${escapeHtml(m.roomCode)}</div><div id="gameObjective" class="game-objective"></div></div>
+<button id="resume" class="play-cta" type="button">Click to play</button>
+<section id="controlsPanel" class="controls-panel${collapsed?' collapsed':''}"><button id="controlsToggle" class="controls-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="gameControls"><span>Controls</span><kbd>H</kbd></button>${briefActions(getRoleBrief(m.mode,m.role).actions)}<ul id="gameControls" class="game-controls">${getControlEntries(m.role,{mode:m.mode,tool:m.tool}).map(c=>`<li><span class="keys">${kbd(c.keys)}</span><span>${escapeHtml(c.action)}</span></li>`).join('')}</ul></section>
+<section class="pause-side"><h2 class="pause-title">Settings</h2><div id="settingsSlot"></div><div class="room-actions">${m.isHost?'<button id="endRound" class="secondary hud-button end-round" type="button" aria-label="End the round and return everyone to the lobby">End round for everyone</button>':''}<button id="leaveRoom" class="secondary hud-button" type="button" aria-label="Leave room and return to the intro">Leave room</button></div></section>
+</div>`;
 }
 
 /** Shown once per round when the player enters it: who you are, one goal, three actions. */

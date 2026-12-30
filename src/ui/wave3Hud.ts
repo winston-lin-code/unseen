@@ -66,9 +66,10 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
 
     const squad = q('#squadCount');
     if (squad) {
-      const show = playing && snapshot.mode === 'purge';
+      // Purge counts the squad all round; in Hunt it is news only once somebody is down.
       const count = soldiersStanding(snapshot);
-      setText(squad, show ? `${count.standing} of ${count.total} soldiers standing` : '');
+      const show = playing && (snapshot.mode === 'purge' || (snapshot.mode === 'hunt' && count.standing < count.total));
+      setText(squad, show ? `${count.standing} of ${count.total} ${snapshot.mode === 'purge' ? 'soldiers' : 'humans'} standing` : '');
       setHidden(squad, !show || count.total === 0);
       setClass(squad, 'last', show && count.standing === 1 && count.total > 1);
     }

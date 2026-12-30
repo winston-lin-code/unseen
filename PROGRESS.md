@@ -3,6 +3,14 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## A calmer HUD (2026-12-30)
+
+- **One job per edge**, the same in play and paused: round at the top centre (clock, wards or boss health, its veil while it burns), map and one goal line on the left, you at the bottom left, your keys at the bottom right, news at the top right. Boxes, pills and the monospaced labels are gone.
+- **Nothing is said twice.** The goal line now changes with the round (carrying the flame, Binding Hour, Long Dark). Flares are counted on their key. Cooldown seconds replace the picture, so the key and name stay readable. Humans standing shows in Hunt once somebody is down.
+- **One pause card** (Esc) holds the full objective, controls, settings, End round and Leave room; it replaces six separate panels. H switches between three key controls and all of them.
+- HUD styles live in `src/hud.css`, rewritten without the old layers of overrides.
+- Checked in headless Edge against a real server, with states forced on the client: both roles in Hunt and Purge, 7 to 9 window sizes from 1920x1080 to 375x740 and 844x390, with an automatic overlap check; keys, chat, settings, confirm-to-end and leaving by real clicks. Not checked with people playing. Below about 620 px high the pause card scrolls.
+
 ## Open mic, full screen, cleaner steps (2026-12-30)
 
 - **Voice is required.** The microphone opens on the way into a room and stays open; without one you cannot enter, and losing it mid-round pauses you behind a "turn it back on" screen (a second microphone is tried first). The tick boxes for the mic, Mimic, fear sensing and the host's Mimic switch are gone. The first screen says what happens to your voice before the browser asks. This is enforced in the browser only: the server cannot tell a silent microphone from a missing one.

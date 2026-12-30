@@ -113,6 +113,18 @@ describe('Wave-3 controls and keycaps', () => {
     expect(entity).toContain('data-ability="cling"');
     expect(entity).toContain('id="clingChip"');
   });
+  it('puts everything that needs the cursor on one pause card, once', () => {
+    for (const role of ['human', 'entity'] as const) for (const mode of ['hunt', 'purge', 'sandbox'] as const) {
+      const html = renderHudMarkup({ roomCode: 'AB12CD', mode, mapName: 'Hollow Lane', role, isHost: true, respawn: false, controlsCollapsed: true, pointerLocked: false });
+      const card = html.slice(html.indexOf('id="pointerHint"'), html.indexOf('hud-bl'));
+      for (const id of ['gameObjective', 'resume', 'controlsPanel', 'settingsSlot', 'endRound', 'leaveRoom']) expect(card).toContain(`id="${id}"`);
+      expect(card).toContain('Room AB12CD');
+      const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+      expect(new Set(ids).size).toBe(ids.length);
+      // The human sees its veil with the round (top centre); the Unseen's own sits with its vitals.
+      expect(html.indexOf('id="veilMeter"') < html.indexOf('hud-tl')).toBe(role === 'human');
+    }
+  });
 });
 
 describe('Lobby: Purge mode and loadout', () => {

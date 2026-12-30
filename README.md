@@ -22,7 +22,7 @@ Online playtest: https://the-unseen-playtest.onrender.com (Render free plan; the
 
 ## How to play (30 seconds)
 
-One player is **the Unseen**; everyone else is **human**. The HUD always shows your objective and keys (press **H** to hide/show).
+One player is **the Unseen**; everyone else is **human**. The HUD always shows your objective and keys; press **Esc** for the full list, settings and leaving.
 
 - **Humans:** carry the flame between wards (E at a lit ward takes a lantern, E at a dark ward places it). Light every ward to start the **Binding Hour**, then burn the Unseen's veil with a focused beam (hold right-click) and flares until it is **Unveiled**, and hold E next to it to **Bind** it. Having 3+ wards lit when time runs out also wins.
 - **The Unseen:** snuff wards and dropped lanterns (E). If every ward is dark for 45 s (**the Long Dark**), or fewer than 3 are lit at time-out, you win. Light burns your veil, so black out lamps first.

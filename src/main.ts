@@ -1,4 +1,5 @@
 import './style.css';
+import './hud.css';
 import { FacilityWorld } from './world';
 import { GameAudio } from './audio';
 import { VoiceClient } from './voice/VoiceClient';
@@ -15,7 +16,7 @@ import { type WeaponKind } from '../shared/wave3';
 import { clingFace } from '../shared/wave3Rules';
 import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
 import { clingReady, entityStateText, isFeedWorthy, photoCaption, resolveKeycaps, secondsText, type InteractionPrompt } from './ui/hudState';
-import { PING_COOLDOWN_MS, MAX_FLARES } from '../shared/features';
+import { PING_COOLDOWN_MS } from '../shared/features';
 import { showReel } from './reel';
 import { createMinimap, MINIMAP_SIZES, MINIMAP_TURNS, nextMinimapSize, type MinimapFrame } from './minimap';
 import { icon, keycapIcon } from './ui/icons';
@@ -32,6 +33,8 @@ app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div i
 const gameEl=document.querySelector<HTMLDivElement>('#game')!;
 const lobbyEl=document.querySelector<HTMLDivElement>('#lobby')!;
 const hudEl=document.querySelector<HTMLDivElement>('#hud')!;
+/** Volume, mouse, map: one live element, moved into the pause card each time the HUD is drawn. */
+const settingsEl=document.querySelector<HTMLDivElement>('#volume')!;
 const world=new FacilityWorld(gameEl);
 const audio=new GameAudio();
 audio.onAmbientEvent=kind=>{if(kind==='thunder'||kind==='powerSag')world.playPlaceEvent(kind);};
@@ -192,7 +195,7 @@ function connect(name:string,action:'create'|'join',code='') {
     if(connectionFailed)return;
     lobbySignature='';snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();
     if(leavingRoom){
-      leavingRoom=false;hudRoleSignature='';hudEl.classList.add('hidden');document.querySelector<HTMLElement>('#volume')?.classList.add('hidden');
+      leavingRoom=false;hudRoleSignature='';hudEl.classList.add('hidden');settingsEl.classList.add('hidden');
       lobbyEl.classList.remove('hidden');renderLobby();
     }
     else showConnectionFailure('The connection to the room closed. The server may have restarted or your network dropped. Go back and rejoin with the same code.');
@@ -205,7 +208,7 @@ function showConnectionFailure(message:string) {
   if(snapshot?.roomCode&&!lastJoinCode)lastJoinCode=snapshot.roomCode;
   socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();releaseInputs();
   if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
-  hudEl.classList.add('hidden');document.querySelector<HTMLElement>('#volume')?.classList.add('hidden');
+  hudEl.classList.add('hidden');settingsEl.classList.add('hidden');
   lobbyEl.classList.remove('hidden');
   lobbyEl.innerHTML=renderStatusMarkup({kicker:'Connection failed',title:'SIGNAL LOST',message:describeServerError(message),tone:'error',actions:'<button class="primary" id="retry" type="button">Back to intro</button>'});
   const retry=document.querySelector<HTMLButtonElement>('#retry');
@@ -236,7 +239,7 @@ function leaveCurrentRoom() {
     closeConnection:()=>{
       if(socket&&socket.readyState!==WebSocket.CLOSED){if(socket.readyState<WebSocket.CLOSING)socket.close();}
       else{
-        leavingRoom=false;hudRoleSignature='';hudEl.classList.add('hidden');document.querySelector<HTMLElement>('#volume')?.classList.add('hidden');
+        leavingRoom=false;hudRoleSignature='';hudEl.classList.add('hidden');settingsEl.classList.add('hidden');
         lobbySignature='';lobbyEl.classList.remove('hidden');renderLobby();
       }
     },
@@ -352,9 +355,9 @@ function renderLobbyState() {
       if(howto&&howtoOpen)howto.open=true;
       if(focusedId)document.getElementById(focusedId)?.focus();
     }
-    hudEl.classList.add('hidden');document.querySelector<HTMLElement>('#volume')?.classList.add('hidden');
+    hudEl.classList.add('hidden');settingsEl.classList.add('hidden');
   }else{
-    lobbyEl.classList.add('hidden');hudEl.classList.remove('hidden');document.querySelector<HTMLElement>('#volume')?.classList.remove('hidden');
+    lobbyEl.classList.add('hidden');hudEl.classList.remove('hidden');settingsEl.classList.remove('hidden');
     ensureHud(local);
     if(local)wave3.update(snapshot,localId,Date.now()+serverTimeOffset);
   }
@@ -365,7 +368,7 @@ function resetEndRoundButton(){
   if(endRoundTimer)clearTimeout(endRoundTimer);
   endRoundTimer=undefined;
   const button=hudEl.querySelector<HTMLButtonElement>('#endRound');
-  if(button){button.classList.remove('armed');button.textContent='End round → lobby';}
+  if(button){button.classList.remove('armed');button.textContent='End round for everyone';}
 }
 
 /** The card waits until the player is actually in (mouse captured); before that the play card says the same. */
@@ -397,6 +400,8 @@ function ensureHud(local?:PlayerState){
     if(controlsRoundKey!==roundKey){controlsRoundKey=roundKey;noteRoundStarted();}
     cooldownTracks.clear();
     hudEl.innerHTML=renderHudMarkup({roomCode:snapshot.roomCode,mode:snapshot.mode,mapName:getMap(snapshot.mapId).name,role:local.role,isHost,respawn:snapshot.settings.respawn,controlsCollapsed:getControlsCollapsed(),pointerLocked:document.pointerLockElement===world.renderer.domElement,echo,tool:local.tool});
+    hudEl.querySelector('#settingsSlot')!.append(settingsEl);
+    hudEl.querySelector<HTMLButtonElement>('#resume')!.addEventListener('click',e=>{(e.currentTarget as HTMLElement).blur();lockPointer();});
     const chat=document.querySelector<HTMLInputElement>('#chatInput')!;
     chat.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();if(chat.value.trim())send({type:'chat',text:chat.value});chat.value='';chat.blur();}});
     const feed=document.querySelector<HTMLElement>('#eventFeed');
@@ -432,13 +437,18 @@ function ensureHud(local?:PlayerState){
   const label=document.querySelector<HTMLElement>('#healthLabel');
   const value=document.querySelector<HTMLElement>('#healthValue');
   const fill=document.querySelector<HTMLElement>('#healthFill');
-  const labelText=entity?entityStateText(local,now):healthState==='critical'?'Health · critical':'Health';
+  const hunger=entity?hungerState(local.hunger):undefined;
+  const calmState=hunger?.empowered?'Next slash hits harder':hunger&&hunger.fraction<.01?'Nearly invisible · stalk to grow hungry':'Nearly invisible';
+  const stateText=entity?entityStateText(local,now):'';
+  const exposed=entity&&stateText!=='Nearly invisible';
+  const labelText=entity?(exposed?stateText:calmState):healthState==='critical'?'Critical':'Health';
   if(label&&label.textContent!==labelText)label.textContent=labelText;
-  const valueText=entity?'':`${Math.max(0,Math.round(local.health))} / ${maxHealth}`;
+  const valueText=entity?'':String(Math.max(0,Math.round(local.health)));
   if(value&&value.textContent!==valueText)value.textContent=valueText;
   const fillWidth=`${Math.max(0,Math.min(100,local.health/maxHealth*100))}%`;
   if(fill&&fill.style.width!==fillWidth)fill.style.width=fillWidth;
   if(!entity&&hudLastHealth!==undefined&&local.health<hudLastHealth){pulseClass(hudEl.querySelector<HTMLElement>('#damageFlash'),'hit');pulseClass(hudEl.querySelector<HTMLElement>('#healthRow'),'hurt');}
+  hudEl.querySelector('#healthRow')?.classList.toggle('danger',exposed);
   // Nothing to act on at full health: the row steps back until it matters.
   hudEl.querySelector('#healthRow')?.classList.toggle('quiet',!entity&&local.health>=maxHealth);
   hudLastHealth=entity?undefined:local.health;
@@ -484,7 +494,13 @@ function updateGameInfo(local:PlayerState) {
   const objectiveText=getObjectiveText(snapshot.mode,local.role,snapshot.settings.respawn,goal);
   if(objective&&objective.textContent!==objectiveText)objective.textContent=objectiveText;
   const objectiveShort=hudEl.querySelector<HTMLElement>('#gameObjectiveShort');
-  const shortText=getObjectiveShortText(snapshot.mode,local.role,goal);
+  // Carrying the flame, the next step is the goal.
+  const flame=local.role==='human'&&local.alive&&hasLantern(local);
+  const special=snapshot.mode==='hunt'?resolvePhaseBanner(snapshot,local.role,now)?.kind:undefined;
+  const shortText=special==='binding'?(local.role==='entity'?'Stay hidden, put out a ward':'Find the Unseen and bind it')
+    :special==='longdark'?(local.role==='entity'?'Keep every ward dark':'Light any ward')
+    :flame?'Take the flame to a dark ward':getObjectiveShortText(snapshot.mode,local.role,goal);
+  hudEl.querySelector('#gameInfo')?.classList.toggle('has-flame',flame);
   if(objectiveShort&&objectiveShort.textContent!==shortText)objectiveShort.textContent=shortText;
 
   const entityPlayer=snapshot.players.find(p=>p.role==='entity');
@@ -522,9 +538,7 @@ function updateGameInfo(local:PlayerState) {
   }else if(entityPlayer){
     if(entityPlayer.markedUntil>now)chips.push(['good','The Unseen is marked']);
     if(entityPlayer.revealUntil>now)chips.push(['warn','The Unseen shows itself']);
-    if((entityPlayer.exposedUntil??0)>now)chips.push(['good','The Unseen is caught in the light']);
   }
-  if(local.role==='human'&&local.alive&&hasLantern(local))chips.push(['warn','You carry the flame: take it to a dark ward']);
   if(local.role==='human'){
     const snuffing=activeWardChannels(snapshot,'entity');
     for(const channel of snuffing)if(!seenWardChannels.has(channel.key)){seenWardChannels.add(channel.key);addEvent(`Ward being snuffed at ${channel.label}!`,true);}
@@ -534,14 +548,10 @@ function updateGameInfo(local:PlayerState) {
   if(local.role==='human'&&local.alive&&ownFear>=FEAR_TERRIFIED)chips.push(['warn','Terrified: the Unseen hears your heart']);
   if(snapshot.machine?.phase==='running'&&snapshot.machine.until>now){
     const left=Math.ceil((snapshot.machine.until-now)/1000);
-    chips.push(local.role==='entity'?['danger',`Stay out of the light of the ${snapshot.machine.label} · ${left} s`]:['good',`Light from the ${snapshot.machine.label} burns the Unseen · ${left} s`]);
-  }
-  if(snapshot.mode==='hunt'){
-    const humans=snapshot.players.filter(p=>p.role==='human');
-    if(humans.length)chips.push(['calm',`${humans.filter(p=>p.alive).length}/${humans.length} humans standing`]);
+    chips.push(local.role==='entity'?['danger',`Stay out of the light of the ${snapshot.machine.label} · ${left}\u00a0s`]:['good',`Light from the ${snapshot.machine.label} burns the Unseen · ${left}\u00a0s`]);
   }
   // Two at most, worst first: a stack of chips reads as noise.
-  const tones=['danger','warn','good','calm'];
+  const tones=['danger','warn','good'];
   chips.sort((a,b)=>tones.indexOf(a[0])-tones.indexOf(b[0]));
   if(chips.length>2)chips.length=2;
   const chipBox=hudEl.querySelector<HTMLElement>('#statusChips');
@@ -615,20 +625,23 @@ function updateVeil(local:PlayerState,entityPlayer:PlayerState|undefined,now:num
   const meter=hudEl.querySelector<HTMLElement>('#veilMeter');
   if(meter){
     const show=!!view?.show;
-    const cls=`meter veil-meter${show?'':' hidden'}${view?.burning?' burning':''}${view?.unveiled?' unveiled':''}`;
+    const cls=`meter veil-meter ${local.role==='entity'?'primary-meter':'enemy-veil'}${show?'':' hidden'}${view?.burning?' burning':''}${view?.unveiled?' unveiled':''}`;
     if(meter.className!==cls)meter.className=cls;
     if(view&&show){
       const fill=meter.querySelector<HTMLElement>('#veilFill');
       const width=`${Math.round(view.fraction*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
       const valueEl=meter.querySelector<HTMLElement>('#veilValue');
-      const text=view.unveiled?'GONE':view.burning?`${Math.round(view.fraction*100)}% · burning`:`${Math.round(view.fraction*100)}%`;
+      const text=view.unveiled?'Gone':`${Math.round(view.fraction*100)}%`;
       if(valueEl&&valueEl.textContent!==text)valueEl.textContent=text;
+      const label=local.role==='entity'?'Veil':view.burning?'Its veil is burning':'Its veil';
+      const labelEl=meter.querySelector<HTMLElement>('#veilLabel');
+      if(labelEl&&labelEl.textContent!==label)labelEl.textContent=label;
     }
   }
   const alert=hudEl.querySelector<HTMLElement>('#unveilAlert');
   if(alert){
-    const text=!view?.unveiled?'':local.role==='entity'?'UNVEILED: you are visible and slowed. Get away!':'UNVEILED: GET CLOSE AND BIND IT (E)';
+    const text=!view?.unveiled?'':local.role==='entity'?'UNVEILED: GET AWAY':'UNVEILED: GET CLOSE AND BIND IT (E)';
     if(alert.dataset.text!==text){
       alert.dataset.text=text;
       alert.textContent=text;
@@ -696,24 +709,15 @@ function updateGear(local:PlayerState){
       const fill=battery.querySelector<HTMLElement>('#batteryFill');
       const width=`${Math.round(value*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
-      const text=level==='empty'?'Empty, recharging':`${Math.round(value*100)}%${on?'':', off'}`;
+      const text=on||level==='empty'?`${Math.round(value*100)}%`:'Off';
       const valueEl=battery.querySelector<HTMLElement>('#batteryValue');
       if(valueEl&&valueEl.textContent!==text)valueEl.textContent=text;
     }
   }
-  const flareMeter=hudEl.querySelector<HTMLElement>('#flareMeter');
-  if(flareMeter){
-    const has=typeof local.flares==='number';
-    flareMeter.classList.toggle('hidden',!has);
-    const pips=flareMeter.querySelector<HTMLElement>('#flarePips');
-    const count=Math.max(0,Math.round(local.flares??0));
-    const key=String(count);
-    if(has&&pips&&pips.dataset.key!==key){
-      pips.dataset.key=key;
-      const slots=Math.max(MAX_FLARES,count);
-      pips.innerHTML=Array.from({length:slots},(_,i)=>`<span class="flare-pip${i<count?' on':''}"></span>`).join('')+`<span class="flare-count">${count}</span>`;
-      flareMeter.classList.toggle('empty',count===0);
-    }
+  const flares=hudEl.querySelector<HTMLElement>('#flarePips');
+  if(flares){
+    const text=typeof local.flares==='number'?`×${Math.max(0,Math.round(local.flares))}`:'';
+    if(flares.textContent!==text)flares.textContent=text;
   }
   const hungerEl=hudEl.querySelector<HTMLElement>('#hungerMeter');
   if(hungerEl){
@@ -724,9 +728,6 @@ function updateGear(local:PlayerState){
       const fill=hungerEl.querySelector<HTMLElement>('#hungerFill');
       const width=`${Math.round(hunger.fraction*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
-      const label=hungerEl.querySelector<HTMLElement>('#hungerLabel');
-      const labelText=hunger.empowered?'Next slash hits harder':hunger.fraction<0.01?'Hunger: stalk humans':'Hunger';
-      if(label&&label.textContent!==labelText)label.textContent=labelText;
       const valueEl=hungerEl.querySelector<HTMLElement>('#hungerValue');
       const valueText=hunger.empowered?'Full':`${Math.round(hunger.fraction*100)}%`;
       if(valueEl&&valueEl.textContent!==valueText)valueEl.textContent=valueText;
@@ -899,7 +900,7 @@ function cycleMinimap(){
 
 /** In play only: hidden behind the pause card, the lobby and the reveal reel. */
 function updateMinimap(time:number){
-  if(!snapshot||snapshot.phase!=='playing'||reelView||document.pointerLockElement!==world.renderer.domElement)return;
+  if(!snapshot||snapshot.phase!=='playing'||reelView)return;
   const view=world.camera.position,serverNow=Date.now()+serverTimeOffset;
   mapFrame??={snapshot,localId,x:0,z:0,yaw:0,serverNow};
   mapFrame.snapshot=snapshot;mapFrame.localId=localId;mapFrame.x=view.x;mapFrame.z=view.z;mapFrame.yaw=yaw;mapFrame.serverNow=serverNow;
