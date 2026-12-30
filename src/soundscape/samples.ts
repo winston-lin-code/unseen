@@ -184,6 +184,34 @@ const RECIPES = {
     }
     whoosh(c, 0.02, 0.5, 0.3, [[0, 1400], [1, 600]], 0.7);
   } },
+  /** Hurt, mouth half shut: a hard start on the breath, then the voice drops. */
+  grunt: { seconds: 0.6, variants: 5, build: (c) => {
+    const k = c.between(0.92, 1.08);
+    c.voice({ dur: 0.46, gain: 1.6, pitch: [[0, 128 * k], [0.18, 186 * k], [1, 98 * k]], rough: 0.4, breath: 1.4,
+      formants: [[[[0, 700], [1, 470]], 4, 1], [1120, 5, 0.7], [2500, 6, 0.35]], level: [[0, 0], [0.06, 1], [0.35, 0.6], [1, 0]] });
+    c.drive(1.4);
+  } },
+  /** Down on the floor: long, low, through the teeth. */
+  moan: { seconds: 1.6, variants: 3, build: (c) => {
+    const k = c.between(0.93, 1.07);
+    c.voice({ dur: 1.45, gain: 1.3, pitch: [[0, 118 * k], [0.25, 146 * k], [0.7, 122 * k], [1, 86 * k]], rough: 0.22, breath: 1.1, vibrato: 0.02,
+      formants: [[[[0, 420], [0.4, 610], [1, 400]], 4, 1], [980, 5, 0.6], [2400, 6, 0.25]], level: [[0, 0], [0.15, 0.9], [0.45, 1], [1, 0]] });
+  } },
+  /** The Unseen, hurt: an animal bark torn across a second voice. */
+  beastHurt: { seconds: 0.9, variants: 4, build: (c) => {
+    const k = c.between(0.9, 1.12);
+    c.voice({ dur: 0.75, gain: 1.8, pitch: [[0, 210 * k], [0.12, 330 * k], [1, 74 * k]], rough: 0.8, breath: 1.2,
+      formants: [[[[0, 900], [1, 420]], 3, 1], [1700, 4, 0.7], [3100, 5, 0.4]], level: [[0, 0], [0.04, 1], [0.4, 0.55], [1, 0]] });
+    c.voice({ dur: 0.7, gain: 1, pitch: [[0, 62 * k], [1, 38 * k]], rough: 0.9, breath: 0.5, formants: [[320, 3, 1], [900, 4, 0.4]], level: [[0, 0], [0.1, 1], [1, 0]] });
+    c.drive(1.8);
+  } },
+  /** Your blow went in: a short wet smack, bright enough to cut through your own gunfire. */
+  flesh: { seconds: 0.3, variants: 4, build: (c) => {
+    c.noise({ dur: 0.06, gain: 1, freq: 1500 * c.between(0.85, 1.15), q: 0.7, attack: 0.0006, tau: 0.012 });
+    c.tone({ dur: 0.14, gain: 0.9, freq: [[0, 230], [1, 80]], attack: 0.001, tau: 0.03 });
+    c.drive(2);
+    c.grains(0.012, 0.16, 14, 0.5, 900, 3200, 0.006);
+  } },
   gasp: { seconds: 0.75, variants: 3, build: (c) => {
     c.voice({ dur: 0.6, gain: 1.4, pitch: [[0, 210], [1, 150]], rough: 0.2, breath: 5, formants: [[720, 4, 1], [1350, 6, 0.8], [2900, 6, 0.6]], level: [[0, 0], [0.25, 1], [0.5, 0.4], [1, 0]] });
   } },
@@ -240,6 +268,13 @@ const RECIPES = {
     c.noise({ dur: 0.12, gain: 0.9, kind: 'high', freq: 3000, attack: 0.0004, tau: 0.014 });
     c.strike(0, 0.7, [[1900, 0.02, 1], [3200, 0.02, 0.8], [5100, 0.015, 0.6]], 0.1);
     for (let i = 0; i < 26; i++) { const u = c.rng(); c.strike(0.02 + u * u * 0.8, 0.4 * (1 - u) * c.rng(), [[c.between(2600, 8800), c.between(0.012, 0.06), 1], [c.between(4000, 9800), 0.015, 0.5]]); }
+  } },
+  /** A bottle bursting: a hard crack, the body going, then pieces raining and skating off. */
+  shatter: { seconds: 1.6, variants: 4, build: (c) => {
+    c.noise({ dur: 0.2, gain: 1, kind: 'high', freq: 2200, attack: 0.0003, tau: 0.03 });
+    c.tone({ dur: 0.12, gain: 0.5, freq: [[0, 240], [1, 90]], tau: 0.025 });
+    c.strike(0, 0.9, [[1500, 0.03, 1], [2700, 0.03, 0.9], [4300, 0.02, 0.7]], 0.12);
+    for (let i = 0; i < 48; i++) { const u = c.rng(); c.strike(0.015 + u * u * 1.2, 0.55 * (1 - u) * c.rng(), [[c.between(2200, 8800), c.between(0.012, 0.07), 1], [c.between(4000, 9800), 0.015, 0.5]]); }
   } },
   chime: { seconds: 1.1, variants: 2, build: (c, v) => { c.strike(0, 0.6, [[880, 0.2, 1], [2640, 0.08, 0.3], [4750, 0.03, 0.15]], 0.004); c.strike(0.085, 0.7, [[v ? 1174.7 : 1318.5, 0.26, 1], [3950, 0.08, 0.25]], 0.004); } },
   camera: { seconds: 1.7, variants: 1, build: (c) => {
@@ -345,7 +380,7 @@ const RECIPES = {
     for (const f of tune) { c.strike(at, 0.6, [[f, 0.35, 1], [f * 2.01, 0.12, 0.25], [f * 5.4, 0.02, 0.25]], 0.006); at += c.between(0.36, 0.62) * (at > 2 ? 1.35 : 1); }
   } },
   scurry: { seconds: 1.3, variants: 3, build: (c) => { let at = 0; while (at < 1.05) { c.strike(at, c.between(0.2, 0.5), [[1500, 0.006, 1], [2700, 0.004, 0.7]], 0.2); at += c.between(0.035, 0.075) * (c.rng() < 0.12 ? 4 : 1); } } },
-  moan: { seconds: 4, variants: 3, build: (c) => { const f = c.between(150, 210); for (const r of [1, 2.02, 3.01]) c.noise({ dur: 3.9, gain: 1 / r, freq: [[0, f * r * 0.85], [0.45, f * r * 1.2], [1, f * r * 0.8]], q: 24 }); } },
+  windMoan: { seconds: 4, variants: 3, build: (c) => { const f = c.between(150, 210); for (const r of [1, 2.02, 3.01]) c.noise({ dur: 3.9, gain: 1 / r, freq: [[0, f * r * 0.85], [0.45, f * r * 1.2], [1, f * r * 0.8]], q: 24 }); } },
   // --- Notes for the great machines, all at A4 (440 Hz) and repitched for each tune ---
   noteMusicBox: { seconds: 1.3, variants: 1, build: (c) => { c.strike(0, 0.7, [[440, 0.35, 1], [441.5, 0.3, 0.4], [1213, 0.09, 0.3], [2376, 0.03, 0.2]], 0.006); } },
   noteOrgan: { seconds: 0.75, variants: 1, build: (c) => { for (const [f, g] of [[440, 0.5], [443, 0.3], [880, 0.28], [1323, 0.14], [1760, 0.09]] as const) c.tone({ dur: 0.7, gain: g, freq: f, attack: 0.02, tau: 0.35 }); c.noise({ dur: 0.08, gain: 0.12, freq: 2400, q: 1, attack: 0.002, tau: 0.02 }); } },

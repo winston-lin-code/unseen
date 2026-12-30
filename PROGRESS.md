@@ -3,6 +3,19 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Blows you can feel, hands that work (2026-12-30)
+
+- **Combat**: everyone nearby now sees and hears a wound (before, most were silent and invisible: the server's hit event claimed the slot without a position). People grunt, the downed moan now and then, the Unseen cries out when shot. Blood sprays, stains floor and walls, pools under the fallen and drips from anyone below 35 health; it is dark and never glows. The hurt flinch. The Unseen's claws get a hit marker, red when someone goes down.
+- **Hands** are sculpted as one skin (`src/visual/handSculpt.ts`): real grips on every gun and tool, and bonier claws with joints, tendons and veins for the Unseen. Built one at a time after page load.
+- **Reloads** are worked by hand, step by step (`reloadMotion`), with the sounds on the same marks: magazine out, magazine in, slide or charging handle; shells one by one, then the pump.
+- **Muzzle flash** light sits at the barrel (yours and teammates'), about 70 % dimmer, and is held 0.45 m back from walls.
+- **Radio**: while V is held, a set in the hand (Hunt) with a lit lamp and a small card: on air, seconds left, your own level, or why nobody hears you (jammed, flat, mic off).
+- **Throwing**: throws and landings are more than twice as loud and carry further, wall hits and landings on raised floors are no longer silent, and thrown bottles shatter on the first wall or floor. The server decides; a new bottle returns after 30 s once nobody is within 9 m.
+
+Checked: unit and live-server suites; both roles in headless Edge against a real server, with wounds staged on the client.
+
+Limits: none of the new sounds were judged by ear. Not played by real people. Thrown things still pass through players.
+
 ## A calmer HUD (2026-12-30)
 
 - **One job per edge**, the same in play and paused: round at the top centre (clock, wards or boss health, its veil while it burns), map and one goal line on the left, you at the bottom left, your keys at the bottom right, news at the top right. Boxes, pills and the monospaced labels are gone.

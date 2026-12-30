@@ -69,6 +69,25 @@ describe('authoritative gameplay over real WebSockets', () => {
     expect(next.props.find(p => p.id === landed.id)).toEqual(landed);
   }, HANG_GUARD_MS);
 
+  it('smashes a thrown bottle for everyone, but not one that is put down', async () => {
+    const { host, humans: [human], initial } = await start('sandbox', 1);
+    const me = player(initial, human).position;
+    const bottle = initial.props.filter(p => p.kind === 'bottle').sort((a, b) => Math.hypot(a.position.x - me.x, a.position.z - me.z) - Math.hypot(b.position.x - me.x, b.position.z - me.z))[0];
+    await route(human, initial, pathBetween(getMap('research-facility'), me, bottle.position));
+    const grab = async () => { human.send({ type: 'interact', action: 'grab' }); await host.next('bottle in hand', s => player(s, human).carrying === bottle.id); };
+    await grab();
+    human.send({ type: 'interact', action: 'drop' });
+    await host.next('bottle put down whole', s => !player(s, human).carrying && s.props.some(p => p.id === bottle.id && p.position.y === 0));
+    await grab();
+    const heard = host.event('the smash', e => e.kind === 'shatter');
+    human.send({ type: 'interact', action: 'throw' });
+    const smash = await heard;
+    expect(smash.position).toBeDefined();
+    expect(Math.hypot(smash.velocity!.x, smash.velocity!.z)).toBeGreaterThan(0);
+    const after = await host.next('bottle gone', s => !s.props.some(p => p.id === bottle.id));
+    expect(after.props).toHaveLength(initial.props.length - 1);
+  }, HANG_GUARD_MS);
+
   it('grounds the carried chair when its owner disconnects', async () => {
     const { host, humans: [human] } = await start('sandbox', 1);
     const chair = await grabChair(host, human);

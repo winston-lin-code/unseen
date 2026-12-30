@@ -2,10 +2,10 @@
 // scanner toast, hit marker and instant-camera polaroids. Presentation only: every value comes
 // from the server snapshot / events. It owns its own elements and classes (never the ones main.ts
 // writes), so it can run after main.ts's HUD update on every snapshot without fighting it.
-import type { RoomSnapshot, ServerMessage } from '../../shared/protocol';
+import type { Role, RoomSnapshot, ServerMessage } from '../../shared/protocol';
 import { pulseClass } from './dom';
 import { escapeHtml, renderOmenBannerMarkup } from './markup';
-import { formatAmmo, isOwnHit, knockedRemaining, omenBannerRemaining, resolveAmmoView, resolveBossView, resolveClingView, resolveOmenView, resolveScanToast, resolveToolView, soldiersStanding } from './hudState';
+import { formatAmmo, knockedRemaining, omenBannerRemaining, ownBlow, resolveAmmoView, resolveBossView, resolveClingView, resolveOmenView, resolveScanToast, resolveToolView, soldiersStanding } from './hudState';
 
 export type ServerEvent = Extract<ServerMessage, { type: 'event' }>;
 
@@ -13,7 +13,7 @@ export interface Wave3Hud {
   /** Call after main.ts's own HUD update, on every snapshot (cheap; safe every frame too). */
   update(snapshot: RoomSnapshot, localId: string, serverNow: number): void;
   /** Call for every server 'event' message (hit marker on own 'shot' hits, 'scan' toast). */
-  onEvent(event: ServerEvent, localId: string): void;
+  onEvent(event: ServerEvent, localId: string, localRole?: Role): void;
   /** Call when leaving the room / the HUD is torn down. */
   reset(): void;
 }
@@ -160,11 +160,13 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
     setClass(q('#channelBar'), 'kind-feed', local?.channel?.kind === 'feed');
   }
 
-  function onEvent(event: ServerEvent, localId: string) {
-    if (event.kind === 'shot' && isOwnHit(event.shot, localId)) {
+  function onEvent(event: ServerEvent, localId: string, localRole?: Role) {
+    const blow = ownBlow(event, localId, localRole);
+    if (blow) {
       const marker = q('#hitMarker');
       if (marker) {
-        marker.dataset.damage = event.shot?.damage ? String(Math.round(event.shot.damage)) : '';
+        marker.dataset.damage = blow.damage ? String(Math.round(blow.damage)) : '';
+        marker.classList.toggle('down', blow.down);
         pulseClass(marker, 'hit');
       }
     }

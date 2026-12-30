@@ -337,9 +337,9 @@ export interface WeaponFeel {
 }
 
 export const WEAPON_FEEL: Record<WeaponKind, WeaponFeel> = {
-  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.32, flashLight: 5, trauma: 0.05, climb: 0.005 },
-  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.46, flashLight: 9, trauma: 0.28, climb: 0.034 },
-  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.26, flashLight: 4.5, trauma: 0.08, climb: 0.012 },
+  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.32, flashLight: 1.5, trauma: 0.05, climb: 0.005 },
+  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.46, flashLight: 2.6, trauma: 0.28, climb: 0.034 },
+  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.26, flashLight: 1.2, trauma: 0.08, climb: 0.012 },
 };
 
 /** How fast the eye "recovers" from gunfire (1/s) and how strongly earlier shots dim the next flash. */
@@ -376,12 +376,93 @@ export function reloadPhase(serverNow: number, reloadUntil: number | undefined, 
   return Math.max(0, Math.min(1, 1 - (reloadUntil - serverNow) / reloadMs));
 }
 
-/** Viewmodel lowering for a reload phase: down and tilted in the middle, back up at the end. */
-export function reloadPose(phase: number): { drop: number; tilt: number; magOut: number } {
-  if (phase < 0) return { drop: 0, tilt: 0, magOut: 0 };
-  const inOut = Math.sin(Math.min(1, phase) * Math.PI);
-  const mag = phase < 0.25 ? phase / 0.25 : phase < 0.65 ? 1 : Math.max(0, 1 - (phase - 0.65) / 0.2);
-  return { drop: 0.09 * inOut, tilt: 0.55 * inOut, magOut: mag };
+type Offset = readonly [number, number, number];
+export type ReloadHand = 'support' | 'mag' | 'action';
+export interface ReloadMotion {
+  /** The gun: shift (m) and turn (rad) from its resting hold. */
+  shift: Offset; turn: Offset;
+  /** Which left hand is on screen, and how far from its place on the gun. */
+  hand: ReloadHand; at: Offset;
+  /** Magazine: how far from the well, or gone (dropped, or still in a pouch). `inHand`: it moves with the hand. */
+  mag: Offset; magShown: boolean; inHand: boolean;
+  /** Slide / charging handle / pump, 0 closed to 1 fully back. */
+  action: number;
+}
+/** One stop of a movement: when (0..1), and where. */
+type Stop = readonly [number, number, number, number];
+/** Eased path through timed stops. Held before the first and after the last. */
+function along(stops: readonly Stop[], t: number): Offset {
+  if (t <= stops[0][0]) return [stops[0][1], stops[0][2], stops[0][3]];
+  for (let i = 1; i < stops.length; i++) {
+    const a = stops[i - 1], b = stops[i];
+    if (t > b[0]) continue;
+    const k = (t - a[0]) / (b[0] - a[0] || 1), e = k * k * (3 - 2 * k);
+    return [a[1] + (b[1] - a[1]) * e, a[2] + (b[2] - a[2]) * e, a[3] + (b[3] - a[3]) * e];
+  }
+  const z = stops[stops.length - 1];
+  return [z[1], z[2], z[3]];
+}
+const REST: Offset = [0, 0, 0];
+/** Below the view, where the pouches are, in each gun's own space (they are held rolled over while loading). */
+const POUCH: Record<WeaponKind, Offset> = { pistol: [-0.13, -0.32, 0.12], rifle: [0.05, -0.42, 0.14], shotgun: [0.16, -0.34, 0.12] };
+/** When each reload is audibly doing something (share of the reload): the sounds are timed to the same marks. */
+export const RELOAD_MARKS = {
+  rifle: { out: 0.2, in: 0.57, action: 0.77 },
+  pistol: { out: 0.1, in: 0.5, action: 0.74 },
+  shotgun: { shells: [0.17, 0.33, 0.49, 0.65], action: 0.82 },
+} as const;
+
+/**
+ * A reload, step by step, for phase 0..1 (-1: not reloading). Rifle: strip the empty magazine by hand,
+ * seat a full one, pull the charging handle. Pistol: the empty one drops free, a full one goes up the
+ * grip, the slide is racked. Shotgun: four shells pushed up into the gate, then the pump.
+ */
+export function reloadMotion(kind: WeaponKind, phase: number): ReloadMotion {
+  const still: ReloadMotion = { shift: REST, turn: REST, hand: 'support', at: REST, mag: REST, magShown: true, inHand: false, action: 0 };
+  if (!(phase >= 0) || phase >= 1) return still;
+  const t = phase, away = POUCH[kind];
+  const bump = (at: number, size: number, width = 0.03) => (Math.abs(t - at) < width ? size * (1 - Math.abs(t - at) / width) : 0);
+  const stroke = (from: number, back: number, home: number) => (t < from || t > home ? 0 : t < back ? (t - from) / (back - from) : 1 - ((t - back) / (home - back)) ** 0.6);
+  const support = (leave: number, back: number): Pick<ReloadMotion, 'hand' | 'at'> => ({ hand: 'support', at: t < 0.5 ? along([[0, 0, 0, 0], [leave, ...away]], t) : along([[back, ...away], [0.99, 0, 0, 0]], t) });
+  if (kind === 'shotgun') {
+    const marks = RELOAD_MARKS.shotgun, turn = along([[0, 0, 0, 0], [0.09, 0.12, -0.12, 0.85], [0.7, 0.12, -0.12, 0.85], [0.78, 0.03, 0, 0.05], [1, 0, 0, 0]], t);
+    const next = marks.shells.find((m) => t < m + 0.045);
+    let push = 0;
+    for (const m of marks.shells) push += bump(m, 0.008);
+    const base = { ...still, turn, shift: [...along([[0, 0, 0, 0], [0.09, -0.05, 0.05, 0.02], [0.7, -0.05, 0.05, 0.02], [0.8, 0, 0, 0]], t)] as [number, number, number] };
+    base.shift[1] += push;
+    if (t < 0.07) return { ...base, ...support(0.07, 2) };
+    if (next === undefined) return { ...base, ...(t < 0.73 ? { hand: 'mag' as const, at: along([[0.695, 0.06, -0.16, 0.06], [0.73, ...away]], t), magShown: false, inHand: true } : { hand: 'support' as const, at: along([[0.73, ...away], [0.785, 0, 0, 0]], t), magShown: false, action: stroke(0.79, 0.835, 0.88) }) };
+    // Up from the pouch, line it up, push it home, back for the next.
+    const cycle = t - next;
+    return { ...base, hand: 'mag', inHand: true, magShown: cycle > -0.085 && cycle < 0.006, at: along([[-0.115, ...(next === marks.shells[0] ? away : [0.06, -0.16, 0.06] as const)], [-0.08, ...away], [-0.04, 0.02, -0.05, 0.045], [-0.022, 0, -0.004, 0.022], [0.004, 0, 0.012, -0.02], [0.045, 0.06, -0.16, 0.06]], cycle) };
+  }
+  const pistol = kind === 'pistol', marks = pistol ? RELOAD_MARKS.pistol : RELOAD_MARKS.rifle;
+  const turn = pistol
+    ? along([[0, 0, 0, 0], [0.12, 0.3, 0.34, 0.42], [0.55, 0.34, 0.34, 0.42], [0.66, 0.1, 0.12, 0.12], [0.86, 0.08, 0.1, 0.1], [1, 0, 0, 0]], t)
+    : along([[0, 0, 0, 0], [0.12, 0.14, 0.1, 0.5], [0.6, 0.16, 0.1, 0.5], [0.7, 0.06, 0.04, -0.12], [0.86, 0.06, 0.04, -0.12], [1, 0, 0, 0]], t);
+  const shift = [...along(pistol ? [[0, 0, 0, 0], [0.12, -0.05, 0.075, 0.03], [0.55, -0.05, 0.075, 0.03], [0.68, -0.03, 0.03, 0.02], [0.86, -0.03, 0.03, 0.02], [1, 0, 0, 0]] : [[0, 0, 0, 0], [0.12, -0.03, 0.05, 0.02], [0.6, -0.03, 0.05, 0.02], [0.72, -0.01, 0.01, 0.03], [0.86, -0.01, 0.01, 0.03], [1, 0, 0, 0]], t)] as [number, number, number];
+  shift[1] += bump(marks.in, 0.012);
+  const action = stroke(marks.action - 0.05, marks.action, marks.action + 0.04);
+  shift[2] += action * 0.012;
+  const base = { ...still, shift, turn, action };
+  // Magazine path, down out of the well first (along the pistol's raked grip).
+  const down: Offset = pistol ? [0, -0.11, 0.04] : [0, -0.13, 0.012];
+  const fresh = along([[marks.in - 0.2, ...away], [marks.in - 0.07, down[0], down[1], down[2]], [marks.in, 0, 0, 0]], t);
+  if (t < marks.in - 0.2) {
+    if (pistol) {
+      // Dropped free: it falls out along the grip and is gone.
+      const s = Math.max(0, t - marks.out), fall = s * s * 34;
+      return { ...base, ...support(0.14, 2), mag: [0, -fall, fall * 0.3], magShown: fall < 0.6 };
+    }
+    if (t < 0.07) return { ...base, ...support(0.07, 2) };
+    const strip = along([[0.07, ...away], [0.15, 0, 0, 0], [0.18, 0, 0, 0], [0.25, down[0], down[1], down[2]], [0.34, ...away]], t);
+    return { ...base, hand: 'mag', at: strip, inHand: t > 0.17, mag: t > 0.17 ? strip : REST, magShown: t < 0.34 };
+  }
+  if (t < marks.in + 0.02) return { ...base, hand: 'mag', at: fresh, mag: fresh, inHand: true };
+  if (t < marks.in + 0.09) return { ...base, hand: 'mag', at: along([[marks.in + 0.02, 0, 0, 0], [marks.in + 0.09, ...away]], t) };
+  if (t < marks.action + 0.09) return { ...base, hand: 'action', at: along([[marks.in + 0.09, -0.24, -0.16, 0.16], [marks.action - 0.055, 0, 0, 0], [marks.action + 0.005, 0, 0, 0], [marks.action + 0.09, -0.22, -0.12, 0.14]], t) };
+  return { ...base, hand: 'support', at: along([[marks.action + 0.09, -0.2, -0.2, 0.1], [0.98, 0, 0, 0]], t) };
 }
 
 /** Guess the weapon of a shot when the shooter's state is unknown: pellets mean a shotgun. */

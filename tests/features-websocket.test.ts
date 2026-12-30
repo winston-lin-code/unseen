@@ -345,6 +345,8 @@ describe('ward, lantern, revive and equipment features over real WebSockets', ()
     expect(player(hit, human).health).toBe(100 - Math.round(BASE_ATTACK_DAMAGE * AMBUSH_MULTIPLIER));
     const event = await host.event('hit event', e => e.kind === 'hit');
     expect(event.playerId).toBe(player(hit, human).id);
+    // Enough for everyone near to show the blow: who struck, and how hard.
+    expect(event).toMatchObject({ by: player(hit, host).id, damage: Math.round(BASE_ATTACK_DAMAGE * AMBUSH_MULTIPLIER) });
     // A plain follow-up hit after the cooldown deals base damage.
     await host.at(player(hit, host).cooldowns!.attack!);
     host.send({ type: 'ability', ability: 'attack' });

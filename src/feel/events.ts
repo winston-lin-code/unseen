@@ -195,8 +195,16 @@ export class SnapshotEventDetector {
       }
       if (!prop.carrierId) {
         const vy = (prop.position.y - before.position.y) / dt;
+        const still = !prop.velocity.x && !prop.velocity.y && !prop.velocity.z;
+        const ran = Math.hypot(before.velocity.x, before.velocity.z);
+        // Turned back by a wall.
+        if (!before.carrierId && ran > 2 && before.velocity.x * prop.velocity.x + before.velocity.z * prop.velocity.z < 0) {
+          events.push({ kind: 'impact', propId: prop.id, propKind: prop.kind, position: { ...prop.position }, speed: ran });
+        }
         if (prop.position.y > 0.02) this.fallSpeed.set(prop.id, Math.max(this.fallSpeed.get(prop.id) ?? 0, -vy, 0));
-        if (before.position.y > 0.02 && prop.position.y <= 0.02 && !before.carrierId) {
+        // On the ground floor, or come to rest on a raised one.
+        const fell = this.fallSpeed.get(prop.id) ?? 0;
+        if (!before.carrierId && ((before.position.y > 0.02 && prop.position.y <= 0.02) || (still && prop.position.y > 0.02 && fell > 0.5))) {
           const horizontal = Math.hypot(prop.position.x - before.position.x, prop.position.z - before.position.z) / dt;
           const speed = Math.max(this.fallSpeed.get(prop.id) ?? 0, -vy, horizontal);
           this.fallSpeed.delete(prop.id);

@@ -7,10 +7,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ToolKind, WeaponKind } from '../../shared/wave3';
 import type { TextureLibrary } from './textures';
+import { Flesh, wrapHand, type GripOptions, type HandColors, type P3 } from './handSculpt';
 
-type P3 = readonly [number, number, number];
 const SKIN = 0xb98d70, SKIN_DARK = 0x9a7159, SLEEVE = 0x3a4450, CUFF = 0x2a323b;
-const HIDE = 0x4a3f45, HIDE_DARK = 0x33292f, CLAW = 0xb9aa98;
+const HIDE = 0x6b5c60, HIDE_DARK = 0x3f3338, HIDE_TIP = 0x1f181b, HIDE_CORD = 0x82706f, VEIN = 0x34283c, CLAW = 0x9c8d79, CLAW_DARK = 0x4a3f35;
 
 /** Collects coloured primitives and merges them into one geometry. */
 class Sculpt {
@@ -24,6 +24,8 @@ class Sculpt {
     this.parts.push(geometry);
     return this;
   }
+  /** Ready-coloured geometry, taken as it is. */
+  raw(geometry: THREE.BufferGeometry): this { this.parts.push(geometry); return this; }
   box(w: number, h: number, d: number, color: number, at: P3, rot?: P3) { return this.add(new THREE.BoxGeometry(w, h, d), color, at, rot); }
   ball(r: number, color: number, at: P3, scale?: P3) { return this.add(new THREE.SphereGeometry(r, 10, 7), color, at, undefined, scale); }
   /** Cylinder along z. */
@@ -44,67 +46,90 @@ class Sculpt {
     return this;
   }
   build(): THREE.BufferGeometry {
-    const merged = mergeGeometries(this.parts)!;
+    const parts = this.parts.map((p) => (p.index ? p.toNonIndexed() : p)), merged = mergeGeometries(parts)!;
     for (const p of this.parts) p.dispose();
     merged.userData.shared = true;
     return merged;
   }
 }
 
-/** A right hand closed around a bar of radius `r` along local z, turned by `rot` and moved to `at`. `side` -1 makes a left hand. */
-function grip(s: Sculpt, opts: { at: P3; rot?: P3; elbow: P3; r: number; side?: 1 | -1; trigger?: boolean }): void {
-  const side = opts.side ?? 1;
-  const m = new THREE.Matrix4().compose(new THREE.Vector3(...opts.at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...(opts.rot ?? [0, 0, 0]))), new THREE.Vector3(1, 1, 1));
-  const v = new THREE.Vector3();
-  const to = (x: number, y: number, z: number): P3 => { v.set(x * side, y, z).applyMatrix4(m); return [v.x, v.y, v.z]; };
-  const R = opts.r + 0.009;
-  for (let i = 0; i < 4; i++) {
-    const z = -0.04 + i * 0.0225, k = i === 3 ? 0.86 : 1;
-    const on = (deg: number, grow = 1): P3 => { const a = deg * Math.PI / 180; return to(Math.cos(a) * R * grow, Math.sin(a) * R * grow, z); };
-    // The index finger lies along the receiver, off the trigger, not wrapped round the grip.
-    if (opts.trigger && i === 0) { s.chain([on(-15, 1.25), to(R * 0.95, -0.012, z - 0.03), to(R * 0.72, -0.014, z - 0.062)], [0.0112, 0.0098, 0.0078], SKIN); continue; }
-    s.chain([on(-15, 1.25), on(-70, 1.12), on(-130, 1.08), on(-190), on(-232, 0.95)], [0.0115 * k, 0.0112 * k, 0.0105 * k, 0.0098 * k, 0.0085 * k], SKIN);
-  }
-  if (opts.trigger) s.chain([to(R * 0.95, 0.006, 0.05), to(R * 0.3, R * 1.0, 0.022), to(-R * 0.55, R * 0.92, -0.008)], [0.0135, 0.0108, 0.0082], SKIN);
-  else s.chain([to(R * 0.95, 0.006, 0.05), to(R * 0.55, R * 0.95, 0.02), to(-0.002, R * 1.08, -0.022)], [0.015, 0.0125, 0.0095], SKIN);
-  const wrist = to(R * 1.1, -0.018, 0.085);
-  s.chain([to(R * 1.15, -0.004, -0.004), to(R * 1.05, -0.012, 0.052), wrist], [0.02, 0.026, 0.022], SKIN_DARK);
-  forearm(s, wrist, opts.elbow);
+const BARE: HandColors = { skin: SKIN, dark: SKIN_DARK, nail: 0xd9b7a2 };
+/** Soldiers wear gloves: worn tan with a hard guard over the knuckles. */
+const GLOVED: HandColors = { skin: 0x7c7566, dark: 0x5a554a, guard: 0x3a3935 };
+
+/** Adds a hand wrapped round something, with its sleeve. */
+function grip(s: Sculpt, o: GripOptions): Sculpt {
+  const flesh = new Flesh(), wrist = wrapHand(flesh, o);
+  s.raw(flesh.build());
+  forearm(s, wrist, o.elbow, o.colors);
+  return s;
 }
 
-function forearm(s: Sculpt, wrist: P3, elbow: P3): void {
-  const mix = (t: number): P3 => [wrist[0] + (elbow[0] - wrist[0]) * t, wrist[1] + (elbow[1] - wrist[1]) * t, wrist[2] + (elbow[2] - wrist[2]) * t];
-  s.chain([wrist, mix(0.14)], [0.021, 0.023], SKIN_DARK);
-  s.chain([mix(0.1), mix(0.24)], [0.033, 0.036], CUFF);
-  s.chain([mix(0.2), mix(0.5), elbow], [0.033, 0.041, 0.048], SLEEVE);
+/** Wrist into cuff and sleeve, turned as one piece: a rolled hem, then cloth with a few soft folds. */
+function forearm(s: Sculpt, wrist: P3, elbow: P3, colors: HandColors): void {
+  const a = new THREE.Vector3(...wrist), axis = new THREE.Vector3(...elbow).sub(a), length = axis.length(), turn = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), axis.normalize());
+  const part = (color: number, profile: [number, number][]) => {
+    const g = new THREE.LatheGeometry(profile.map(([t, r]) => new THREE.Vector2(r, t * length)), 18);
+    s.add(g.applyMatrix4(new THREE.Matrix4().compose(a, turn, new THREE.Vector3(1, 1, 1))), color);
+  };
+  part(colors.dark, [[-0.02, 0.012], [0, 0.0185], [0.1, 0.021], [0.16, 0.022]]);
+  part(CUFF, [[0.1, 0.021], [0.092, 0.027], [0.1, 0.0302], [0.115, 0.031], [0.2, 0.0318], [0.208, 0.0305], [0.21, 0.028]]);
+  part(SLEEVE, Array.from({ length: 22 }, (_, i) => { const t = 0.2 + i / 21 * 0.8; return [t, 0.0315 + 0.017 * (t - 0.2) / 0.8 + 0.0011 * Math.sin(t * 47) * Math.sin(t * 19 + 1)] as [number, number]; }));
 }
 
 /** Relaxed open left hand. */
 function openHand(s: Sculpt): void {
+  const f = new Flesh(), wrist: P3 = [0, -0.004, 0.052];
   for (let i = 0; i < 4; i++) {
-    const x = (i - 1.5) * 0.02, l = [0.86, 1, 0.95, 0.76][i];
-    s.chain([[x, 0, -0.035], [x * 1.15, 0.006, -0.035 - 0.04 * l], [x * 1.2, -0.012, -0.035 - 0.066 * l], [x * 1.15, -0.036, -0.035 - 0.078 * l]], [0.0115, 0.0105, 0.0095, 0.008], SKIN);
+    const x = (1.5 - i) * 0.0192, l = [0.88, 1, 0.94, 0.76][i], r = [0.0092, 0.0096, 0.0092, 0.008][i], knuckle: P3 = [x, 0.001, -0.036 + 0.004 * Math.abs(i - 1)];
+    const tip: P3 = [x * 1.16, -0.036, -0.036 - 0.077 * l];
+    f.finger([knuckle, [x * 1.12, 0.005, -0.036 - 0.041 * l], [x * 1.18, -0.013, -0.036 - 0.065 * l], tip], [r * 1.1, r, r * 0.92, r * 0.78], SKIN);
+    f.mass([knuckle, wrist], [r * 1.1, 0.0165], SKIN).ridge([[x, 0.0105, -0.034], [x * 0.35, 0.01, 0.04]], [0.0024, 0.001], SKIN_DARK);
+    f.claw([[tip[0], tip[1] + 0.0065, tip[2] - 0.0045], [tip[0], tip[1] + 0.001, tip[2] - 0.0065]], [0.0042, 0.0038], BARE.nail!);
   }
-  s.chain([[0.03, -0.006, 0.02], [0.05, -0.016, -0.014], [0.046, -0.03, -0.044]], [0.015, 0.012, 0.0095], SKIN);
-  s.ball(0.04, SKIN_DARK, [0, -0.003, 0], [1, 0.5, 1.15]);
-  s.chain([[0, -0.002, 0.03], [0, -0.004, 0.06]], [0.024, 0.021], SKIN_DARK);
-  forearm(s, [0, -0.004, 0.06], [-0.06, -0.12, 0.36]);
+  f.mass([[0.026, -0.007, 0.012], wrist], [0.014, 0.018], SKIN).mass([[-0.028, -0.006, -0.006], wrist], [0.012, 0.018], SKIN_DARK);
+  f.finger([[0.028, -0.006, 0.014], [0.049, -0.015, -0.014], [0.049, -0.026, -0.036], [0.044, -0.035, -0.054]], [0.0125, 0.0112, 0.01, 0.0082], SKIN);
+  s.raw(f.build());
+  forearm(s, wrist, [-0.06, -0.12, 0.36], BARE);
 }
 
-/** The Unseen's right hand: too long, too thin, one joint too many. */
+/**
+ * The Unseen's right hand: too long, too thin, one joint too many. Starved skin sunk between the
+ * bones, swollen joints, cords standing off the back, black at the finger ends where the claws
+ * have split through.
+ */
 function clawHand(s: Sculpt): void {
+  const f = new Flesh(), wrist: P3 = [0, -0.002, 0.066];
   for (let i = 0; i < 4; i++) {
-    const x = (i - 1.5) * 0.021, l = [0.88, 1.08, 1, 0.8][i];
-    s.chain([[x, 0, -0.035], [x * 1.7, 0.03, -0.035 - 0.06 * l], [x * 2.2, 0.03, -0.035 - 0.115 * l], [x * 2.4, 0.004, -0.035 - 0.155 * l]], [0.0115, 0.0092, 0.0082, 0.0066], i % 2 ? HIDE : HIDE_DARK);
-    s.chain([[x * 2.4, 0.004, -0.035 - 0.155 * l], [x * 2.5, -0.026, -0.035 - 0.186 * l], [x * 2.45, -0.064, -0.035 - 0.2 * l]], [0.0072, 0.0046, 0.0004], CLAW);
+    const x = (i - 1.5) * 0.0225, l = [0.9, 1.1, 1, 0.8][i], z = -0.035 - [0.003, 0.008, 0.005, 0][i];
+    const J: P3[] = [[x, 0.004, z], [x * 1.55, 0.034, z - 0.056 * l], [x * 2, 0.036, z - 0.1 * l], [x * 2.25, 0.019, z - 0.134 * l], [x * 2.35, -0.006, z - 0.152 * l]];
+    const mid = (a: P3, b: P3): P3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 0.0012, (a[2] + b[2]) / 2];
+    // Thick at every joint, thin to the bone between them.
+    f.finger([J[0], mid(J[0], J[1]), J[1], mid(J[1], J[2]), J[2], mid(J[2], J[3]), J[3], J[4]], [0.0112, 0.0064, 0.0089, 0.0054, 0.0078, 0.0048, 0.007, 0.0056], HIDE);
+    f.finger([mid(J[2], J[3]), J[3], J[4]], [0.0046, 0.0068, 0.0058], HIDE_TIP);
+    f.mass([J[0], wrist], [0.0092, 0.0115], HIDE_DARK);
+    // Tendon from the wrist over the knuckle and along the first bone.
+    f.ridge([[wrist[0] + (i - 1.5) * 0.006, 0.0125, 0.058], [x * 0.7, 0.0155, 0.006], [x, 0.0165, z + 0.002], mid([x, 0.012, z], [J[1][0], J[1][1] + 0.0065, J[1][2]])], [0.0026, 0.0028, 0.0034, 0.0014], HIDE_CORD);
+    for (const j of [1, 2]) f.ridge([[J[j][0] - 0.004, J[j][1] + 0.0068, J[j][2]], [J[j][0] + 0.004, J[j][1] + 0.0068, J[j][2]]], [0.0022, 0.0022], HIDE_DARK);
+    // Claw: a thick ridged root, then a long hook.
+    const T = J[4];
+    f.claw([[T[0], T[1] + 0.003, T[2] + 0.004], [T[0] * 1.01, T[1] - 0.014, T[2] - 0.016], [T[0] * 1.01, T[1] - 0.036, T[2] - 0.024], [T[0] * 0.98, T[1] - 0.062, T[2] - 0.021]], [0.0058, 0.0046, 0.0028, 0.0003], CLAW);
+    f.claw([[T[0], T[1] + 0.0045, T[2] + 0.002], [T[0] * 1.01, T[1] - 0.0135, T[2] - 0.0195]], [0.0024, 0.0012], CLAW_DARK);
   }
-  s.chain([[-0.03, -0.004, 0.02], [-0.068, 0.004, -0.02], [-0.082, -0.01, -0.066]], [0.013, 0.009, 0.0065], HIDE);
-  s.chain([[-0.082, -0.01, -0.066], [-0.08, -0.034, -0.092], [-0.07, -0.062, -0.1]], [0.0068, 0.0042, 0.0004], CLAW);
-  s.ball(0.037, HIDE, [0, 0, 0], [1.05, 0.46, 1.3]);
-  // Tendons over the back of the hand, then a wasted forearm.
-  for (let i = 0; i < 4; i++) s.chain([[(i - 1.5) * 0.02, 0.013, -0.03], [(i - 1.5) * 0.009, 0.014, 0.05]], [0.0046, 0.0034], HIDE_DARK);
-  s.chain([[0, 0, 0.035], [0.004, -0.004, 0.08], [0.02, -0.03, 0.2], [0.07, -0.13, 0.46]], [0.023, 0.017, 0.022, 0.03], HIDE);
-  s.chain([[0.008, 0.012, 0.075], [0.024, -0.008, 0.2], [0.06, -0.1, 0.42]], [0.005, 0.007, 0.007], HIDE_DARK);
+  f.finger([[-0.024, -0.004, 0.026], [-0.046, 0.002, 0.004], [-0.067, 0.006, -0.02], [-0.078, 0.0, -0.045], [-0.081, -0.012, -0.066]], [0.0125, 0.0078, 0.0098, 0.0062, 0.0066], HIDE);
+  f.claw([[-0.081, -0.009, -0.062], [-0.081, -0.028, -0.084], [-0.076, -0.05, -0.092], [-0.07, -0.068, -0.089]], [0.0062, 0.0046, 0.0026, 0.0003], CLAW);
+  f.mass([[-0.02, -0.007, 0.012], wrist], [0.0115, 0.013], HIDE).mass([[0.024, -0.006, 0.004], wrist], [0.0095, 0.012], HIDE_DARK);
+  // Veins that wander between the tendons.
+  f.ridge([[0.012, 0.0135, -0.018], [0.018, 0.0125, 0.006], [0.009, 0.0135, 0.03], [0.011, 0.0135, 0.062]], [0.0012, 0.0017, 0.0017, 0.0018], VEIN);
+  f.ridge([[0.018, 0.0125, 0.006], [0.028, 0.006, 0.02], [0.019, 0.0085, 0.05]], [0.0012, 0.0015, 0.0014], VEIN);
+  f.ridge([[-0.012, 0.0135, -0.012], [-0.021, 0.009, 0.014], [-0.012, 0.011, 0.052]], [0.0012, 0.0016, 0.0015], VEIN);
+  // Wrist bones, then a forearm that is two bones and little else.
+  f.ridge([[0.012, 0.008, 0.074], [0.0125, 0.0085, 0.079]], [0.0085, 0.0085], HIDE);
+  f.mass([wrist, [0.01, -0.008, 0.115], [0.025, -0.038, 0.2], [0.05, -0.09, 0.32], [0.07, -0.13, 0.43]], [0.0125, 0.0105, 0.0135, 0.0185, 0.02], HIDE);
+  f.mass([[0.013, 0.004, 0.076], [0.026, -0.012, 0.15], [0.046, -0.05, 0.26], [0.082, -0.115, 0.43]], [0.0085, 0.0075, 0.0095, 0.014], HIDE_DARK);
+  f.ridge([[0.004, 0.0125, 0.066], [0.011, 0.004, 0.12], [0.022, -0.02, 0.19], [0.045, -0.066, 0.3]], [0.0024, 0.0026, 0.003, 0.0024], HIDE_CORD);
+  f.ridge([[0.011, 0.0135, 0.062], [0.021, 0.001, 0.115], [0.027, -0.008, 0.17], [0.05, -0.044, 0.26]], [0.0018, 0.0018, 0.002, 0.0016], VEIN);
+  s.raw(f.build(0.0027));
 }
 
 function torchModel(s: Sculpt): void {
@@ -116,7 +141,7 @@ function torchModel(s: Sculpt): void {
   s.box(0.011, 0.006, 0.022, 0xa53a2c, [0, 0.021, -0.066]);
 }
 
-type Held = ToolKind | 'flare';
+type Held = ToolKind | 'flare' | 'radio';
 const TILT: P3 = [-0.35, 0, 0];
 /** Tools stand on the origin and face the player's back. */
 const TOOL_SCULPTS: Record<Held, (s: Sculpt) => void> = {
@@ -136,30 +161,77 @@ const TOOL_SCULPTS: Record<Held, (s: Sculpt) => void> = {
     s.chain([[-0.03, 0.09, 0], [-0.024, 0.112, 0], [0.024, 0.112, 0], [0.03, 0.09, 0]], [0.004, 0.004, 0.004, 0.004], 0x4a4a48);
   },
   battery: (s) => { for (const x of [-0.021, 0.021]) s.post(0.019, 0.1, 0x23262a, [x, 0.055, 0]).post(0.0195, 0.03, 0xc58a2c, [x, 0.09, 0]).post(0.007, 0.01, 0xb9bdc0, [x, 0.11, 0]); },
+  radio: (s) => {
+    s.box(0.062, 0.128, 0.034, 0x2b2f2c, [0, 0.055, 0]).box(0.054, 0.02, 0.036, 0x1a1d1b, [0, 0.112, 0]);
+    for (let i = 0; i < 6; i++) s.box(0.04, 0.0032, 0.002, 0x121413, [0, 0.03 + i * 0.0068, 0.0175]);
+    s.box(0.034, 0.018, 0.002, 0x7d8a6a, [0, 0.088, 0.0175]).box(0.009, 0.045, 0.018, 0xb4542c, [-0.034, 0.06, 0]);
+    s.post(0.0075, 0.016, 0x121413, [0.018, 0.128, 0]).chain([[-0.018, 0.12, 0], [-0.018, 0.15, 0], [-0.019, 0.25, -0.004]], [0.0085, 0.0065, 0.0045], 0x161817);
+  },
   flare: (s) => { s.post(0.012, 0.2, 0xb8352a, [0, 0.07, 0]).post(0.0125, 0.03, 0xe8dcc8, [0, 0.175, 0]); },
 };
 const HELD = Object.keys(TOOL_SCULPTS) as Held[];
 
 const cache = new Map<string, THREE.BufferGeometry>();
 function sculpted(key: string, make: (s: Sculpt) => void): THREE.BufferGeometry {
-  let g = cache.get(key);
-  if (!g) { const s = new Sculpt(); make(s); g = s.build(); cache.set(key, g); }
+  const made = cache.get(key);
+  if (made) return made;
+  const g = new THREE.BufferGeometry();
+  cache.set(key, g);
+  waiting.push(() => { const s = new Sculpt(); make(s); const built = s.build(); g.copy(built); built.dispose(); });
+  if (typeof window === 'undefined') finishHands();
+  else if (waiting.length === 1) window.setTimeout(sculptNext, SCULPT_GAP_MS);
   return g;
 }
+/**
+ * Sculpting every hand takes about a second, so they are made one at a time after the page is up,
+ * while the player is still at the title screen. Until then a hand is simply empty.
+ */
+const waiting: (() => void)[] = [];
+const SCULPT_GAP_MS = 40;
+function sculptNext(): void {
+  waiting[0]?.();
+  waiting.shift();
+  if (waiting.length) window.setTimeout(sculptNext, SCULPT_GAP_MS);
+}
+/** Make whatever is still waiting, now. */
+export function finishHands(): void { for (const job of waiting.splice(0)) job(); }
 
-/** Both hands holding a Purge gun, in the gun's own space. */
-export function gunHandsGeometry(kind: WeaponKind): THREE.BufferGeometry {
-  return sculpted(`gun-${kind}`, (s) => {
-    if (kind === 'shotgun') grip(s, { at: [0, -0.026, 0.07], rot: [Math.PI / 2 - 0.75, 0, 0.5], elbow: [0.12, -0.24, 0.4], r: 0.024, trigger: true });
-    else grip(s, { at: kind === 'pistol' ? [0, -0.04, 0.01] : [0, -0.07, 0.012], rot: [Math.PI / 2 - 0.3, 0, 0.6], elbow: [0.1, -0.24, 0.36], r: 0.022, trigger: true });
-    if (kind === 'pistol') grip(s, { at: [-0.004, -0.058, -0.002], rot: [Math.PI / 2 - 0.3, 0, 1.15], elbow: [-0.24, -0.26, 0.24], r: 0.031, side: -1 });
-    else grip(s, { at: kind === 'rifle' ? [0, 0.024, -0.36] : [0, 0.011, -0.385], rot: [0, 0, 0.5], elbow: [-0.2, -0.27, -0.02], r: kind === 'rifle' ? 0.03 : 0.028, side: -1 });
+const unit = (x: number, y: number, z: number): P3 => { const l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; };
+/** Where a left hand is in a gun's own space: holding it steady, on the magazine or a shell, or working the action. */
+export type GunHand = 'fire' | 'support' | 'mag' | 'action';
+/** Hands on a Purge gun, in the gun's own space (forward -z). Fore-ends are held from below on the left. */
+export function gunHandGeometry(kind: WeaponKind, hand: GunHand): THREE.BufferGeometry {
+  // The pump is worked by the hand that holds it.
+  if (kind === 'shotgun' && hand === 'action') hand = 'support';
+  return sculpted(`gun-${kind}-${hand}`, (s) => {
+    const colors = GLOVED, fore = (y: number, z: number, r: number, elbow: P3): GripOptions => ({ at: [0, y, z], out: unit(-0.86, -0.5, 0), along: [0, 0, 1], ahead: unit(0.5, -0.86, 0), hw: r, hd: r, elbow, colors, close: 0.7, wrist: [0.03, 0.072, -0.02], thumb: [[-r * 0.98, y + r * 0.62, z + 0.012], [-r * 0.92, y + r * 0.92, z - 0.016], [-r * 0.86, y + r * 0.95, z - 0.04]] });
+    if (kind === 'pistol') {
+      const along = unit(0, -1, 0.3), ahead = unit(0, -0.3, -1);
+      if (hand === 'fire') grip(s, { at: [0, -0.046, 0.012], out: [1, 0, 0], along, ahead, hw: 0.0158, hd: 0.0245, elbow: [0.1, -0.23, 0.36], colors, index: [[0.0245, -0.0115, -0.031], [0.0155, -0.0145, -0.05], [0.0005, -0.0155, -0.0545]], thumb: [[-0.019, -0.004, 0.026], [-0.0245, 0.0035, -0.001], [-0.0235, 0.0065, -0.024]] });
+      // Wrapped over the firing hand's fingers, thumb forward along the frame.
+      else if (hand === 'support') grip(s, { at: [-0.0035, -0.058, 0.0035], out: [-1, 0, 0], along, ahead: unit(0.1, -0.3, -1), hw: 0.0265, hd: 0.041, elbow: [-0.22, -0.25, 0.25], colors, close: 0.62, thumb: [[-0.0335, -0.021, 0.006], [-0.0295, -0.0125, -0.028], [-0.0245, -0.0105, -0.053]] });
+      // Under the magazine: fingers along its left side, heel below the floor plate.
+      else if (hand === 'mag') grip(s, { at: [0, -0.108, 0.026], out: [-1, 0, 0], along: unit(0, -0.42, 0.9), ahead: unit(0, -0.9, -0.42), hw: 0.0125, hd: 0.019, elbow: [-0.17, -0.27, 0.2], colors, close: 0.5 });
+      // Over the back of the slide.
+      else grip(s, { at: [0, 0.037, 0.008], out: unit(-0.35, 0.94, 0), along: unit(0.1, 0, 1), ahead: unit(0.94, 0.35, 0), hw: 0.0185, hd: 0.0165, elbow: [-0.24, -0.06, 0.24], colors, close: 0.6 });
+    } else if (kind === 'rifle') {
+      if (hand === 'fire') grip(s, { at: [0, -0.082, 0.0205], out: [1, 0, 0], along: unit(0, -1, 0.34), ahead: unit(0, -0.34, -1), hw: 0.0185, hd: 0.0255, elbow: [0.1, -0.25, 0.37], colors, index: [[0.0275, -0.041, -0.021], [0.0165, -0.0435, -0.045], [0.0005, -0.0445, -0.0535]], thumb: [[-0.017, -0.033, 0.034], [-0.0265, -0.03, 0.008], [-0.0265, -0.032, -0.014]] });
+      else if (hand === 'support') grip(s, fore(0.03, -0.35, 0.03, [-0.2, -0.27, -0.02]));
+      else if (hand === 'mag') grip(s, { at: [0, -0.122, -0.143], out: [-1, 0, 0], along: unit(0, -1, -0.2), ahead: unit(0, 0.2, -1), hw: 0.0145, hd: 0.0325, elbow: [-0.19, -0.3, 0.12], colors });
+      else grip(s, { at: [-0.014, 0.052, 0.072], out: unit(-0.3, 0.95, 0), along: unit(1, 0, 0.1), ahead: unit(0, 0.1, -1), hw: 0.007, hd: 0.0085, elbow: [-0.24, -0.1, 0.3], colors, close: 0.7 });
+    } else if (hand === 'fire') grip(s, { at: [0, -0.028, 0.064], out: unit(0.97, 0.2, 0), along: unit(0, -0.52, 0.85), ahead: unit(0, -0.85, -0.52), hw: 0.0215, hd: 0.0315, wrist: [0.022, 0.062, -0.044], elbow: [0.12, -0.24, 0.42], colors, index: [[0.0265, -0.041, 0.008], [0.0165, -0.0455, -0.026], [0.0005, -0.0465, -0.0475]], thumb: [[-0.008, 0.032, 0.085], [-0.0255, 0.027, 0.058], [-0.0295, 0.013, 0.036]] });
+    else if (hand === 'support') grip(s, fore(0.011, -0.385, 0.0275, [-0.2, -0.27, -0.06]));
+    // A shell pinched between thumb and fingers, held up to the gate under the receiver.
+    else grip(s, { at: [0, -0.05, -0.112], out: unit(0.3, -0.95, 0), along: [0, 0, 1], ahead: unit(0.95, 0.3, 0), hw: 0.0105, hd: 0.0105, wrist: [0.03, 0.072, -0.02], elbow: [0.14, -0.5, 0.26], colors, close: 0.7 });
   });
+}
+export function shellGeometry(): THREE.BufferGeometry {
+  return sculpted('shell', (s) => { s.rod(0.0098, 0.0098, 0.05, 0x9a2f26, [0, -0.05, -0.125]).rod(0.0104, 0.0104, 0.014, 0xb98a3c, [0, -0.05, -0.096]); });
 }
 
 let softMatcap: THREE.Texture | null | undefined;
 /** Flat, soft shading: a hard one draws an outline round every knuckle and the hand turns into a mannequin's. */
-function skinMatcap(): THREE.Texture | null {
+export function skinMatcap(): THREE.Texture | null {
   if (softMatcap !== undefined) return softMatcap;
   const c = typeof document === 'undefined' ? undefined : document.createElement('canvas');
   const g = c?.getContext('2d');
@@ -184,6 +256,8 @@ export interface HandsState {
   light: number;
   focus: number;
   cling: boolean;
+  /** Walkie-talkie raised to the mouth; `live` once it is really sending. */
+  radio?: 'held' | 'live';
 }
 
 const SCALE = 0.42;
@@ -194,6 +268,9 @@ export function gestureArc(t: number, peak = 0.3): number {
   return k * k * (3 - 2 * k);
 }
 
+/** A right hand on a bar running away from the player (along z), fingers closing underneath. */
+const RIGHT_BAR = { out: [0.97, 0.24, 0] as P3, along: [0, 0, 1] as P3, ahead: [0.24, -0.97, 0] as P3, wrist: [0.034, 0.074, -0.012] as P3 };
+
 export class HandsView {
   readonly root = new THREE.Group();
   private readonly right = new THREE.Group();
@@ -201,6 +278,8 @@ export class HandsView {
   private readonly material: THREE.MeshMatcapMaterial;
   private readonly glow: THREE.Sprite;
   private readonly flareGlow: THREE.Sprite;
+  private readonly radioLamp: THREE.Sprite;
+  private talk = 0;
   private readonly torchHand: THREE.Mesh;
   private readonly bareRight: THREE.Mesh;
   private readonly openLeft: THREE.Mesh;
@@ -229,9 +308,9 @@ export class HandsView {
       parent.add(m);
       return m;
     };
-    this.torchHand = mesh(this.right, sculpted('torch-hand', (s) => { torchModel(s); grip(s, { at: [0, 0, 0.012], elbow: [0.12, -0.16, 0.42], r: 0.02 }); }));
-    this.bareRight = mesh(this.right, sculpted('bare-right', (s) => grip(s, { at: [0, 0, 0], rot: [0, 0.5, 0], elbow: [0.14, -0.1, 0.4], r: 0.008 })));
-    this.toolLeft = mesh(this.left, sculpted('tool-hand', (s) => grip(s, { at: [0, 0, 0], rot: [Math.PI / 2, 0, 0], elbow: [-0.1, -0.2, 0.3], r: 0.026, side: -1 })));
+    this.torchHand = mesh(this.right, sculpted('torch-hand', (s) => { torchModel(s); grip(s, { at: [0, 0, 0.002], ...RIGHT_BAR, hw: 0.0205, hd: 0.0205, elbow: [0.12, -0.16, 0.42], colors: BARE }); }));
+    this.bareRight = mesh(this.right, sculpted('bare-right', (s) => { grip(s, { at: [0, 0, 0], ...RIGHT_BAR, along: unit(0.48, 0, 0.88), out: unit(0.88, 0, -0.48), hw: 0.008, hd: 0.009, elbow: [0.14, -0.1, 0.4], colors: BARE }); }));
+    this.toolLeft = mesh(this.left, sculpted('tool-hand', (s) => { grip(s, { at: [0, 0.012, 0], out: unit(-0.9, 0, 0.44), along: [0, -1, 0], ahead: unit(-0.44, 0, -0.9), hw: 0.026, hd: 0.022, elbow: [-0.1, -0.2, 0.3], colors: BARE }); }));
     this.openLeft = mesh(this.left, sculpted('open-hand', openHand));
     this.openRight = mesh(this.right, sculpted('open-hand', openHand), true);
     this.claws = [mesh(this.right, sculpted('claw', clawHand)), mesh(this.left, sculpted('claw', clawHand), true)];
@@ -244,6 +323,7 @@ export class HandsView {
     };
     this.glow = sprite(this.right, 0xdfe8ff, 0, -0.165, 0.13);
     this.flareGlow = sprite(this.left, 0xff7a48, 0.2, 0, 0.17);
+    this.radioLamp = sprite(this.left, 0xff3a2a, 0.137, 0.02, 0.035);
     this.root.add(this.right, this.left);
     this.root.scale.setScalar(SCALE);
     this.root.visible = false;
@@ -282,7 +362,8 @@ export class HandsView {
       if (t >= 1) { this.gesture = undefined; t = 0; }
     }
     const g = this.gesture, claws = this.mode === 'claws', carry = this.mode === 'carry';
-    const held: Held | undefined = claws || carry ? undefined : g === 'throw' ? (t < 0.42 ? 'flare' : undefined) : g === 'scan' ? 'scanner' : state.tool;
+    this.talk += ((state.radio && !claws ? 1 : 0) - this.talk) * Math.min(1, dt * 14);
+    const held: Held | undefined = claws || carry ? undefined : state.radio ? 'radio' : g === 'throw' ? (t < 0.42 ? 'flare' : undefined) : g === 'scan' ? 'scanner' : state.tool;
     this.torchHand.visible = this.mode === 'torch';
     this.bareRight.visible = this.mode === 'lantern';
     this.openRight.visible = carry;
@@ -291,6 +372,7 @@ export class HandsView {
     for (const c of this.claws) c.visible = claws;
     for (const [kind, mesh] of this.tools) mesh.visible = kind === held;
     this.flareGlow.visible = held === 'flare';
+    this.radioLamp.visible = held === 'radio' && state.radio === 'live';
     this.glow.visible = this.torchHand.visible && state.light > 0.02;
     this.glow.material.opacity = 0.3 * Math.min(1, state.light);
 
@@ -308,7 +390,8 @@ export class HandsView {
       else { R.position.set(0.235 - 0.05 * f + bx, -0.215 + 0.035 * f + by, -0.42 - 0.07 * f); R.rotation.set(0.06, 0.1, 0); }
       L.position.set(-0.27 + bx, (held ? -0.32 : -0.33) - by * 0.7, -0.5); L.rotation.set(held ? 0.08 : 0.3, held ? 0.22 : -0.25, held ? 0.06 : 0.2);
     }
-    if (g) this.pose(g, t, calm);
+    if (held === 'radio') { L.position.x += 0.1 * this.talk; L.position.y += 0.13 * this.talk; L.position.z += 0.05 * this.talk; L.rotation.z -= 0.22 * this.talk; L.rotation.y += 0.12 * this.talk; }
+    else if (g) this.pose(g, t, calm);
     R.position.x += this.swayX; L.position.x += this.swayX;
     R.position.y += this.swayY - drop; L.position.y += this.swayY - drop;
     // With the torch out the hands are barely there, like everything else.
@@ -355,6 +438,6 @@ export class HandsView {
 
   dispose(): void {
     this.root.removeFromParent();
-    this.material.dispose(); this.glow.material.dispose(); this.flareGlow.material.dispose();
+    this.material.dispose(); this.glow.material.dispose(); this.radioLamp.material.dispose(); this.flareGlow.material.dispose();
   }
 }

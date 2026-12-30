@@ -2,7 +2,7 @@
  * Voice is part of the game: the microphone opens on the way into a room and stays open. These are
  * the few words about it. Deliberately shows no "who is speaking" information.
  */
-import { VOICE_DISCLOSURE_TEXT, VOICE_HUD_HINTS } from '../../shared/voiceProtocol';
+import { RADIO_BATTERY_MS, VOICE_DISCLOSURE_TEXT, VOICE_HUD_HINTS } from '../../shared/voiceProtocol';
 import type { MicState, VoiceClient, VoiceUiState } from './VoiceClient';
 
 /** Why there is no microphone and what to do about it. */
@@ -31,10 +31,15 @@ export function renderVoiceNote(container: HTMLElement, client: VoiceClient): Vo
   return { destroy() { unsubscribe(); root.remove(); } };
 }
 
-/** One-line HUD radio readout for humans (battery only, never who is talking). */
-export function radioHudText(state: VoiceUiState): string {
-  if (state.micState !== 'on') return '';
-  const pct = Math.round(state.radioBattery * 100);
-  if (state.radioJammed) return `Radio: jammed by blackout \u00b7 ${pct}%`;
-  return state.radioTransmitting ? `Radio: transmitting \u00b7 ${pct}%` : `Radio (hold V) \u00b7 ${pct}%`;
+export interface RadioView { tone: 'live' | 'wait' | 'off'; title: string; detail: string; battery: number }
+
+/** What holding V is doing right now, or undefined when the radio is not in hand. Never says who else is talking. */
+export function radioView(state: VoiceUiState): RadioView | undefined {
+  if (!state.radioHeld) return undefined;
+  const battery = state.radioBattery, left = Math.ceil(battery * RADIO_BATTERY_MS / 1000);
+  if (state.micState !== 'on') return { tone: 'off', title: 'Radio is dead', detail: 'Your microphone is off', battery };
+  if (state.radioTransmitting && state.radioJammed) return { tone: 'off', title: 'Radio jammed', detail: 'Only static gets out of a blackout', battery };
+  if (state.radioTransmitting) return { tone: 'live', title: 'On air', detail: `Everyone hears you \u00b7 ${left} s left`, battery };
+  if (state.radioFlat) return { tone: 'off', title: 'Radio flat', detail: 'Let go of V to recharge', battery };
+  return { tone: 'wait', title: 'Opening channel', detail: 'Keep holding V', battery };
 }

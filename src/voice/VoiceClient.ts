@@ -40,6 +40,10 @@ export interface VoiceSnapshotView {
 export interface VoiceUiState {
   micState: MicState;
   radioBattery: number;
+  /** V is down, whether or not anything is going out. */
+  radioHeld: boolean;
+  /** The battery gave out during this press: nothing more goes out until V is let go and pressed again. */
+  radioFlat: boolean;
   radioTransmitting: boolean;
   radioJammed: boolean;
   lastError?: string;
@@ -115,6 +119,8 @@ export class VoiceClient {
   private micState: MicState = 'off';
   private micRequest = 0;
   private radioHeld = false;
+  private radioFlat = false;
+  private micLevel = 0;
   private radioSent = false;
   private selfWasTransmitting = false;
   private mimicPending?: { slot: number; sourceId: string; at: number };
@@ -171,6 +177,7 @@ export class VoiceClient {
         break;
       case 'voice-error':
         this.lastError = msg.text;
+        if (msg.code === 'radio-empty' && this.radioHeld) { this.radioFlat = true; this.playSquelch(false, undefined, 0.2); }
         if (msg.code.startsWith('mimic')) this.mimicPending = undefined;
         if (msg.code === 'not-allowed' && this.mimicPending) this.mimicPending = undefined;
         this.emit(true);
@@ -243,7 +250,7 @@ export class VoiceClient {
 
   /** Walkie-talkie push-to-talk (hold V). The server decides whether we are actually transmitting. */
   setPushToTalkRadio(held: boolean) {
-    this.radioHeld = held;
+    if (held !== this.radioHeld) { this.radioHeld = held; this.radioFlat = false; this.emit(true); }
     const local = this.localPlayer();
     const canTalk = this.micState === 'on' && !!local && voiceClass(local) === 'human' && local.alive;
     const want = held && canTalk;
@@ -266,6 +273,9 @@ export class VoiceClient {
     this.nerveFedAt = now;
     this.nerveFrame ??= new Float32Array(analyser.fftSize);
     analyser.getFloatTimeDomainData(this.nerveFrame);
+    let sum = 0;
+    for (const v of this.nerveFrame) sum += v * v;
+    this.micLevel = Math.min(1, Math.sqrt(Math.sqrt(sum / this.nerveFrame.length) * 6));
     const level = this.nerves.feed(this.nerveFrame, analyser.context.sampleRate);
     if (this.snapshot?.phase !== 'playing' || !local || voiceClass(local) !== 'human' || !local.alive) return;
     if (now - this.nerveSentAt >= 500) this.sendNerve(level < 0.05 ? 0 : Math.round(level * 20) / 20, now);
@@ -285,12 +295,14 @@ export class VoiceClient {
   }
 
   getStolenVoices(): StolenVoiceInfo[] { return this.store.list(); }
+  /** How loud the player's own microphone is right now, 0..1 (display only). */
+  getMicLevel(): number { return this.micState === 'on' ? this.micLevel : 0; }
   getMicState(): MicState { return this.micState; }
   getUiState(): VoiceUiState {
     const self = this.snapshot?.voice?.radio.find(r => r.id === this.localId);
     return {
       micState: this.micState,
-      radioBattery: self?.battery ?? 1, radioTransmitting: !!self?.transmitting, radioJammed: !!self?.jammed, lastError: this.lastError,
+      radioHeld: this.radioHeld, radioFlat: this.radioFlat, radioBattery: self?.battery ?? 1, radioTransmitting: !!self?.transmitting, radioJammed: !!self?.jammed, lastError: this.lastError,
     };
   }
   onChange(cb: (s: VoiceUiState) => void): () => void { this.listeners.add(cb); cb(this.getUiState()); return () => this.listeners.delete(cb); }
@@ -337,7 +349,7 @@ export class VoiceClient {
   private emit(force: boolean) {
     if (!this.listeners.size) return;
     const s = this.getUiState();
-    const key = JSON.stringify([s.micState, Math.round(s.radioBattery * 20), s.radioTransmitting, s.radioJammed, s.lastError]);
+    const key = JSON.stringify([s.micState, Math.round(s.radioBattery * 20), s.radioHeld, s.radioFlat, s.radioTransmitting, s.radioJammed, s.lastError]);
     if (!force && key === this.lastUiKey) return;
     this.lastUiKey = key;
     for (const cb of this.listeners) cb(s);
@@ -703,7 +715,7 @@ export class VoiceClient {
     const now = this.serverNow();
     const self = snap.voice.radio.find(r => r.id === local.id);
     const selfTx = !!self?.transmitting;
-    if (selfTx !== this.selfWasTransmitting) { this.selfWasTransmitting = selfTx; this.playSquelch(selfTx, undefined, 0.12); }
+    if (selfTx !== this.selfWasTransmitting) { this.selfWasTransmitting = selfTx; if (!selfTx && this.radioHeld) this.radioFlat = true; this.playSquelch(selfTx, undefined, 0.24); }
     for (const peer of this.peers.values()) {
       const tx = snap.voice.radio.find(r => r.id === peer.id);
       const on = !!tx?.transmitting;

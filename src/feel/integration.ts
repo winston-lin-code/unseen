@@ -45,8 +45,14 @@ export interface FeelWorld {
   onPhoto?(photo: PhotoEvent, localId: string): void;
   fireLocal?(kind?: WeaponKind): void;
   playWave3Effect?(kind: Wave3WorldEffect, position?: Vec3): void;
+  /** A living human was cut, shot or felled: blood, stains and a flinch. */
+  wound?(wound: WoundVisual): void;
+  /** A thrown bottle burst. */
+  shatter?(position: Vec3, velocity?: Vec3): void;
   resetWave3?(): void;
 }
+
+export interface WoundVisual { playerId: string; position: Vec3; from?: Vec3; damage: number; local: boolean; down: boolean }
 
 /** Minimal audio surface; `GameAudio` satisfies it structurally. */
 export interface FeelAudio {
@@ -103,6 +109,10 @@ export interface FeelAudio {
   batterySwap?(): void;
   feed?(position?: AudioPosition): void;
   deathWail?(position?: AudioPosition): void;
+  hurt?(role: AudioRole, damage: number, position?: AudioPosition, voice?: number): void;
+  moan?(position?: AudioPosition, voice?: number): void;
+  landed?(damage: number): void;
+  shatter?(position?: AudioPosition): void;
   bell?(position?: AudioPosition): void;
   omen?(kind: OmenKind): void;
   setOmen?(kind: OmenKind | undefined, level?: number): void;
@@ -161,6 +171,12 @@ export const FEEL_TUNING = {
   /** Window in which a snapshot-derived cue and its server event count as the same occurrence. */
   dedupWindowMs: 1500,
   hitDedupWindowMs: 350,
+  /** One mouth cries out at most this often, however fast it is being hit. */
+  cryGapMs: { human: 450, entity: 900 },
+  /** The wounded moan now and then for a while after going down, then fall quiet. */
+  moanFirstMs: 3500,
+  moanGapMs: 6500,
+  moanForMs: 45_000,
   /** Default blackout radius if only the event (no snapshot entry) is known. */
   blackoutDefaultRadius: 9,
   blackoutMuffle: 0.7,
@@ -263,6 +279,13 @@ export function threatFromDistance(distance: number): number {
   return Math.max(0, Math.min(1, 1 - (distance - FEEL_TUNING.threatNear) / (FEEL_TUNING.threatFar - FEEL_TUNING.threatNear)));
 }
 
+/** How high a player's voice sits, 0..1: always the same for the same player. */
+function voiceOf(id: string): number {
+  let h = 7;
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) >>> 0;
+  return (h % 101) / 100;
+}
+
 export class FeelController {
   private readonly clock = new ServerClock();
   private readonly interpolator = new SnapshotInterpolator();
@@ -296,6 +319,9 @@ export class FeelController {
   private wasLocked = false;
   private readonly pounces = new Map<string, { startedAt: number; landed: boolean }>();
   private readonly reloads = new Map<string, number>();
+  /** Who felled whom (event), until the snapshot shows the fall. */
+  private readonly felledBy = new Map<string, string | undefined>();
+  private readonly nextMoan = new Map<string, number>();
   private knock = 0;
   private wasKnocked = false;
   private lastLocalFireAt = -Infinity;
@@ -352,6 +378,7 @@ export class FeelController {
       this.lastLocalAlive = local.alive;
     }
     this.wave3Snapshot(snapshot, local, localNow);
+    this.moans(snapshot);
     this.snapshot = snapshot;
     for (const event of this.detector.process(snapshot, localId)) this.handle(event, localNow);
   }
@@ -366,6 +393,8 @@ export class FeelController {
         this.world.resetWave3?.();
         this.pounces.clear();
         this.reloads.clear();
+        this.felledBy.clear();
+        this.nextMoan.clear();
         break;
       case 'shot':
         if (msg.shot) this.shot(msg.shot, localNow);
@@ -451,8 +480,7 @@ export class FeelController {
       case 'hit': {
         const id = msg.playerId ?? '?';
         if (!this.dedup.claim(`hit:${id}`, localNow, FEEL_TUNING.hitDedupWindowMs)) break;
-        if (msg.playerId && msg.playerId === this.localId) { this.audio.playCue('hit'); this.world.playEffect?.('hit'); this.camera.addTrauma(0.3); }
-        else if (msg.position) { this.audio.playCue('hit', msg.position); this.world.playEffect?.('hit', msg.position); }
+        this.struck(id, msg.damage ?? 25, msg.by, localNow);
         break;
       }
       case 'flare':
@@ -462,10 +490,20 @@ export class FeelController {
           this.world.playEffect?.('flare', msg.position);
         }
         break;
+      case 'shatter':
+        if (!msg.position) break;
+        this.audio.shatter?.(msg.position);
+        this.world.shatter?.(msg.position, msg.velocity);
+        break;
       case 'joined': case 'left': case 'role':
         this.audio.ui();
         break;
-      // 'incapacitated' and 'propMove' are derived from snapshots (with positions).
+      case 'incapacitated':
+        // The fall itself comes from the snapshot; here it is only known who did it.
+        if (msg.playerId) this.felledBy.set(msg.playerId, msg.by);
+        if (msg.by === this.localId && local?.role === 'entity') this.audio.landed?.(60);
+        break;
+      // 'propMove' is derived from snapshots (with positions).
       default: {
         // Kinds the server is adding ("light is the weapon"); compared as strings until protocol.ts has them.
         const kind = msg.kind as string;
@@ -901,10 +939,54 @@ export class FeelController {
     if (this.pounces.size > 16) for (const id of [...this.pounces.keys()]) if (!players.some(p => p.id === id)) this.pounces.delete(id);
   }
 
+  /** Somebody was hurt and is still standing: the blow, the cry, the blood. */
+  private struck(id: string, damage: number, by: string | undefined, localNow: number): void {
+    const victim = this.snapshot?.players.find(p => p.id === id);
+    const own = id === this.localId;
+    const at = own ? undefined : this.playerPosition(id);
+    if (!own && !at) return;
+    this.cry(id, victim?.role ?? 'human', damage, localNow);
+    // Gunfire already shows its own hits on the Unseen (world.onShot).
+    if (victim?.role === 'entity' && !own) return;
+    if (own) { this.audio.playCue('hit'); this.world.playEffect?.('hit'); this.camera.addTrauma(0.3); }
+    else { this.audio.playCue('hit', at); this.world.playEffect?.('hit', at); }
+    if (victim?.role !== 'human') return;
+    this.bleed(id, damage, by, false);
+    if (by === this.localId && this.localPlayer()?.role === 'entity') { this.audio.landed?.(damage); this.camera.addTrauma(0.12); }
+  }
+
+  private cry(id: string, role: Role, damage: number, localNow: number): void {
+    if (!this.dedup.claim(`cry:${id}`, localNow, FEEL_TUNING.cryGapMs[role])) return;
+    this.audio.hurt?.(role, damage, id === this.localId ? undefined : this.playerPosition(id), voiceOf(id));
+  }
+
+  private bleed(id: string, damage: number, by: string | undefined, down: boolean): void {
+    const position = this.playerPosition(id);
+    if (position) this.world.wound?.({ playerId: id, position: { ...position }, from: this.playerPosition(by), damage, local: id === this.localId, down });
+  }
+
+  /** The wounded are heard now and then, which is also how a friend finds them in the dark. */
+  private moans(snapshot: RoomSnapshot): void {
+    if (snapshot.phase !== 'playing') { this.nextMoan.clear(); return; }
+    for (const p of snapshot.players) {
+      if (p.role !== 'human' || p.alive || p.id === this.localId || typeof p.downedAt !== 'number') { this.nextMoan.delete(p.id); continue; }
+      const down = snapshot.serverTime - p.downedAt;
+      const next = this.nextMoan.get(p.id) ?? p.downedAt + FEEL_TUNING.moanFirstMs;
+      if (down > FEEL_TUNING.moanForMs || snapshot.serverTime < next) { this.nextMoan.set(p.id, next); continue; }
+      this.audio.moan?.(p.position, voiceOf(p.id));
+      this.nextMoan.set(p.id, snapshot.serverTime + FEEL_TUNING.moanGapMs * (0.8 + 0.7 * Math.random()));
+    }
+  }
+
   private shot(shot: ShotEventData, localNow: number): void {
     const shooter = this.snapshot?.players.find(p => p.id === shot.by);
     const kind = inferShotWeapon(shooter?.weapon?.equipped, Array.isArray(shot.to) ? shot.to.length : 1);
     this.world.onShot?.(shot, this.localId, kind);
+    if (shot.hit) {
+      const entity = this.snapshot?.players.find(p => p.role === 'entity');
+      if (shot.by === this.localId) this.audio.landed?.(shot.damage ?? 15);
+      if (entity) this.cry(entity.id, 'entity', shot.damage ?? 15, localNow);
+    }
     if (shot.by === this.localId) {
       // Already heard and felt when the trigger was pulled (onLocalFire), unless that was missed.
       if (localNow - this.lastLocalFireAt > FEEL_TUNING.localShotEchoMs) {
@@ -1121,22 +1203,23 @@ export class FeelController {
     switch (event.kind) {
       case 'localHit':
         if (!this.dedup.claim(`hit:${this.localId}`, localNow, FEEL_TUNING.hitDedupWindowMs)) break;
-        this.audio.playCue('hit');
-        effect?.('hit');
+        this.struck(this.localId, event.amount, undefined, localNow);
         break;
       case 'remoteHit':
         if (!this.dedup.claim(`hit:${event.playerId}`, localNow, FEEL_TUNING.hitDedupWindowMs)) break;
-        this.audio.playCue('hit', event.position);
-        effect?.('hit', event.position);
+        this.struck(event.playerId, 25, undefined, localNow);
         break;
       case 'localIncapacitated':
         this.audio.setHeartbeat(0);
         this.audio.playCue('incapacitated');
         effect?.('incapacitated');
+        this.bleed(this.localId, 60, this.felledBy.get(this.localId), true);
         break;
       case 'remoteIncapacitated':
         this.audio.playCue('remoteIncapacitated', event.position);
         effect?.('incapacitated', event.position);
+        this.audio.hurt?.('human', 60, event.position, voiceOf(event.playerId));
+        this.bleed(event.playerId, 60, this.felledBy.get(event.playerId), true);
         break;
       case 'localRespawned':
         this.camera.reset();

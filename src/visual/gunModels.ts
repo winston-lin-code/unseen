@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { WeaponKind } from '../../shared/wave3';
-import { gunHandsGeometry } from './hands';
+import { gunHandGeometry, shellGeometry, skinMatcap, type GunHand } from './hands';
 
 type Surface = 'metal' | 'polymer' | 'wood';
 /** Outline corner: [across, up, optional corner radius]. */
@@ -165,7 +165,7 @@ class Gunsmith {
   }
 }
 
-function sculptRifle(g: Gunsmith, mag: Gunsmith): void {
+function sculptRifle(g: Gunsmith, mag: Gunsmith, action: Gunsmith): void {
   const bore = 0.03;
   // Receivers.
   g.along('metal', STEEL, [[-0.022, 0.0045, 0.003], [0.022, 0.0045, 0.003], [0.023, 0.034, 0.008], [0.0125, 0.0575, 0.006], [-0.0125, 0.0575, 0.006], [-0.023, 0.034, 0.008]], -0.06, 0.172, { bevel: 0.0025 });
@@ -216,8 +216,8 @@ function sculptRifle(g: Gunsmith, mag: Gunsmith): void {
   for (let i = 0; i < 9; i++) g.box('polymer', BLACK, [0.032, 0.0022, 0.0022], [0, 0.044 - i * 0.0125, -0.3045], { bevel: 0 });
   for (let i = 0; i < 5; i++) g.box('polymer', BLACK, [0.02, 0.0016, 0.004], [0, 0.0545, -0.21 - i * 0.012], { bevel: 0 });
   // Charging handle.
-  g.box('metal', STEEL_DARK, [0.012, 0.007, 0.03], [0, 0.0525, -0.062]).box('metal', STEEL_DARK, [0.05, 0.0085, 0.011], [0, 0.0525, -0.073]);
-  g.side('metal', STEEL_WORN, [[-0.08, 0.049], [-0.066, 0.049], [-0.06, 0.0565], [-0.08, 0.0565]], 0.012, -0.0245);
+  action.box('metal', STEEL_DARK, [0.012, 0.007, 0.03], [0, 0.0525, -0.062]).box('metal', STEEL_DARK, [0.05, 0.0085, 0.011], [0, 0.0525, -0.073]);
+  action.side('metal', STEEL_WORN, [[-0.08, 0.049], [-0.066, 0.049], [-0.06, 0.0565], [-0.08, 0.0565]], 0.012, -0.0245);
   // Handguard: eight faces around a dark liner, the slots are real holes.
   const f0 = 0.174, f1 = 0.462, R = 0.0285, face = R * Math.tan(Math.PI / 8);
   g.lathe('metal', BLACK, [[f0, 0.0215], [f1 - 0.006, 0.0215], [f1 - 0.006, 0.008]], bore, 0, 12);
@@ -255,7 +255,7 @@ function sculptRifle(g: Gunsmith, mag: Gunsmith): void {
   mag.side('polymer', POLYMER_DARK, [[0.136, -0.188, 0.002], [0.202, -0.176, 0.003], [0.205, -0.188, 0.004], [0.138, -0.203, 0.003]], 0.032, 0, { bevel: 0.003 });
 }
 
-function sculptShotgun(g: Gunsmith, mag: Gunsmith): void {
+function sculptShotgun(g: Gunsmith, _mag: Gunsmith, action: Gunsmith): void {
   const bore = 0.046, tube = 0.011;
   g.side('metal', 0x464a50, [[-0.008, -0.026, 0.004], [-0.02, 0.014, 0.012], [-0.01, 0.046, 0.016], [0.034, 0.066, 0.03], [0.206, 0.066, 0.003], [0.206, -0.018, 0.004], [0.192, -0.028, 0.008]], 0.046, 0, { bevel: 0.0105, steps: 3, wear: 0.2 });
   for (const x of [-1, 1]) {
@@ -305,10 +305,11 @@ function sculptShotgun(g: Gunsmith, mag: Gunsmith): void {
   const grooves: [number, number][] = [[0.29, 0.0135], [0.29, 0.0235], [0.295, 0.0265], [0.316, 0.0285]];
   for (let i = 0; i < 9; i++) { const f = 0.321 + i * 0.0133; grooves.push([f, 0.0288], [f + 0.0025, 0.0255], [f + 0.0055, 0.0255], [f + 0.008, 0.0288]); }
   grooves.push([0.446, 0.0285], [0.466, 0.0262], [0.471, 0.0225], [0.471, 0.0135]);
-  mag.lathe('wood', WALNUT, grooves, tube, 0, 16);
+  action.lathe('wood', WALNUT, grooves, tube, 0, 16);
 }
 
-function sculptPistol(g: Gunsmith, mag: Gunsmith): void {
+function sculptPistol(frame: Gunsmith, mag: Gunsmith, slide: Gunsmith): void {
+  let g = slide;
   const bore = 0.0375, back = -0.04, front = 0.15;
   // Slide.
   g.along('metal', STEEL, [[-0.0145, 0.0185], [0.0145, 0.0185], [0.0145, 0.045, 0.002], [0.0098, 0.0545, 0.002], [-0.0098, 0.0545, 0.002], [-0.0145, 0.045, 0.002]], back, front, { bevel: 0.0022, steps: 2 });
@@ -329,6 +330,9 @@ function sculptPistol(g: Gunsmith, mag: Gunsmith): void {
   g.along('metal', STEEL_DARK, [[-0.0105, 0.054], [0.0105, 0.054], [0.0095, line], [0.0026, line], [0.0026, 0.0572], [-0.0026, 0.0572], [-0.0026, line], [-0.0095, line]], back + 0.004, back + 0.014, { bevel: 0.0006 });
   g.lathe('metal', SIGHT_DOT, [[front - 0.0164, 0.0001], [front - 0.0163, 0.0013], [front - 0.0155, 0.0013]], 0.0597, 0, 8);
   for (const x of [-1, 1]) g.lathe('metal', SIGHT_DOT, [[back + 0.0036, 0.0001], [back + 0.0037, 0.0013], [back + 0.0045, 0.0013]], 0.0595, x * 0.0061, 8);
+  g = frame;
+  // What shows when the slide is back: the barrel and its block.
+  g.lathe('metal', STEEL_WORN, [[-0.012, 0.0001], [-0.012, 0.0085], [0.02, 0.0085], [0.02, 0.0072], [front - 0.004, 0.0072], [front - 0.004, 0.0001]], bore, 0, 14);
   // Hammer.
   g.side('metal', STEEL_DARK, [[back + 0.006, 0.028], [back - 0.004, 0.028], [back - 0.0115, 0.044, 0.004], [back - 0.0155, 0.05, 0.002], [back - 0.009, 0.0535, 0.003], [back - 0.002, 0.048, 0.003]], 0.006, 0, { bevel: 0.0015, holes: [slot(back - 0.0064, 0.0452, 0.0042, 0.0042)] });
   g.box('metal', BLACK, [0.02, 0.0225, 0.0008], [0, 0.034, back - 0.0002], { bevel: 0 });
@@ -358,20 +362,22 @@ export interface WeaponModel {
   kind: WeaponKind;
   /** Muzzle tip in the model's local space (forward is -z). */
   muzzle: THREE.Vector3;
-  /** Magazine / pump part animated during reloads. */
+  /** Magazine: comes out and goes back in on a reload (the shotgun has none). */
   mag: THREE.Object3D;
+  /** What cycles: the pistol's slide, the rifle's charging handle, the shotgun's fore-end. */
+  action: THREE.Object3D;
 }
 
 type PartSet = Partial<Record<Surface, THREE.BufferGeometry>>;
-const SCULPTORS: Record<WeaponKind, (body: Gunsmith, mag: Gunsmith) => void> = { rifle: sculptRifle, shotgun: sculptShotgun, pistol: sculptPistol };
-const MUZZLES: Record<WeaponKind, readonly [number, number, number]> = { rifle: [0, 0.03, -0.725], shotgun: [0, 0.046, -0.82], pistol: [0, 0.0375, -0.158] };
-const sculpted = new Map<WeaponKind, { body: PartSet; mag: PartSet }>();
+const SCULPTORS: Record<WeaponKind, (body: Gunsmith, mag: Gunsmith, action: Gunsmith) => void> = { rifle: sculptRifle, shotgun: sculptShotgun, pistol: sculptPistol };
+export const MUZZLES: Record<WeaponKind, readonly [number, number, number]> = { rifle: [0, 0.03, -0.725], shotgun: [0, 0.046, -0.82], pistol: [0, 0.0375, -0.158] };
+const sculpted = new Map<WeaponKind, { body: PartSet; mag: PartSet; action: PartSet }>();
 function sculpt(kind: WeaponKind) {
   let s = sculpted.get(kind);
   if (!s) {
-    const body = new Gunsmith(), mag = new Gunsmith();
-    SCULPTORS[kind](body, mag);
-    sculpted.set(kind, s = { body: body.build(), mag: mag.build() });
+    const body = new Gunsmith(), mag = new Gunsmith(), action = new Gunsmith();
+    SCULPTORS[kind](body, mag, action);
+    sculpted.set(kind, s = { body: body.build(), mag: mag.build(), action: action.build() });
   }
   return s;
 }
@@ -411,15 +417,16 @@ function sceneMaterials() {
 }
 
 function assemble(kind: WeaponKind, materials: Record<Surface, THREE.Material>): WeaponModel {
-  const parts = sculpt(kind), group = new THREE.Group(), mag = new THREE.Group();
+  const parts = sculpt(kind), group = new THREE.Group(), mag = new THREE.Group(), action = new THREE.Group();
   group.name = `weapon-${kind}`;
   const fill = (parent: THREE.Group, set: PartSet) => {
     for (const [surface, geometry] of Object.entries(set) as [Surface, THREE.BufferGeometry][]) parent.add(new THREE.Mesh(geometry, materials[surface]));
   };
   fill(group, parts.body);
   fill(mag, parts.mag);
-  group.add(mag);
-  return { group, kind, muzzle: new THREE.Vector3(...MUZZLES[kind]), mag };
+  fill(action, parts.action);
+  group.add(mag, action);
+  return { group, kind, muzzle: new THREE.Vector3(...MUZZLES[kind]), mag, action };
 }
 
 /** Builds a weapon (forward -z, grip near the origin). Cheap: shared geometry and materials. */
@@ -473,8 +480,8 @@ let firstPersonMaterials: (Record<Surface, THREE.Material> & { hands: THREE.Mate
 function viewMaterials() {
   if (firstPersonMaterials) return firstPersonMaterials;
   const make = (surface: Surface, brightness: number, map: THREE.Texture | null) => addGrain(new THREE.MeshMatcapMaterial({ vertexColors: true, color: new THREE.Color().setScalar(brightness), matcap: map, fog: false }), surface);
-  const hands = new THREE.MeshMatcapMaterial({ vertexColors: true, color: new THREE.Color().setScalar(0.8), matcap: matcapTexture(), fog: false });
-  hands.userData.shared = true;
+  // Gloves: cloth, not metal, so the soft shading of the bare hands and a fine weave.
+  const hands = addGrain(new THREE.MeshMatcapMaterial({ vertexColors: true, color: new THREE.Color().setScalar(0.85), matcap: skinMatcap(), fog: false }), 'polymer');
   return firstPersonMaterials = {
     metal: make('metal', 1.25, gunMatcap(['#d8dbdd', '#a0a4a7', '#777b7e', '#4e5255', '#414345'], [[40, 22, 30, '255,255,255', 0.75], [6, 70, 34, '170,195,215', 0.3], [104, 112, 40, '190,150,110', 0.22]])),
     polymer: make('polymer', 1.55, gunMatcap(['#b4b7b9', '#93979a', '#74787b', '#54575a', '#424446'], [[42, 30, 46, '235,240,245', 0.35], [4, 70, 30, '160,185,205', 0.2]])),
@@ -483,12 +490,18 @@ function viewMaterials() {
   };
 }
 
-/** A weapon model for the first-person view: same shapes, matcap materials, and the hands holding it. */
-export function createViewWeaponModel(kind: WeaponKind): WeaponModel {
+export interface ViewWeaponModel extends WeaponModel { hands: Record<Exclude<GunHand, 'fire'>, THREE.Object3D>; shell?: THREE.Object3D }
+/** A weapon model for the first-person view: same shapes, matcap materials, and the hands that work it. */
+export function createViewWeaponModel(kind: WeaponKind): ViewWeaponModel {
   const materials = viewMaterials(), model = assemble(kind, materials);
-  model.group.add(new THREE.Mesh(gunHandsGeometry(kind), materials.hands));
+  const hand = (pose: GunHand) => { const m = new THREE.Mesh(gunHandGeometry(kind, pose), materials.hands); model.group.add(m); return m; };
+  hand('fire');
+  const hands = { support: hand('support'), mag: hand('mag'), action: hand('action') };
+  hands.mag.visible = hands.action.visible = false;
+  let shell: THREE.Mesh | undefined;
+  if (kind === 'shotgun') { shell = new THREE.Mesh(shellGeometry(), materials.hands); hands.mag.add(shell); }
   model.group.traverse((o) => { o.frustumCulled = false; });
-  return model;
+  return { ...model, hands, shell };
 }
 
 /** First-person pose per weapon: where it rests relative to the camera. */

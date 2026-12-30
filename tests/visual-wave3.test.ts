@@ -4,7 +4,7 @@ import { CAMERA_CONE, CAMERA_RANGE, WEAPONS } from '../shared/wave3';
 import {
   MuzzleHeat, SlotPool, SOUND_SIGHT, WEAPON_FEEL, drawsTracer, flashFalloff, inferShotWeapon, mirrorFrame, mirrorNormal, mirrorReflectionStrength, mirrorSignedDistance,
   mirrorWallFace, omenEnvelope, omenGrade, omenStutter, polaroidSubjectPosition, pounceArc, pounceProgress, projectToPolaroid,
-  reflectAcrossMirror, reflectYaw, reloadPhase, reloadPose, soundSightAlpha, soundSightColor, soundSightEligible, viewForward,
+  reflectAcrossMirror, reflectYaw, RELOAD_MARKS, reloadMotion, reloadPhase, soundSightAlpha, soundSightColor, soundSightEligible, viewForward,
 } from '../src/visual/wave3Math';
 
 const mirror = (facing: MapMirror['facing'], x = 0, z = 0): MapMirror => ({ id: 'm', position: { x, y: 1.6, z }, facing, width: 1.2, height: 1.6 });
@@ -221,10 +221,35 @@ describe('pounce, weapons and omens', () => {
     expect(reloadPhase(1000, 900, 2000)).toBe(-1);
     expect(reloadPhase(1000, 3000, 2000)).toBeCloseTo(0, 6);
     expect(reloadPhase(2000, 3000, 2000)).toBeCloseTo(0.5, 6);
-    expect(reloadPose(-1)).toEqual({ drop: 0, tilt: 0, magOut: 0 });
-    expect(reloadPose(0.5).drop).toBeGreaterThan(0);
-    expect(reloadPose(0.4).magOut).toBe(1);
-    expect(reloadPose(1).magOut).toBe(0);
+  });
+
+  it('works every reload by hand and ends exactly where it began', () => {
+    for (const kind of ['rifle', 'shotgun', 'pistol'] as const) {
+      const rest = reloadMotion(kind, -1);
+      expect(rest).toMatchObject({ hand: 'support', at: [0, 0, 0], shift: [0, 0, 0], turn: [0, 0, 0], magShown: true, action: 0 });
+      expect(reloadMotion(kind, 1)).toEqual(rest);
+      let last = reloadMotion(kind, 0), pulled = 0;
+      const used = new Set<string>();
+      for (let i = 1; i < 400; i++) {
+        const now = reloadMotion(kind, i / 400);
+        used.add(now.hand);
+        pulled = Math.max(pulled, now.action);
+        // A hand only turns into another below the view, never in front of the player's eyes.
+        if (now.hand !== last.hand && !(kind === 'pistol' && now.hand !== 'mag' && last.hand === 'action')) expect(Math.hypot(...last.at), `${kind} ${i / 400}`).toBeGreaterThan(0.18);
+        else if (now.hand === last.hand && i > 1 && !(now.inHand && !last.inHand)) expect(Math.hypot(now.at[0] - last.at[0], now.at[1] - last.at[1], now.at[2] - last.at[2]), `${kind} ${i / 400}`).toBeLessThan(0.08);
+        last = now;
+      }
+      expect(used).toContain('mag');
+      expect(pulled).toBeGreaterThan(0.9);
+    }
+    // The magazine is out in between, travels in the hand, and is home when it clicks.
+    for (const kind of ['rifle', 'pistol'] as const) {
+      const m = RELOAD_MARKS[kind], before = reloadMotion(kind, m.in - 0.04), home = reloadMotion(kind, m.in + 0.001);
+      expect(before).toMatchObject({ hand: 'mag', inHand: true });
+      expect(before.mag).toEqual(before.at);
+      expect(Math.hypot(...before.mag)).toBeGreaterThan(0.02);
+      expect(Math.hypot(...home.mag)).toBeLessThan(0.001);
+    }
   });
 
   it('infers shotguns from pellet counts when the shooter is unknown', () => {

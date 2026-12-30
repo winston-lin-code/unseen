@@ -3,7 +3,7 @@ import './hud.css';
 import { FacilityWorld } from './world';
 import { GameAudio } from './audio';
 import { VoiceClient } from './voice/VoiceClient';
-import { MIC_HELP, renderVoiceNote } from './voice/ui';
+import { MIC_HELP, radioView, renderVoiceNote } from './voice/ui';
 import { installFullscreen } from './ui/fullscreen';
 import { mimicTargetFromAim } from '../shared/voiceProtocol';
 import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
@@ -222,6 +222,7 @@ function updateVoice(){
   if(!snapshot||!localId)return;
   voiceAt=performance.now();
   voice.update(snapshot,localId,{position:world.camera.position,yaw});
+  updateRadio();
 }
 
 function send(msg:ClientMessage){socket?.readyState===WebSocket.OPEN&&socket.send(JSON.stringify(msg));}
@@ -286,7 +287,7 @@ function handleServerMessage(msg:ServerMessage) {
     if(msg.kind==='feed'&&msg.targetId)fedOn.add(msg.targetId);
     if(msg.text)addEvent(msg.text,false,msg);
     feel.onEvent(msg);
-    wave3.onEvent(msg,localId);
+    wave3.onEvent(msg,localId,localRole());
     if(msg.kind==='roundStart'){if(performance.now()-roundEndedAt>1000){lastRoundStatus='';lastRattled=undefined;}lobbySignature='';}
     if(msg.kind==='roundEnd'){roundEndedAt=performance.now();lastRattled=msg.rattled;lastRoundStatus=msg.rattled?`${msg.text}. Most rattled: ${msg.rattled.name} (${Math.round(msg.rattled.peak*100)}% fear)`:msg.text;lobbySignature='';if(snapshot?.phase==='lobby')renderLobbyState();}
   }
@@ -798,6 +799,23 @@ function addEvent(text:string,important=false,meta?:EventMeta){
 
 /** Browsers refuse a re-lock for about a second after Esc; "Click to play" stays up, so the next click works. */
 function lockPointer(){void Promise.resolve(world.renderer.domElement.requestPointerLock()).catch(()=>{});}
+
+/** Everything that says "you are on the radio": the chip, the V key and the set in your hand. */
+function updateRadio(){
+  const view=localPlayer()?.alive&&localRole()==='human'?radioView(voice.getUiState()):undefined;
+  world.setRadio(view?view.tone==='live'?'live':'held':undefined);
+  const chip=document.querySelector<HTMLElement>('#radioChip');if(!chip)return;
+  chip.classList.toggle('hidden',!view);
+  document.querySelector('.ability-icon[data-icon="Radio"]')?.parentElement?.classList.toggle('active',view?.tone==='live');
+  if(!view)return;
+  for(const tone of ['live','wait','off'])chip.classList.toggle(tone,tone===view.tone);
+  const set=(sel:string,text:string)=>{const el=chip.querySelector(sel);if(el&&el.textContent!==text)el.textContent=text;};
+  set('#radioTitle',view.title);set('#radioDetail',view.detail);
+  chip.querySelector<HTMLElement>('#radioCharge')!.style.width=`${Math.round(view.battery*100)}%`;
+  const level=voice.getMicLevel();
+  chip.querySelectorAll<HTMLElement>('.radio-bars i').forEach((bar,i)=>{bar.style.height=`${4+20*Math.max(0,Math.min(1,level*(1.25-Math.abs(i-2)*.28)))}px`;});
+}
+voice.onChange(updateRadio);
 
 /** Lets go of everything held: keys, trigger, focus beam, radio, queued jump. */
 function releaseInputs(){

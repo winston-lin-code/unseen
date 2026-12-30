@@ -6,6 +6,8 @@
  *  - one shared "flash" point light (muzzle, camera flash, death), always in the scene at
  *    intensity 0 so the light count never changes. Rapid fire dims it (muzzleGain),
  *  - bullet-hole decals: one InstancedMesh ring buffer,
+ *  - blood stains: two InstancedMesh ring buffers (round pools and splashes for floors, runs for
+ *    walls), lit like the surface they lie on, so they never glow in the dark,
  *  - matter: one normally blended particle system for wall dust and the Unseen's blood. Blood is the
  *    one effect meant to stand out: it is how you learn you hit something invisible.
  * Sparks reuse EffectsSystem.burst. No per-frame allocations.
@@ -18,6 +20,10 @@ import type { TextureLibrary } from './textures';
 const MAX_TRACERS = 32;
 const MAX_FLASHES = 8;
 const MAX_DECALS = 64;
+const MAX_STAINS = 96;
+const MAX_RUNS = 40;
+const MAX_POOLS = 8;
+const POOL_SECONDS = 9;
 const MAX_MATTER = 288;
 const TRACER_SPEED = 240;
 const TRACER_LENGTH = 1.8;
@@ -140,6 +146,13 @@ export class CombatEffects {
   private readonly decalMesh: THREE.InstancedMesh;
   private decalCursor = 0;
 
+  // Blood that stays
+  private readonly stainMesh: THREE.InstancedMesh;
+  private readonly runMesh: THREE.InstancedMesh;
+  private stainCursor = 0;
+  private runCursor = 0;
+  private readonly pools: Array<{ slot: number; x: number; y: number; z: number; size: number; turn: number; age: number }> = [];
+
   // Matter (blood and dust)
   private readonly iPos = new Float32Array(MAX_MATTER * 3);
   private readonly iVel = new Float32Array(MAX_MATTER * 3);
@@ -151,6 +164,8 @@ export class CombatEffects {
   private readonly iFall = new Float32Array(MAX_MATTER);
   private readonly iDrag = new Float32Array(MAX_MATTER);
   private readonly iGrow = new Float32Array(MAX_MATTER);
+  /** Height of the floor it lands on. */
+  private readonly iFloor = new Float32Array(MAX_MATTER);
   private readonly iPeak = new Float32Array(MAX_MATTER);
   /** Colour, and softness in w. */
   private readonly iColor = new Float32Array(MAX_MATTER * 4);
@@ -200,6 +215,18 @@ export class CombatEffects {
     this.decalMesh.renderOrder = 2;
     this.root.add(this.decalMesh);
 
+    const stains = (map: THREE.Texture, count: number) => {
+      const material = new THREE.MeshStandardMaterial({ map, color: 0xffffff, transparent: true, depthWrite: false, roughness: 0.32, metalness: 0, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 });
+      const mesh = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), material, count);
+      for (let i = 0; i < count; i++) mesh.setMatrixAt(i, this.zero);
+      mesh.frustumCulled = false;
+      mesh.renderOrder = 2;
+      this.root.add(mesh);
+      return mesh;
+    };
+    this.stainMesh = stains(textures.bloodSplash(), MAX_STAINS);
+    this.runMesh = stains(textures.bloodRuns(), MAX_RUNS);
+
     this.matterGeometry.setAttribute('position', new THREE.BufferAttribute(this.iPos, 3).setUsage(THREE.DynamicDrawUsage));
     this.matterGeometry.setAttribute('aAlpha', new THREE.BufferAttribute(this.iAlpha, 1).setUsage(THREE.DynamicDrawUsage));
     this.matterGeometry.setAttribute('aSize', new THREE.BufferAttribute(this.iSize, 1).setUsage(THREE.DynamicDrawUsage));
@@ -231,6 +258,11 @@ export class CombatEffects {
     for (let i = 0; i < MAX_DECALS; i++) this.decalMesh.setMatrixAt(i, this.zero);
     this.decalMesh.instanceMatrix.needsUpdate = true;
     this.decalCursor = 0;
+    for (let i = 0; i < MAX_STAINS; i++) this.stainMesh.setMatrixAt(i, this.zero);
+    for (let i = 0; i < MAX_RUNS; i++) this.runMesh.setMatrixAt(i, this.zero);
+    this.stainMesh.instanceMatrix.needsUpdate = this.runMesh.instanceMatrix.needsUpdate = true;
+    this.stainCursor = this.runCursor = 0;
+    this.pools.length = 0;
     this.iLife.fill(0);
     this.iAlpha.fill(0);
     this.iActive = false;
@@ -307,20 +339,60 @@ export class CombatEffects {
     this.decalMesh.instanceMatrix.needsUpdate = true;
   }
 
-  private spawnMatter(x: number, y: number, z: number, vx: number, vy: number, vz: number, color: THREE.Color, soft: number, size: number, life: number, alpha: number, fall: number, drag: number, grow: number) {
+  private placeStain(slot: number, x: number, y: number, z: number, size: number, turn: number) {
+    this.q.setFromAxisAngle(this.v.set(1, 0, 0), -Math.PI / 2);
+    this.q.multiply(this.q2.setFromAxisAngle(this.zAxis, turn));
+    // Each a hair higher than the last: overlapping stains never flicker.
+    this.m.compose(this.v2.set(x, y + 0.006 + (slot % 16) * 0.0006, z), this.q, this.s.setScalar(size));
+    this.stainMesh.setMatrixAt(slot, this.m);
+    this.stainMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  /** Blood on the floor at a point (`y` = floor height). It stays until the round ends or newer blood needs the room. */
+  stain(x: number, y: number, z: number, size: number): number {
+    const slot = this.stainCursor;
+    this.stainCursor = (this.stainCursor + 1) % MAX_STAINS;
+    const old = this.pools.findIndex((p) => p.slot === slot);
+    if (old >= 0) this.pools.splice(old, 1);
+    this.placeStain(slot, x, y, z, size, Math.random() * Math.PI * 2);
+    return slot;
+  }
+
+  /** Blood spreading slowly under someone who is down. */
+  pool(x: number, y: number, z: number, size: number) {
+    const turn = Math.random() * Math.PI * 2, slot = this.stain(x, y, z, size * 0.2);
+    if (this.pools.length >= MAX_POOLS) this.pools.shift();
+    this.pools.push({ slot, x, y, z, size, turn, age: 0 });
+  }
+
+  /** Blood thrown on a wall, running down it. `normal` is horizontal. */
+  wallStain(position: Vec3, normal: Vec3, size: number) {
+    const slot = this.runCursor;
+    this.runCursor = (this.runCursor + 1) % MAX_RUNS;
+    this.v.set(normal.x, 0, normal.z).normalize();
+    this.q.setFromUnitVectors(this.zAxis, this.v);
+    // Facing straight back is a half turn with no defined axis: always turn about the upright.
+    if (this.v.z < -0.999) this.q.setFromAxisAngle(this.v2.set(0, 1, 0), Math.PI);
+    const lift = 0.008 + (slot % 8) * 0.0008;
+    this.m.compose(this.v2.set(position.x + this.v.x * lift, position.y - size * 0.22, position.z + this.v.z * lift), this.q, this.s.set(size * (Math.random() < 0.5 ? -1 : 1), size, 1));
+    this.runMesh.setMatrixAt(slot, this.m);
+    this.runMesh.instanceMatrix.needsUpdate = true;
+  }
+
+  private spawnMatter(x: number, y: number, z: number, vx: number, vy: number, vz: number, color: THREE.Color, soft: number, size: number, life: number, alpha: number, fall: number, drag: number, grow: number, floor = 0) {
     const i = this.iCursor;
     this.iCursor = (this.iCursor + 1) % MAX_MATTER;
     this.iPos[i * 3] = x; this.iPos[i * 3 + 1] = y; this.iPos[i * 3 + 2] = z;
     this.iVel[i * 3] = vx; this.iVel[i * 3 + 1] = vy; this.iVel[i * 3 + 2] = vz;
     this.iColor[i * 4] = color.r; this.iColor[i * 4 + 1] = color.g; this.iColor[i * 4 + 2] = color.b; this.iColor[i * 4 + 3] = soft;
     this.iSize[i] = size; this.iMax[i] = life; this.iLife[i] = life; this.iPeak[i] = alpha;
-    this.iFall[i] = fall; this.iDrag[i] = drag; this.iGrow[i] = grow;
+    this.iFall[i] = fall; this.iDrag[i] = drag; this.iGrow[i] = grow; this.iFloor[i] = floor;
     this.iActive = true;
     this.matterPoints.visible = true;
   }
 
-  /** Dark blood from a hit on the Unseen: droplets thrown along `dir` (shot direction) and a short-lived mist at the wound. */
-  ichor(position: Vec3, dir: Vec3 | undefined, count = 26, force = 1) {
+  /** Dark blood from a hit: droplets thrown along `dir` (shot direction) and a short-lived mist at the wound. */
+  ichor(position: Vec3, dir: Vec3 | undefined, count = 26, force = 1, floor = 0) {
     const mist = Math.max(2, Math.min(6, Math.round(count / 7)));
     for (let n = 0; n < count + mist; n++) {
       const soft = n >= count;
@@ -329,8 +401,8 @@ export class CombatEffects {
       let vx = Math.sin(phi) * Math.cos(theta) * sp, vy = Math.abs(Math.cos(phi)) * sp * 0.7 + (soft ? 0.1 : 0.6), vz = Math.sin(phi) * Math.sin(theta) * sp;
       if (dir) { const push = (soft ? 0.5 : 2.2) * force; vx += dir.x * push; vy += dir.y * push * 0.55; vz += dir.z * push; }
       const x = position.x + (Math.random() - 0.5) * 0.15, y = position.y + (Math.random() - 0.5) * 0.15, z = position.z + (Math.random() - 0.5) * 0.15;
-      if (soft) this.spawnMatter(x, y, z, vx, vy, vz, BLOOD_MIST, 1, 0.34 + Math.random() * 0.2, 0.5 + Math.random() * 0.25, 0.85, 0.8, 3, 1.4);
-      else this.spawnMatter(x, y, z, vx, vy, vz, BLOOD_DROP, 0, 0.05 + Math.random() * 0.08, 0.8 + Math.random() * 0.8, 0.95, 9.5, 1.6, 0);
+      if (soft) this.spawnMatter(x, y, z, vx, vy, vz, BLOOD_MIST, 1, 0.34 + Math.random() * 0.2, 0.5 + Math.random() * 0.25, 0.85, 0.8, 3, 1.4, floor);
+      else this.spawnMatter(x, y, z, vx, vy, vz, BLOOD_DROP, 0, 0.05 + Math.random() * 0.08, 0.8 + Math.random() * 0.8, 0.95, 9.5, 1.6, 0, floor);
     }
   }
 
@@ -350,6 +422,15 @@ export class CombatEffects {
       const t = Math.min(1, this.flashAge / this.flashDuration);
       this.flashLight.intensity = this.flashPeak * (this.flashFromGun ? 1 - t : t < 0.1 ? t / 0.1 : Math.pow(1 - t, 1.5));
     } else if (this.flashLight.intensity !== 0) this.flashLight.intensity = 0;
+
+    // Spreading pools: quick at first, then barely moving.
+    for (let i = this.pools.length - 1; i >= 0; i--) {
+      const p = this.pools[i];
+      p.age += dt;
+      const t = Math.min(1, p.age / POOL_SECONDS);
+      this.placeStain(p.slot, p.x, p.y, p.z, p.size * (0.2 + 0.8 * (1 - (1 - t) ** 3)), p.turn);
+      if (t >= 1) this.pools.splice(i, 1);
+    }
 
     // Muzzle sprites
     for (let i = 0; i < MAX_FLASHES; i++) {
@@ -407,7 +488,8 @@ export class CombatEffects {
         this.iVel[i * 3 + 2] *= drag;
         this.iPos[i * 3] += this.iVel[i * 3] * dt;
         const y = this.iPos[i * 3 + 1] + this.iVel[i * 3 + 1] * dt;
-        if (y <= 0.015) { this.iPos[i * 3 + 1] = 0.015; this.iVel[i * 3] = 0; this.iVel[i * 3 + 1] = 0; this.iVel[i * 3 + 2] = 0; }
+        const floor = this.iFloor[i] + 0.015;
+        if (y <= floor) { this.iPos[i * 3 + 1] = floor; this.iVel[i * 3] = 0; this.iVel[i * 3 + 1] = 0; this.iVel[i * 3 + 2] = 0; }
         else this.iPos[i * 3 + 1] = y;
         this.iPos[i * 3 + 2] += this.iVel[i * 3 + 2] * dt;
         this.iAlpha[i] = this.iPeak[i] * Math.max(0, Math.min(1, next / (this.iMax[i] * (this.iColor[i * 4 + 3] > 0 ? 1 : 0.4))));

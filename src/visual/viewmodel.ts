@@ -4,23 +4,23 @@
  */
 import * as THREE from 'three';
 import { WEAPONS, type WeaponKind } from '../../shared/wave3';
-import { reloadPhase, reloadPose, springStep, WEAPON_FEEL } from './wave3Math';
+import { reloadMotion, reloadPhase, RELOAD_MARKS, springStep, WEAPON_FEEL, type ReloadHand } from './wave3Math';
 import { muzzleFlashShapes } from './combat';
-import { createViewWeaponModel, HOLD, type WeaponModel } from './gunModels';
+import { createViewWeaponModel, HOLD, type ViewWeaponModel } from './gunModels';
 
 const SWAP_SECONDS = 0.2;
-/** Own muzzle flash: two frames at 60 fps, a fraction of the size others see, pushed away from the crosshair. */
+/** How far each gun's moving part travels (m). */
+const ACTION_TRAVEL: Record<WeaponKind, number> = { rifle: 0.05, shotgun: 0.075, pistol: 0.036 };
+/** Own muzzle flash: two frames at 60 fps, right at the end of the barrel and a fraction of the size others see. */
 const FLASH_SECONDS = 0.034;
-const FLASH_SCALE = 0.42;
-const FLASH_OPACITY = 0.75;
-const FLASH_ASIDE = 0.012;
-const FLASH_BELOW = 0.018;
+const FLASH_SCALE = 0.3;
+const FLASH_OPACITY = 0.6;
 
 export class Viewmodel {
   /** Attach to the camera. */
   readonly root = new THREE.Group();
   private readonly pivot = new THREE.Group();
-  private readonly models: Record<WeaponKind, WeaponModel>;
+  private readonly models: Record<WeaponKind, ViewWeaponModel>;
   private readonly magRest = new Map<WeaponKind, THREE.Vector3>();
   private readonly flash: THREE.Sprite;
   private readonly flashMaterial: THREE.SpriteMaterial;
@@ -42,7 +42,8 @@ export class Viewmodel {
   private lastPitch = 0;
   private hasLast = false;
   private bob = 0;
-  private reloadAmount = 0;
+  /** Seconds since the last shot: the slide jumps back, the pump is worked. */
+  private sinceShot = 9;
   private readonly scratch = new THREE.Vector3();
 
   constructor(_textures?: unknown) {
@@ -70,6 +71,7 @@ export class Viewmodel {
   fire(kind?: WeaponKind): void {
     const k = kind ?? this.shown;
     if (!k) return;
+    this.sinceShot = 0;
     const feel = WEAPON_FEEL[k];
     this.kickVel += feel.kickBack * 26;
     this.pitchVel += feel.kickPitch * 26;
@@ -127,28 +129,39 @@ export class Viewmodel {
     const bobY = reducedMotion ? 0 : -Math.abs(Math.cos(this.bob)) * 0.01 * moving + Math.sin(time * 1.3) * 0.002;
 
     const phase = reloadPhase(serverNow, reloadUntil, WEAPONS[kind].reloadMs);
-    const pose = reloadPose(phase);
-    this.reloadAmount += ((phase >= 0 ? 1 : 0) - this.reloadAmount) * Math.min(1, dt * 12);
+    const pose = reloadMotion(kind, phase);
     const lowered = (1 - this.raise) * 0.32;
 
     this.pivot.position.set(
-      hold.x + bobX + this.swayX,
-      hold.y + bobY + this.swayY - lowered - pose.drop,
-      hold.z + this.kick,
+      hold.x + bobX + this.swayX + pose.shift[0],
+      hold.y + bobY + this.swayY - lowered + pose.shift[1],
+      hold.z + this.kick + pose.shift[2],
     );
-    this.pivot.rotation.set(this.pitchKick + pose.tilt * 0.35 - (1 - this.raise) * 0.6, this.swayX * 1.5, -pose.tilt * 0.6 * this.reloadAmount);
+    this.pivot.rotation.set(this.pitchKick + pose.turn[0] - (1 - this.raise) * 0.6, this.swayX * 1.5 + pose.turn[1], -pose.turn[2]);
     model.group.scale.setScalar(hold.scale);
     const rest = this.magRest.get(kind)!;
-    if (kind === 'shotgun') model.mag.position.set(rest.x, rest.y, rest.z + 0.06 * pose.magOut);
-    else model.mag.position.set(rest.x, rest.y - 0.16 * pose.magOut, rest.z + 0.03 * pose.magOut);
-    model.mag.visible = pose.magOut < 0.98;
+    model.mag.position.set(rest.x + pose.mag[0], rest.y + pose.mag[1], rest.z + pose.mag[2]);
+    model.mag.visible = pose.magShown;
+    // A shot throws a pistol's slide back for an instant; a shotgun is pumped by hand once it has kicked.
+    this.sinceShot += dt;
+    const t = this.sinceShot, cycled = kind === 'pistol' ? Math.max(0, 1 - t / 0.075) : kind === 'shotgun' && t > 0.24 && t < 0.56 ? Math.sin((t - 0.24) / 0.32 * Math.PI) : 0;
+    const back = Math.max(pose.action, phase >= 0 ? 0 : cycled) * ACTION_TRAVEL[kind];
+    model.action.position.z = back;
+    for (const [name, hand] of Object.entries(model.hands) as [ReloadHand, THREE.Object3D][]) {
+      hand.visible = name === pose.hand;
+      if (!hand.visible) continue;
+      // The hand that works the action goes back with it.
+      const carried = name === 'action' ? (phase < RELOAD_MARKS[kind].action ? back : 0) : name === 'support' && kind === 'shotgun' ? back : 0;
+      hand.position.set(pose.at[0], pose.at[1], pose.at[2] + carried);
+    }
+    if (model.shell) model.shell.visible = pose.magShown && pose.inHand;
 
     // Muzzle flash sprite at the tip. Decays after it is posed, so a slow frame still shows it once.
     this.flash.visible = this.flashT > 0.001;
     if (this.flash.visible) {
       this.scratch.copy(model.muzzle).multiplyScalar(hold.scale);
       const left = this.flashT / FLASH_SECONDS;
-      this.flash.position.set(this.scratch.x + FLASH_ASIDE, this.scratch.y - FLASH_BELOW, this.scratch.z - 0.02);
+      this.flash.position.set(this.scratch.x, this.scratch.y, this.scratch.z - 0.015);
       const size = feel.flashSize * FLASH_SCALE;
       this.flash.scale.set(size * this.flashSpread, size / this.flashSpread, 1);
       this.flashMaterial.opacity = FLASH_OPACITY * left * (reducedMotion ? 0.4 : 1);

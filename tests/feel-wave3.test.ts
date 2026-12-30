@@ -12,7 +12,7 @@ function snapshot(serverTime: number, players: PlayerState[], extra: Partial<Roo
 function fakes() {
   const world = {
     updatePlayers: vi.fn(), updateProps: vi.fn(), setCameraPosition: vi.fn(), setCameraPose: vi.fn(), playEffect: vi.fn(),
-    onShot: vi.fn(), onPhoto: vi.fn(), fireLocal: vi.fn(), playWave3Effect: vi.fn(), resetWave3: vi.fn(),
+    shatter: vi.fn(), wound: vi.fn(), onShot: vi.fn(), onPhoto: vi.fn(), fireLocal: vi.fn(), playWave3Effect: vi.fn(), resetWave3: vi.fn(),
   } satisfies FeelWorld;
   const audio = {
     footstep: vi.fn(), setListener: vi.fn(), setHeartbeat: vi.fn(), setTension: vi.fn(), setAmbienceMap: vi.fn(), update: vi.fn(),
@@ -20,6 +20,7 @@ function fakes() {
     footstepTrail: vi.fn(), wardPulse: vi.fn(), motionPing: vi.fn(), containment: vi.fn(), reviveRelief: vi.fn(), roundEnd: vi.fn(),
     setChannel: vi.fn(), setHunger: vi.fn(), setExposed: vi.fn(), setMuffle: vi.fn(), setFocus: vi.fn(), setPain: vi.fn(),
     setLightBalance: vi.fn(), setBindingHour: vi.fn(), setLongDark: vi.fn(), setEcho: vi.fn(), setPresence: vi.fn(), pingBell: vi.fn(), snuffed: vi.fn(), setFlicker: vi.fn(), setFireSources: vi.fn(),
+    hurt: vi.fn(), moan: vi.fn(), landed: vi.fn(), shatter: vi.fn(),
     shot: vi.fn(), dryFire: vi.fn(), reload: vi.fn(), weaponSwap: vi.fn(), pounce: vi.fn(), pounceLand: vi.fn(), clingScrape: vi.fn(),
     cameraFlash: vi.fn(), scanner: vi.fn(), medkit: vi.fn(), batterySwap: vi.fn(), feed: vi.fn(), deathWail: vi.fn(), bell: vi.fn(), omen: vi.fn(), setOmen: vi.fn(),
   } satisfies FeelAudio;
@@ -105,6 +106,48 @@ describe('FeelController wave 3', () => {
     // A remote soldier's shotgun blast is heard from the muzzle.
     feel.onEvent({ type: 'event', kind: 'shot', text: '', shot: { by: 'other', from: { x: 5, y: 1.6, z: 0 }, to: Array.from({ length: 8 }, () => ({ x: 5, y: 1, z: -6 })), hit: false } }, 300);
     expect(audio.shot).toHaveBeenLastCalledWith('shotgun', { x: 5, y: 1.6, z: 0 });
+  });
+
+  it('shows and sounds a blow to everyone near it, and confirms it to whoever dealt it', () => {
+    const maya = player('maya', { position: { x: 4, y: 0, z: 0 } }), beast = player('ent', { role: 'entity', position: { x: 5, y: 0, z: 0 } });
+    const blow = { type: 'event', kind: 'hit', text: '', playerId: 'maya', by: 'ent', damage: 40 } as const;
+    // A bystander hears the cry and sees the wound where Maya stands; no confirmation of a hit that is not theirs.
+    const near = fakes(), bystander = createFeelController(near.world, near.audio);
+    bystander.onSnapshot(snapshot(1000, [player('me'), maya, beast]), 'me', 0);
+    bystander.onEvent(blow, 20);
+    expect(near.audio.hurt).toHaveBeenCalledWith('human', 40, expect.objectContaining({ x: 4 }), expect.any(Number));
+    expect(near.world.wound).toHaveBeenCalledWith(expect.objectContaining({ playerId: 'maya', damage: 40, local: false, down: false, from: expect.objectContaining({ x: 5 }) }));
+    expect(near.audio.landed).not.toHaveBeenCalled();
+    // The Unseen who swung feels it land.
+    const own = fakes(), claws = createFeelController(own.world, own.audio);
+    claws.onSnapshot(snapshot(1000, [player('me', { role: 'entity', position: { x: 5, y: 0, z: 0 } }), maya]), 'me', 0);
+    claws.onEvent({ ...blow, by: 'me' }, 20);
+    expect(own.audio.landed).toHaveBeenCalledWith(40);
+    // The victim hears their own voice, not a voice somewhere in the room.
+    const self = fakes(), victim = createFeelController(self.world, self.audio);
+    victim.onSnapshot(snapshot(1000, [player('me'), beast]), 'me', 0);
+    victim.onEvent({ ...blow, playerId: 'me' }, 20);
+    expect(self.audio.hurt).toHaveBeenCalledWith('human', 40, undefined, expect.any(Number));
+  });
+
+  it('smashes a thrown bottle where the server says it broke', () => {
+    const { world, audio } = fakes(), feel = createFeelController(world, audio);
+    feel.onSnapshot(snapshot(1000, [player('me')]), 'me', 0);
+    const at = { x: 3, y: 1, z: -2 }, velocity = { x: 7, y: 1, z: 0 };
+    feel.onEvent({ type: 'event', kind: 'shatter', text: '', position: at, velocity }, 20);
+    expect(audio.shatter).toHaveBeenCalledWith(at);
+    expect(world.shatter).toHaveBeenCalledWith(at, velocity);
+  });
+
+  it('lets a downed friend be heard, but not for ever', () => {
+    const { world, audio } = fakes(), feel = createFeelController(world, audio);
+    const down = player('maya', { alive: false, health: 0, downedAt: 1000, position: { x: 4, y: 0, z: 0 } });
+    feel.onSnapshot(snapshot(1500, [player('me'), down]), 'me', 0);
+    expect(audio.moan).not.toHaveBeenCalled();
+    feel.onSnapshot(snapshot(5000, [player('me'), down]), 'me', 3500);
+    expect(audio.moan).toHaveBeenCalledTimes(1);
+    feel.onSnapshot(snapshot(60_000, [player('me'), down]), 'me', 58_500);
+    expect(audio.moan).toHaveBeenCalledTimes(1);
   });
 
   it('dry-fires on an empty magazine and stays quiet while reloading', () => {

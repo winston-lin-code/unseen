@@ -1,6 +1,6 @@
 // Pure HUD decisions for the ward / revive / battery / hunger / cooldown features.
 // No DOM here: everything is unit-testable and safe when the server has not shipped a field yet.
-import type { AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
+import type { Role, AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
 import { BIND_RANGE, MACHINE_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
 import { FEED_RANGE } from '../../shared/wave3Rules';
@@ -634,6 +634,17 @@ export function knockedRemaining(local: PlayerState | undefined, serverNow: numb
 export function photoCaption(photo: Pick<PhotoEvent, 'byId' | 'caught'>, players: Array<Pick<PlayerState, 'id' | 'name'>>, localId: string): string {
   const name = photo.byId === localId ? 'You' : players.find((p) => p.id === photo.byId)?.name ?? 'Someone';
   return photo.caught ? `${name} caught it on camera` : 'Nothing there… or was it?';
+}
+
+/**
+ * The local player's own blow landing on the other side (hit marker): a shot on the Unseen, or the
+ * Unseen's claws on a human. Shooting a friend is not one.
+ */
+export function ownBlow(event: { kind: string; by?: string; playerId?: string; targetId?: string; damage?: number; shot?: { by: string; hit: boolean; damage?: number } }, localId: string, localRole?: Role): { damage?: number; down: boolean } | undefined {
+  if (event.kind === 'shot') return isOwnHit(event.shot, localId) ? { damage: event.shot?.damage, down: false } : undefined;
+  if (event.kind === 'killed') return event.playerId === localId && event.targetId !== localId ? { down: true } : undefined;
+  if ((event.kind === 'hit' || event.kind === 'incapacitated') && localRole === 'entity' && event.by === localId) return { damage: event.damage, down: event.kind === 'incapacitated' };
+  return undefined;
 }
 
 /** True when a 'shot' event is the local player's own hit on the Unseen (hit marker). */

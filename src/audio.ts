@@ -22,6 +22,7 @@
  * is faded and torn down as a unit. Call `update()` once per animation frame
  * to drive the heartbeat and sparse ambient events (no timers are used).
  */
+import { RELOAD_MARKS } from './visual/wave3Math';
 import { TUNES } from './soundscape/tunes';
 import { isMapId, type SoundPlace } from '../shared/maps/registry';
 import type { MapId, MotionBearing, Role, RoundWinner } from '../shared/protocol';
@@ -364,7 +365,7 @@ const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind;
   // Snowed in: wind around the eaves, the lift arriving empty, a party two floors away.
   'grand-aspen': [
     { kind: 'gust', gain: 0.34, weight: 4 }, { kind: 'liftBell', gain: 0.14, weight: 2 }, { kind: 'farBand', gain: 0.16, weight: 2 }, { kind: 'creakFloor', gain: 0.24, weight: 3 },
-    { kind: 'knock', gain: 0.22, weight: 1 }, { kind: 'moan', gain: 0.18, weight: 2 },
+    { kind: 'knock', gain: 0.22, weight: 1 }, { kind: 'windMoan', gain: 0.18, weight: 2 },
   ],
   // The sea under the boards, a buoy, gulls that should be asleep, iron working loose.
   'merriweather-pier': [
@@ -377,7 +378,7 @@ const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind;
   ],
   'ashgrove-manor': [
     { kind: 'creakFloor', gain: 0.24, weight: 4 }, { kind: 'creakDoor', gain: 0.24, weight: 3 }, { kind: 'knock', gain: 0.26, weight: 2 },
-    { kind: 'musicBox', gain: 0.12, weight: 1 }, { kind: 'scurry', gain: 0.34, weight: 2 }, { kind: 'moan', gain: 0.2, weight: 3 }, { kind: 'thunder', gain: 0.4, weight: 2 },
+    { kind: 'musicBox', gain: 0.12, weight: 1 }, { kind: 'scurry', gain: 0.34, weight: 2 }, { kind: 'windMoan', gain: 0.2, weight: 3 }, { kind: 'thunder', gain: 0.4, weight: 2 },
   ],
 };
 /** Score notes in semitones from A2: a few low bowed tones, never a tune. */
@@ -819,19 +820,19 @@ export class GameAudio {
       case 'incapacitated':
         this.playClip('hit', { gain: 0.42, rate: 0.85 });
         this.playClip('bodyFall', { gain: 0.42, delay: 0.16 });
-        this.playClip('gasp', { gain: 0.16, delay: 0.1 });
+        this.playClip('moan', { gain: 0.3, delay: 0.3, rate: 0.9 });
         this.playClip('boom', { gain: 0.28, delay: 0.2 });
         this.playTone({ frequency: 3100, duration: 3.5, gain: 0.018, attack: 0.3, bus: 'dry' });
         break;
       case 'remoteIncapacitated':
-        this.playClip('gasp', { gain: 0.24, spatial });
-        this.playClip('bodyFall', { gain: 0.42, delay: 0.12, spatial });
+        this.playClip('hit', { gain: 0.5, spatial });
+        this.playClip('bodyFall', { gain: 0.42, delay: 0.14, spatial });
         break;
       case 'hit':
         this.playClip('hit', { gain: 0.6, spatial });
         break;
       case 'throw':
-        this.playClip('cloth', { gain: 0.2, rate: 1.1, spatial });
+        this.playClip('cloth', { gain: 0.5, rate: 1.1, spatial });
         break;
       case 'disturb':
         this.playClip('clatter', { gain: 0.3, rate: 0.85, spatial });
@@ -988,6 +989,35 @@ export class GameAudio {
   incapacitated(position?: AudioPosition): void { this.playCue(position ? 'remoteIncapacitated' : 'incapacitated', position); }
   /** Damage taken / heard. */
   hit(position?: AudioPosition): void { this.playCue('hit', position); }
+  /**
+   * Somebody cries out. `voice` (0..1, fixed per player) is how deep they sound, so friends can be
+   * told apart. Without a position it is your own mouth: closer, and never panned.
+   */
+  hurt(role: AudioRole, damage: number, position?: AudioPosition, voice = 0.5): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    const hard = clampNumber(damage / 45, 0, 1);
+    if (role === 'entity') this.playClip('beastHurt', { gain: 0.34 + 0.16 * hard, rate: (1.1 - 0.2 * hard) * this.vary(0.06), spatial });
+    else this.playClip('grunt', { gain: 0.4 + 0.14 * hard, rate: (0.88 + 0.26 * clampNumber(voice, 0, 1)) * this.vary(0.04), delay: 0.04, spatial });
+  }
+
+  /** Someone lying wounded. */
+  moan(position?: AudioPosition, voice = 0.5): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playClip('moan', { gain: 0.3, rate: (0.86 + 0.24 * clampNumber(voice, 0, 1)) * this.vary(0.05), spatial });
+  }
+
+  /** Your own shot or claws went in. Only the one who dealt it hears this. */
+  landed(damage: number): void {
+    if (!this.canPlay()) return;
+    const hard = clampNumber(damage / 45, 0, 1);
+    this.playClip('flesh', { gain: 0.3 + 0.2 * hard, rate: (1.12 - 0.24 * hard) * this.vary(0.05), bus: 'dry' });
+    if (hard > 0.5) this.playClip('hit', { gain: 0.3 * hard, rate: 0.8, bus: 'dry' });
+  }
+
   /** Prop thrown. */
   throwProp(position?: AudioPosition): void { this.playCue('throw', position); }
 
@@ -998,8 +1028,23 @@ export class GameAudio {
     if (spatial?.attenuation === 0) return;
     const s = clampNumber(Number.isFinite(speed) ? speed / 8 : 0.5, 0.2, 1);
     const clip: SampleName = kind === 'bottle' ? 'glass' : kind === 'chair' ? 'clatter' : kind === 'barrier' || kind === 'case' ? 'clang' : 'thudWood';
-    // Harder landings are brighter as well as louder.
-    this.playClip(clip, { gain: (kind === 'bottle' ? 0.34 : 0.3) * s, rate: (0.86 + 0.2 * s) * this.vary(0.06), spatial });
+    // Harder landings are brighter as well as louder, with the weight of the thing under them.
+    const far = this.carrying(spatial);
+    this.playClip(clip, { gain: 0.72 * s, rate: (0.86 + 0.2 * s) * this.vary(0.06), spatial: far });
+    if (kind !== 'bottle' && s > 0.45) this.playClip('thudWood', { gain: 0.4 * s, rate: 0.68 * this.vary(0.05), spatial: far });
+  }
+
+  /** A thrown bottle bursting: heard clearly across a hall. */
+  shatter(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (spatial?.attenuation === 0) return;
+    this.playClip('shatter', { gain: 0.9, rate: this.vary(0.07), spatial: this.carrying(spatial) });
+  }
+
+  /** A crash is heard further off than a footstep. */
+  private carrying(spatial: SpatialAudioMix | undefined): SpatialAudioMix | undefined {
+    return spatial && { ...spatial, attenuation: Math.pow(spatial.attenuation, 0.65) };
   }
 
   /** Convenience cue for a round start, end, or in-place restart. */
@@ -1445,14 +1490,14 @@ export class GameAudio {
     if (spatial?.attenuation === 0) return;
     const span = clampNumber(reloadMs / 1000, 0.6, 2.9);
     if (kind === 'shotgun') {
-      for (let i = 0; i < 4; i++) this.playClip('shell', { gain: 0.16, delay: 0.25 + i * span * 0.17, spatial });
-      this.playClip('pump', { gain: 0.24, delay: span * 0.82, spatial });
+      for (const at of RELOAD_MARKS.shotgun.shells) this.playClip('shell', { gain: 0.16, delay: span * at, spatial });
+      this.playClip('pump', { gain: 0.24, delay: span * (RELOAD_MARKS.shotgun.action - 0.02), spatial });
     } else {
-      const rate = kind === 'pistol' ? 1.2 : 1;
+      const rate = kind === 'pistol' ? 1.2 : 1, marks = RELOAD_MARKS[kind];
       this.playClip('cloth', { gain: 0.07, spatial });
-      this.playClip('magOut', { gain: 0.18, rate, delay: 0.1, spatial });
-      this.playClip('magIn', { gain: 0.24, rate, delay: span * 0.5, spatial });
-      this.playClip('bolt', { gain: 0.22, rate, delay: span * 0.8, spatial });
+      this.playClip('magOut', { gain: 0.18, rate, delay: span * marks.out, spatial });
+      this.playClip('magIn', { gain: 0.24, rate, delay: span * (marks.in - 0.01), spatial });
+      this.playClip('bolt', { gain: 0.22, rate, delay: span * (marks.action - 0.02), spatial });
     }
   }
 
@@ -1555,7 +1600,7 @@ export class GameAudio {
     this.playClip('boom', { gain: 0.2 });
     if (kind === 'flicker') for (let i = 0; i < 4; i++) this.playClip('arc', { gain: 0.2, delay: 0.1 + i * 0.24 * this.vary(0.3) });
     else if (kind === 'bloodMoon') this.playClip('growl', { gain: 0.28, rate: 0.8, delay: 0.5 });
-    else if (kind === 'coldWind') this.playClip('moan', { gain: 0.4, rate: 1.3 });
+    else if (kind === 'coldWind') this.playClip('windMoan', { gain: 0.4, rate: 1.3 });
     else if (kind === 'hush') this.playClip('whisper', { gain: 0.2, rate: 0.7, delay: 0.3 });
   }
 

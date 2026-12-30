@@ -11,7 +11,7 @@ import { SAMPLE_NAMES, SAMPLE_RATE_MAX, sampleVariants, type SampleName } from '
 
 const BED_RATE_MAX = 24000;
 /** Heard first or most, so rendered first; everything else follows in library order. */
-const FIRST: readonly SampleName[] = ['click', 'braam', 'boom', 'heart', 'stepConcrete', 'stepWood', 'stepStone', 'stepGrass', 'stepGravel', 'stepEntity', 'attack', 'hit', 'ignite', 'rifle', 'pistol', 'shotgun', 'shotFar'];
+const FIRST: readonly SampleName[] = ['click', 'braam', 'boom', 'heart', 'stepConcrete', 'stepWood', 'stepStone', 'stepGrass', 'stepGravel', 'stepEntity', 'attack', 'hit', 'flesh', 'grunt', 'beastHurt', 'ignite', 'rifle', 'pistol', 'shotgun', 'shotFar'];
 
 const rank = (name: SampleName): number => { const i = FIRST.indexOf(name); return i < 0 ? FIRST.length : i; };
 

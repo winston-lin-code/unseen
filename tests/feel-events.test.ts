@@ -68,6 +68,16 @@ describe('SnapshotEventDetector', () => {
     expect(events.find(e => e.kind === 'impact')).toMatchObject({ propKind: 'bottle' });
   });
 
+  it('hears things land upstairs and hit walls, once each', () => {
+    const detector = new SnapshotEventDetector(), impacts: number[] = [];
+    const flight: [number, number, number][] = [[3, 2, 7], [2.7, -4, 7], [2.5, -5, -2.4], [2.2, -6, -2.3], [2, 0, 0], [2, 0, 0], [2, 0, 0]];
+    flight.forEach(([y, vy, vx], i) => {
+      const events = detector.process(snapshot(1000 + i * 50, [player('me')], [prop('chair', { kind: 'chair', position: { x: 0, y, z: 0 }, velocity: { x: vx, y: vy, z: 0 } })]), 'me');
+      if (events.some(e => e.kind === 'impact')) impacts.push(i);
+    });
+    expect(impacts).toEqual([2, 4]);
+  });
+
   it('distinguishes local incapacitation/marks and ignores drops', () => {
     const detector = new SnapshotEventDetector();
     detector.process(snapshot(1000, [player('me', { role: 'entity' })], [prop('held', { carrierId: 'me', position: { x: 0, y: 1.1, z: 0 } })]), 'me');

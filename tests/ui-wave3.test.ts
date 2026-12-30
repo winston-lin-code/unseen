@@ -5,7 +5,7 @@ import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, T
 import { getMap } from '../shared/maps/registry';
 import { resolveSpaceAction, shouldBlockBrowserKey } from '../src/clientInput';
 import { getRoleBrief, getAbilityKeys, getControlEntries, getDownMessage, getObjectiveShortText, getObjectiveText, getRoleCopy, renderHudMarkup, renderInteractionPrompt, renderLoadoutMarkup, renderRoomLobbyMarkup } from '../src/ui/markup';
-import { clingReady, entityStateText, isFeedWorthy, resolveKeycaps, resolvePhaseBanner, secondsText, abilityForKey, channelLabel, formatAmmo, isOwnHit, isRevivable, knockedRemaining, loadoutLabel, omenBannerRemaining, photoCaption, resolveAmmoView, resolveBossView, resolveClingView, resolveInteractionPrompt, resolveOmenView, resolveScanToast, resolveToolView, roleDisplayName, soldiersStanding, TOOL_COPY } from '../src/ui/hudState';
+import { clingReady, entityStateText, isFeedWorthy, resolveKeycaps, resolvePhaseBanner, secondsText, abilityForKey, channelLabel, formatAmmo, isOwnHit, ownBlow, isRevivable, knockedRemaining, loadoutLabel, omenBannerRemaining, photoCaption, resolveAmmoView, resolveBossView, resolveClingView, resolveInteractionPrompt, resolveOmenView, resolveScanToast, resolveToolView, roleDisplayName, soldiersStanding, TOOL_COPY } from '../src/ui/hudState';
 
 function mk(id: string, role: 'human' | 'entity', extra: Partial<PlayerState> = {}): PlayerState {
   return { id, name: id.toUpperCase(), role, position: { x: 0, y: 0, z: 0 }, rotation: 0, health: 100, alive: true, crouching: false, revealUntil: 0, markedUntil: 0, stunHits: 0, ready: false, lastInputAt: 0, ...extra };
@@ -194,6 +194,15 @@ describe('Omens, tools, cling, knockdown, photos, hits', () => {
     expect(isOwnHit({ by: 'me', hit: false }, 'me')).toBe(false);
     expect(isOwnHit({ by: 'x', hit: true }, 'me')).toBe(false);
     expect(isOwnHit(undefined, 'me')).toBe(false);
+  });
+
+  it('marks the claws landing for the Unseen, and nothing for shooting a friend', () => {
+    const hit = { kind: 'hit', by: 'me', playerId: 'maya', damage: 40 };
+    expect(ownBlow(hit, 'me', 'entity')).toEqual({ damage: 40, down: false });
+    expect(ownBlow({ ...hit, kind: 'incapacitated' }, 'me', 'entity')).toEqual({ damage: 40, down: true });
+    expect(ownBlow(hit, 'me', 'human')).toBeUndefined();
+    expect(ownBlow({ ...hit, by: 'x' }, 'me', 'entity')).toBeUndefined();
+    expect(ownBlow({ kind: 'shot', shot: { by: 'me', hit: true, damage: 14 } }, 'me', 'human')).toEqual({ damage: 14, down: false });
   });
 });
 

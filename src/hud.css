@@ -220,7 +220,21 @@
 .hit-marker::before{width:2px;height:100%;background:linear-gradient(#fff 0 34%,transparent 34% 66%,#fff 66%)}
 .hit-marker::after{width:100%;height:2px;background:linear-gradient(90deg,#fff 0 34%,transparent 34% 66%,#fff 66%)}
 .hit-marker.hit{animation:hitmark .24s ease-out}
+/* Someone went down: the mark turns red, larger, and stays a moment. */
+.hit-marker.down{width:36px;height:36px;filter:sepia(1) saturate(9) hue-rotate(-50deg) brightness(.85)}.hit-marker.down.hit{animation-duration:.55s}
 @keyframes hitmark{0%{opacity:1;transform:translate(-50%,-50%) rotate(45deg) scale(1.3)}100%{opacity:0;transform:translate(-50%,-50%) rotate(45deg) scale(1)}}
+
+/* Walkie-talkie, only while V is held: is it going out, is my voice reaching it, how long is left. */
+.radio-chip{position:absolute;left:50%;top:calc(var(--prompt-top) + 62px);z-index:3;transform:translateX(-50%);display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:2px 12px;padding:8px 14px 10px;border-radius:6px;background:rgba(6,8,9,.78);max-width:calc(100% - 24px)}
+.radio-lamp{width:11px;height:11px;border-radius:50%;background:#5c6664}
+.radio-text{display:grid;line-height:1.25;white-space:nowrap}.radio-text strong{font-size:16px}.radio-text small{font-size:13px;color:var(--mid);font-variant-numeric:tabular-nums}
+.radio-bars{display:flex;align-items:center;gap:3px;height:24px}
+.radio-bars i{width:4px;height:4px;border-radius:2px;background:var(--low);transition:height .08s linear}
+.radio-charge{grid-column:1/-1;height:3px;margin-top:5px;border-radius:3px;background:var(--track);overflow:hidden}.radio-charge i{display:block;height:100%;background:var(--mid)}
+.radio-chip.live .radio-lamp{background:#ff4336;box-shadow:0 0 0 4px rgba(255,67,54,.28);animation:on-air 1s ease-in-out infinite}
+.radio-chip.live strong{color:#ffb3ab}.radio-chip.live .radio-bars i{background:#ffb3ab}
+.radio-chip.off strong{color:var(--warn)}.radio-chip:not(.live) .radio-bars{visibility:hidden}
+@keyframes on-air{50%{opacity:.45}}
 
 /* One slot just under the middle third: prompt, channel, cling, knockdown, incapacitated. */
 .interaction,.channel-bar,.cling-chip,.knock-overlay,.down-overlay{position:absolute;left:50%;top:var(--prompt-top);z-index:3;transform:translateX(-50%);max-width:calc(100% - 24px);text-align:center}
@@ -386,6 +400,7 @@
   .omen-banner.show{animation:banner-still 3.5s forwards}
   .role-banner.show{animation:banner-still 7s forwards}
   .event{animation:fade-still 8s forwards}
+  .radio-chip.live .radio-lamp{animation:none}
   .hit-marker.hit{animation:hitmark-still .24s linear}
   .meter-fill,.channel-fill,.down-progress div,.vignette,.ability,.hud.locked .meter,.boss-lag,.boss-fill,.crosshair.soldier{transition:none}
   .damage-flash{background:radial-gradient(ellipse at center,transparent 50%,rgba(200,0,30,.3))}

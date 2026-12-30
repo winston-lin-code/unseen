@@ -1474,5 +1474,229 @@
     }
    ]
   }
+ ],
+ "grunt": [
+  {
+   "f": "80-CC0-creature-SFX/hurt_05.ogg"
+  },
+  {
+   "f": "80-CC0-creature-SFX/grunt_03.ogg"
+  },
+  {
+   "f": "80-CC0-creature-SFX/misc_09.ogg",
+   "to": 0.42,
+   "fade": 0.08
+  },
+  {
+   "f": "80-CC0-creature-SFX/hurt_04.ogg",
+   "speed": 0.72
+  },
+  {
+   "f": "80-CC0-creature-SFX/hurt_05.ogg",
+   "speed": 0.86,
+   "with": [
+    {
+     "f": "80-CC0-creature-SFX/grunt_03.ogg",
+     "gain": 0.5,
+     "at": 0.03
+    }
+   ]
+  }
+ ],
+ "moan": [
+  {
+   "f": "80-CC0-creature-SFX/misc_09.ogg",
+   "speed": 0.72,
+   "fade": 0.15
+  },
+  {
+   "f": "80-CC0-creature-SFX/misc_09.ogg",
+   "speed": 0.68,
+   "fade": 0.12,
+   "with": [
+    {
+     "f": "80-CC0-creature-SFX/grunt_03.ogg",
+     "speed": 0.8,
+     "at": 0.7,
+     "gain": 0.45
+    }
+   ]
+  },
+  {
+   "f": "80-CC0-creature-SFX/misc_09.ogg",
+   "speed": 0.62,
+   "lp": 1800,
+   "fade": 0.2
+  }
+ ],
+ "beastHurt": [
+  {
+   "f": "80-CC0-creature-SFX/hurt_03.ogg",
+   "speed": 0.6,
+   "with": [
+    {
+     "f": "80-CC0-creature-SFX/monster_03.ogg",
+     "speed": 0.8,
+     "gain": 0.5
+    }
+   ]
+  },
+  {
+   "f": "80-CC0-creature-SFX/troll_02.ogg",
+   "speed": 0.8,
+   "with": [
+    {
+     "f": "80-CC0-creature-SFX/roar_03.ogg",
+     "speed": 0.7,
+     "gain": 0.6
+    }
+   ]
+  },
+  {
+   "f": "80-CC0-creature-SFX/troll_03.ogg",
+   "speed": 0.7,
+   "with": [
+    {
+     "f": "80-CC0-creature-SFX/monster_05.ogg",
+     "speed": 0.7,
+     "gain": 0.6
+    }
+   ]
+  },
+  {
+   "f": "80-CC0-creature-SFX/hurt_02.ogg",
+   "speed": 0.5,
+   "with": [
+    {
+     "f": "80-CC0-creature-SFX/roar_01.ogg",
+     "speed": 0.8,
+     "gain": 0.7
+    }
+   ]
+  }
+ ],
+ "flesh": [
+  {
+   "f": "kenneyimpact-sounds/Audio/impactPunch_medium_000.ogg",
+   "to": 0.22,
+   "fade": 0.06,
+   "with": [
+    {
+     "f": "100-CC0-SFX/splash_01.ogg",
+     "speed": 1.5,
+     "to": 0.3,
+     "gain": 0.4,
+     "at": 0.004
+    }
+   ]
+  },
+  {
+   "f": "kenneyimpact-sounds/Audio/impactPunch_medium_001.ogg",
+   "to": 0.22,
+   "fade": 0.06,
+   "with": [
+    {
+     "f": "100-CC0-SFX/splash_02.ogg",
+     "speed": 1.62,
+     "to": 0.3,
+     "gain": 0.4,
+     "at": 0.004
+    }
+   ]
+  },
+  {
+   "f": "kenneyimpact-sounds/Audio/impactPunch_medium_002.ogg",
+   "to": 0.22,
+   "fade": 0.06,
+   "with": [
+    {
+     "f": "100-CC0-SFX/splash_01.ogg",
+     "speed": 1.74,
+     "to": 0.3,
+     "gain": 0.4,
+     "at": 0.004
+    }
+   ]
+  },
+  {
+   "f": "kenneyimpact-sounds/Audio/impactPunch_medium_003.ogg",
+   "to": 0.22,
+   "fade": 0.06,
+   "with": [
+    {
+     "f": "100-CC0-SFX/splash_02.ogg",
+     "speed": 1.8599999999999999,
+     "to": 0.3,
+     "gain": 0.4,
+     "at": 0.004
+    }
+   ]
+  }
+ ],
+ "shatter": [
+  {
+   "f": "kenneyimpact-sounds/Audio/impactGlass_heavy_000.ogg",
+   "with": [
+    {
+     "f": "100-CC0-SFX/glass_04.ogg",
+     "at": 0.0,
+     "gain": 0.9
+    },
+    {
+     "f": "100-CC0-SFX/glass_01.ogg",
+     "at": 0.09,
+     "gain": 0.6,
+     "speed": 1.15
+    }
+   ]
+  },
+  {
+   "f": "kenneyimpact-sounds/Audio/impactGlass_heavy_001.ogg",
+   "with": [
+    {
+     "f": "100-CC0-SFX/glass_05.ogg",
+     "at": 0.0,
+     "gain": 0.9
+    },
+    {
+     "f": "100-CC0-SFX/glass_03.ogg",
+     "at": 0.09,
+     "gain": 0.6,
+     "speed": 1.15
+    }
+   ]
+  },
+  {
+   "f": "kenneyimpact-sounds/Audio/impactGlass_heavy_002.ogg",
+   "with": [
+    {
+     "f": "100-CC0-SFX/glass_03.ogg",
+     "at": 0.0,
+     "gain": 0.9
+    },
+    {
+     "f": "100-CC0-SFX/glass_02.ogg",
+     "at": 0.09,
+     "gain": 0.6,
+     "speed": 1.15
+    }
+   ]
+  },
+  {
+   "f": "kenneyimpact-sounds/Audio/impactGlass_heavy_003.ogg",
+   "with": [
+    {
+     "f": "100-CC0-SFX/glass_04.ogg",
+     "at": 0.0,
+     "gain": 0.9
+    },
+    {
+     "f": "100-CC0-SFX/glass_05.ogg",
+     "at": 0.09,
+     "gain": 0.6,
+     "speed": 1.15
+    }
+   ]
+  }
  ]
 }

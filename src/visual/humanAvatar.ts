@@ -4,7 +4,7 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import type { PlayerState } from '../../shared/protocol';
 import type { WeaponKind } from '../../shared/wave3';
 import { Avatar, type AvatarContext, createLanternModel, geo, veilOf } from './avatarBase';
-import { createWeaponModel } from './gunModels';
+import { createWeaponModel, MUZZLES } from './gunModels';
 import { B, BUILDS, HEADS, J, LAMP, SLOTS, type Slot, bodyGeometry, clothTexture, createSkeleton, torchGeometry } from './humanBody';
 
 /** Player colours: the name tag shows them pure, cloth wears them dyed and dirty. */
@@ -124,6 +124,10 @@ const turnOf = (q: THREE.Quaternion, x: number, y: number, z: number) => q.setFr
 
 export class HumanAvatar extends Avatar {
   private readonly body = new THREE.Group();
+  /** Flinch left (0..1) and which way the blow went, in body space. */
+  private hurt = 0;
+  private hurtX = 0;
+  private hurtZ = 0;
   private readonly soldier: boolean;
   private readonly bones: THREE.Bone[];
   /** Joint places and turns relative to the avatar, filled from the hips outwards each frame. */
@@ -252,12 +256,33 @@ export class HumanAvatar extends Avatar {
     return super.matches(player) && !!player.weapon === this.soldier;
   }
 
+  /** World position of the end of the barrel of the gun they are holding; false when unarmed. */
+  muzzleWorld(out: THREE.Vector3): boolean {
+    if (!this.weapon || !this.weaponKind) return false;
+    this.weapon.updateWorldMatrix(true, false);
+    out.set(...MUZZLES[this.weaponKind]).applyMatrix4(this.weapon.matrixWorld);
+    return true;
+  }
+
+  /** Struck: thrown a little along (x, z) in the world, doubling over the wound, then upright again. */
+  flinch(x: number, z: number, amount: number) {
+    const c = Math.cos(this.group.rotation.y), s = Math.sin(this.group.rotation.y);
+    this.hurt = Math.max(this.hurt, amount);
+    this.hurtX = x * c - z * s;
+    this.hurtZ = x * s + z * c;
+  }
+
   update(player: PlayerState, _now: number, time: number, dt: number, visible: boolean) {
     this.trackHeading(player, dt);
     this.track(player, dt);
     this.group.position.set(player.position.x, player.position.y, player.position.z);
     this.group.rotation.y = player.rotation;
     this.group.visible = visible;
+    this.hurt = Math.max(0, this.hurt - dt * 2.2);
+    // Straight in on the first frame, slow out. A body on the floor does not tip over again.
+    const reel = this.alive ? this.hurt * this.hurt * (3 - 2 * this.hurt) : 0;
+    this.body.rotation.set(this.hurtZ * 0.2 * reel, 0, -this.hurtX * 0.2 * reel);
+    this.body.position.set(this.hurtX * 0.09 * reel, -0.03 * reel, this.hurtZ * 0.09 * reel);
     if (!visible) return;
 
     // Purge: a soldier holds their equipped weapon (shared model, swapped when it changes).
@@ -421,8 +446,8 @@ export class HumanAvatar extends Avatar {
     this.at[B.hips].copy(hips.position);
     this.turn[B.hips].copy(hips.quaternion);
     const counter = Math.cos(turnPhase) * mix(0.1, 0.17, run) * go * ahead;
-    this.chain(B.spine, B.hips, (-lean * 0.7 - crouch * 0.2 + breath * 0.004) * up - down * 0.18, counter - blade * 0.3, (-sway * 0.03 * go + drift * 0.018 * still) * up);
-    this.chain(B.chest, B.spine, (-lean * 0.4 - crouch * 0.12 + breath * 0.012) * up - down * 0.22, counter * 0.8 - blade * 0.3, (-sway * 0.012 * go) * up);
+    this.chain(B.spine, B.hips, (-lean * 0.7 - crouch * 0.2 + breath * 0.004) * up - down * 0.18 - this.hurt * 0.3 * up, counter - blade * 0.3, (-sway * 0.03 * go + drift * 0.018 * still) * up);
+    this.chain(B.chest, B.spine, (-lean * 0.4 - crouch * 0.12 + breath * 0.012) * up - down * 0.22 - this.hurt * 0.26 * up, counter * 0.8 - blade * 0.3, (-sway * 0.012 * go) * up);
 
     // The face keeps looking ahead, with small living movements.
     turnOf(qObject, (0.02 * breath - 0.03 * sprint + 0.03 * glance * still - 0.05 * aim) * up + down * 1.05, (glance * 0.16 * still + 0.03 * Math.sin(turnPhase) * go) * (1 - aim * 0.8), drift * 0.02 - aim * 0.09 * (this.hold.blade > 0.3 ? 1 : 0));

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import type { BlackoutState, MapId, NoiseState, PlayerState, PropState, RoomSnapshot, WardState } from '../shared/protocol';
+import { GlassShards } from './visual/shatter';
 import { getMap } from '../shared/maps/registry';
 import { calculateRenderPixelRatio, shouldReplaceCachedKind } from './clientVisuals';
 import { type Avatar, createAvatar, type AvatarContext } from './visual/avatars';
@@ -98,6 +99,12 @@ export interface ShotVisual { by: string; from: Vec3Like; to: Vec3Like[]; hit: b
 type Vec3Like = { x: number; y: number; z: number };
 /** One-shot wave-3 world effects routed from the feel controller. */
 export type Wave3EffectKind = 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
+
+/** Below this health a human bleeds onto the floor, one drop every so many metres. */
+const BLEEDING_HEALTH = 35;
+/** Muzzle light keeps this far from walls (m). */
+const MUZZLE_CLEAR = 0.45;
+const DRIP_STEP = 1.5;
 
 interface WardLight { light: THREE.PointLight; wardId: string; level: number; flare: number; dying: number; x: number; z: number; region: number }
 
@@ -205,6 +212,11 @@ export class FacilityWorld {
   private readonly combat: CombatEffects;
   private readonly viewmodel: Viewmodel;
   private readonly hands: HandsView;
+  private readonly shards = new GlassShards();
+  /** Barrel end of the player who just fired, or zero when unknown. */
+  private readonly shotFrom = new THREE.Vector3();
+  /** Where each badly hurt player last left a drop. */
+  private readonly drips = new Map<string, { x: number; z: number }>();
   private readonly handsState: HandsState = { mode: 'none', light: 0, focus: 0, cling: false };
   private readonly soundSight: SoundSight;
   private readonly mirrors: MirrorVisuals;
@@ -272,7 +284,7 @@ export class FacilityWorld {
     this.scene.add(this.objectives.root);
     this.scene.add(this.dust.points);
     this.combat = new CombatEffects(this.textures);
-    this.scene.add(this.combat.root);
+    this.scene.add(this.combat.root, this.shards.mesh);
     this.viewmodel = new Viewmodel(this.textures);
     this.camera.add(this.viewmodel.root);
     this.hands = new HandsView(this.textures);
@@ -394,7 +406,7 @@ export class FacilityWorld {
     this.activeMapId = mapId;
     this.clearDynamicVisuals();
     this.effects.clear();
-    this.combat.clear();
+    this.combat.clear(); this.shards.clear();
     this.soundSight.clear();
     this.loadMap(mapId);
   }
@@ -511,8 +523,17 @@ export class FacilityWorld {
     this.viewmodel.fire(weapon);
     this.camera.updateMatrixWorld();
     this.viewmodel.muzzleWorld(this.v3);
-    // Lit from between eye and muzzle, not the tip: a gun poked at a wall must not white it out.
-    this.combat.muzzleLight(this.v3.lerp(this.camera.position, 0.6), WEAPON_FEEL[weapon].flashLight, this.lastLocalFireAt);
+    this.combat.muzzleLight(this.clearOfWall(this.v3), WEAPON_FEEL[weapon].flashLight, this.lastLocalFireAt);
+  }
+
+  /** The end of the barrel, held back from a wall the gun is poked at: light that close would white it out. */
+  private clearOfWall(muzzle: THREE.Vector3): THREE.Vector3 {
+    if (!this.activeMap) return muzzle;
+    const eye = this.camera.position, d = this.desiredDir.copy(muzzle).sub(eye), reach = d.length();
+    if (reach < 0.01) return muzzle;
+    d.divideScalar(reach);
+    const free = rayWallDistance(this.activeMap, eye, d, reach + MUZZLE_CLEAR) - MUZZLE_CLEAR;
+    return free < reach ? muzzle.copy(eye).addScaledVector(d, Math.max(0, free)) : muzzle;
   }
 
   /**
@@ -530,14 +551,18 @@ export class FacilityWorld {
     const own = shot.by === localId;
     const predicted = own && now - this.lastLocalFireAt < 450;
     if (own && !predicted) this.fireLocal(kind);
+    this.shotFrom.set(0, 0, 0);
     if (!own) {
       // A teammate firing right beside you must not fill your view.
       const near = this.camera.position.distanceTo(this.scratch.set(shot.from.x, shot.from.y, shot.from.z));
-      this.combat.muzzleFlash(shot.from, Math.min(feel.flashSize, near * 0.12), feel.flashLight, now);
+      // From the gun they are seen holding, not from the eye the server traced it from.
+      const barrel = (this.avatars.get(shot.by) as (Avatar & { muzzleWorld?: (out: THREE.Vector3) => boolean }) | undefined);
+      const lit = barrel?.muzzleWorld?.(this.shotFrom) ? this.shotFrom : shot.from;
+      this.combat.muzzleFlash(lit, Math.min(feel.flashSize, near * 0.12), feel.flashLight, now);
     }
     // The local shooter's tracer starts at the viewmodel muzzle, not the eye.
     const origin = own ? this.viewmodel.muzzleWorld(this.v3) : shot.from;
-    const from = own && this.viewmodel.kind ? origin : shot.from;
+    const from = own && this.viewmodel.kind ? origin : !own && this.avatars.has(shot.by) && this.shotFrom.lengthSq() > 0 ? this.shotFrom : shot.from;
     let entity: PlayerState | undefined;
     if (shot.hit) for (const p of this.latestPlayers.values()) if (p.role === 'entity') { entity = p; break; }
     let hitPoint: Vec3Like | undefined;
@@ -569,7 +594,8 @@ export class FacilityWorld {
     if (entity && hitPoint && hitDist < 1.2) {
       const len = Math.hypot(hitPoint.x - from.x, hitPoint.y - from.y, hitPoint.z - from.z) || 1;
       const dir = this.desiredDir.set((hitPoint.x - from.x) / len, (hitPoint.y - from.y) / len, (hitPoint.z - from.z) / len);
-      this.combat.ichor(hitPoint, dir, kind === 'shotgun' ? 34 : 16, kind === 'shotgun' ? 1.3 : 1);
+      this.combat.ichor(hitPoint, dir, kind === 'shotgun' ? 34 : 16, kind === 'shotgun' ? 1.3 : 1, this.floorAt(hitPoint));
+      this.stainFrom(hitPoint, dir, kind === 'shotgun' ? 1 : 0.4);
       const avatar = this.avatars.get(entity.id) as (Avatar & { flare?: (amount: number) => void }) | undefined;
       avatar?.flare?.(kind === 'shotgun' ? 0.5 : 0.2);
       if (entity.id === localId) this.effects.addPulse(0.5);
@@ -640,6 +666,54 @@ export class FacilityWorld {
   }
 
   /** One-shot wave-3 world effects (cling dust, pounce landing, death, feeding, knockdown). */
+  /** A thrown bottle bursts: shards fly on the way it was going and lie on the floor for a while. */
+  shatter(position: Vec3Like, velocity: Vec3Like = { x: 0, y: 0, z: 0 }) { this.shards.burst(position, velocity, (p) => this.floorAt(p)); }
+
+  private floorAt(p: Vec3Like) { return this.activeMap ? groundAt(this.activeMap, p.x, p.z) : 0; }
+
+  /** Blood that stays: on the floor beyond the wound, and on the wall behind if one is near. `amount` 0..1. */
+  private stainFrom(p: Vec3Like, dir: Vec3Like | undefined, amount: number) {
+    const angle = Math.random() * Math.PI * 2, d = dir ?? { x: Math.cos(angle), y: 0, z: Math.sin(angle) };
+    const flat = Math.hypot(d.x, d.z);
+    if (!this.activeMap || flat < 0.05) return;
+    const reach = 2.6, away = { x: d.x / flat, y: 0, z: d.z / flat };
+    const wall = rayWallDistance(this.activeMap, { x: p.x, y: p.y, z: p.z }, away, reach);
+    if (wall < reach) {
+      const at = { x: p.x + away.x * wall, y: p.y + (Math.random() - 0.5) * 0.3, z: p.z + away.z * wall };
+      const normal = this.surfaceNormalAt(at);
+      if (normal && normal.y === 0) this.combat.wallStain(at, normal, 0.55 + 0.75 * amount);
+    }
+    const far = Math.min(wall - 0.25, 0.35 + Math.random() * 0.9);
+    const x = p.x + away.x * far, z = p.z + away.z * far;
+    this.combat.stain(x, this.floorAt({ x, y: 0, z }), z, 0.35 + 0.55 * amount + Math.random() * 0.2);
+  }
+
+  /** Somebody human was hurt: blood away from the blow, stains, and their body gives. */
+  wound(w: { playerId: string; position: Vec3Like; from?: Vec3Like; damage: number; local: boolean; down: boolean }) {
+    const amount = Math.min(1, w.damage / 50);
+    let dir: { x: number; y: number; z: number } | undefined;
+    if (w.from) {
+      const dx = w.position.x - w.from.x, dz = w.position.z - w.from.z, l = Math.hypot(dx, dz);
+      if (l > 0.05) dir = { x: dx / l, y: 0.1, z: dz / l };
+    }
+    const at = { x: w.position.x, y: w.position.y + (w.down ? 0.9 : 1.25), z: w.position.z };
+    // Never in your own eyes: the red at the edge of the screen says it for you.
+    if (!w.local) this.combat.ichor(at, dir, 14 + Math.round(16 * amount), 0.8 + 0.4 * amount, this.floorAt(at));
+    this.stainFrom(at, dir, amount);
+    if (w.down) this.combat.pool(w.position.x, this.floorAt(w.position), w.position.z, 1.7);
+    (this.avatars.get(w.playerId) as (Avatar & { flinch?: (x: number, z: number, amount: number) => void }) | undefined)?.flinch?.(dir?.x ?? 0, dir?.z ?? 0, 0.5 + 0.5 * amount);
+  }
+
+  /** The badly hurt leave drops behind them as they move. */
+  private drip(player: PlayerState) {
+    const last = this.drips.get(player.id);
+    if (player.role !== 'human' || !player.alive || !(player.health <= BLEEDING_HEALTH)) { if (last) this.drips.delete(player.id); return; }
+    if (!last) { this.drips.set(player.id, { x: player.position.x, z: player.position.z }); return; }
+    if (Math.hypot(player.position.x - last.x, player.position.z - last.z) < DRIP_STEP) return;
+    last.x = player.position.x; last.z = player.position.z;
+    this.combat.stain(last.x + (Math.random() - 0.5) * 0.3, this.floorAt(player.position), last.z + (Math.random() - 0.5) * 0.3, 0.14 + Math.random() * 0.16);
+  }
+
   playWave3Effect(kind: Wave3EffectKind, position?: Vec3Like) {
     if (!position) return;
     const p = this.scratch.set(position.x, position.y, position.z);
@@ -659,20 +733,24 @@ export class FacilityWorld {
         break;
       case 'killed':
         p.y = Math.max(1.2, p.y + 1.2);
-        this.combat.ichor(p, undefined, 90, 1.7);
+        this.combat.ichor(p, undefined, 90, 1.7, this.floorAt(p));
+        for (let i = 0; i < 4; i++) this.stainFrom(p, undefined, 1);
+        this.combat.pool(p.x, this.floorAt(p), p.z, 2.4);
         this.combat.lightFlash(p, 0xff3a2a, 40, 0.9, 14);
         this.effects.play('reveal', p);
         break;
       case 'feed':
         p.y = Math.max(0.3, p.y + 0.3);
-        this.combat.ichor(p, undefined, 10, 0.4);
+        this.combat.ichor(p, undefined, 10, 0.4, this.floorAt(p));
+        this.stainFrom(p, undefined, 0.6);
         break;
     }
   }
 
   /** Clears bullet holes, tracers and rings (round restart). */
   resetWave3() {
-    this.combat.clear();
+    this.drips.clear();
+    this.combat.clear(); this.shards.clear();
     this.soundSight.clear();
   }
 
@@ -705,6 +783,9 @@ export class FacilityWorld {
     s.cling = !!p?.cling;
     this.hands.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, s, this.reducedMotion);
   }
+
+  /** The walkie-talkie: in hand while the key is held, its lamp lit while it is really sending. */
+  setRadio(state: 'held' | 'live' | undefined) { this.handsState.radio = state; }
 
   /** The local player's hands act out an ability the moment the key is pressed. */
   playGesture(gesture: HandGesture) { this.hands.play(gesture); }
@@ -766,6 +847,7 @@ export class FacilityWorld {
 
     this.updateHands(dt, time);
     this.combat.update(dt, performance.now());
+    this.shards.update(dt);
     this.soundSight.update(dt, now);
 
     // Mirrors show only the Unseen.
@@ -973,7 +1055,9 @@ export class FacilityWorld {
     const time = this.clock.elapsedTime;
     for (const [id, avatar] of this.avatars) {
       const player = this.latestPlayers.get(id);
-      if (player) avatar.update(player, now, time, this.frameDt, shouldRenderFirstPersonAvatar(id, localId));
+      if (!player) continue;
+      avatar.update(player, now, time, this.frameDt, shouldRenderFirstPersonAvatar(id, localId));
+      this.drip(player);
     }
   }
 

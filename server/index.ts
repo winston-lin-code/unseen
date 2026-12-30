@@ -57,6 +57,8 @@ interface Room {
   roundEndsAt: number;
   players: Map<string, PlayerState>;
   props: PropState[];
+  /** Bottles thrown and broken this round, and when each may come back. */
+  brokenGlass: { id: string; at: number }[];
   noises: NoiseState[];
   settings: RoomSnapshot['settings'];
   mapId: MapId;
@@ -192,13 +194,35 @@ function makeMachine(mapId: MapId): MachineState | undefined {
   return m && { id: m.id, label: m.label, phase: 'ready', until: 0 };
 }
 
+/** Bottles in the air after a throw (glass that was only dropped or knocked about survives). */
+const thrownGlass = new WeakSet<PropState>();
+/** A new bottle stands where the broken one started, once this long has passed and nobody is close enough to see it appear. */
+const GLASS_RETURNS_MS = 30_000;
+const GLASS_RETURN_CLEAR = 9;
+function shatterProp(room: Room, prop: PropState, velocity: Vec3, now: number) {
+  room.props = room.props.filter(p => p !== prop);
+  room.brokenGlass.push({ id: prop.id, at: now + GLASS_RETURNS_MS });
+  broadcast(room, { type:'event', kind:'shatter', text:'', position:{ ...prop.position }, velocity });
+}
+function returnGlass(room: Room, now: number) {
+  if (!room.brokenGlass.length) return;
+  const fresh = makeProps(room.mapId);
+  room.brokenGlass = room.brokenGlass.filter(({ id, at }) => {
+    const prop = fresh.find(p => p.id === id);
+    if (!prop) return false;
+    if (now < at || [...room.players.values()].some(p => p.alive && distance(p.position, prop.position) < GLASS_RETURN_CLEAR)) return true;
+    room.props.push(prop);
+    return false;
+  });
+}
+
 function makeProps(mapId: MapId = DEFAULT_MAP_ID): PropState[] {
   return propLayout(mapId).map(({ x, y, z, kind }, i) => ({ id:`prop-${i+1}`, kind, position:{x,y,z}, rotation:i*0.71, velocity:{x:0,y:0,z:0} }));
 }
 
 const HUNT_ROUND_MS = 900000;
 function newRoom(code: string, hostId: string): Room {
-  return { code, hostId, mode:'hunt', mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), noises:[], settings:{roundLength:HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
+  return { code, hostId, mode:'hunt', mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), brokenGlass:[], noises:[], settings:{roundLength:HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
     roundLengthCustom:false, history:new Map(), shotSeq:0, fallen:0, fearSentAt:0 };
 }
 
@@ -271,7 +295,7 @@ function resetRoom(room: Room, mapId = room.mapId): boolean {
     initFeatures(player, room.mode);
     resetVerticalState(player.id);
   }
-  room.props = makeProps(room.mapId); room.noises=[];
+  room.props = makeProps(room.mapId); room.brokenGlass=[]; room.noises=[];
   const entityStart = plan.find(({ player }) => player.role === 'entity')?.spawn.position;
   room.wards = makeWards(room.mapId, entityStart, room.mode); room.blackouts=[]; room.lanterns=[]; room.machine = makeMachine(room.mapId);
   room.objective = { bindingHour: false }; room.roundStartedAt = 0;
@@ -769,12 +793,13 @@ function updateFear(room: Room, now: number, dt: number) {
 }
 
 /** Damage a living human; at 0 they go down (Echo in Hunt, revivable soldier in Purge). Returns true if downed. */
-function damageHuman(room: Room, target: PlayerState, damage: number, now: number): boolean {
+/** Tells the room either way, so everyone near hears and sees it land. */
+function damageHuman(room: Room, target: PlayerState, damage: number, now: number, by: PlayerState, text=''): boolean {
   target.health=Math.max(0,target.health-damage);
   target.channel=undefined;
   noteShock(extraFor(target.id).fear,0.7);
   dropLantern(room,target,now);
-  if (target.health>0) return false;
+  if (target.health>0) { broadcast(room,{type:'event',kind:'hit',text,playerId:target.id,by:by.id,damage}); return false; }
   target.alive=false;
   target.downedAt=now;
   for (const other of room.players.values()) if (other.role==='human' && other.alive) noteShock(extraFor(other.id).fear,0.35);
@@ -784,7 +809,7 @@ function damageHuman(room: Room, target: PlayerState, damage: number, now: numbe
   if (target.weapon) target.weapon.reloadUntil=undefined;
   releaseCarriedProp(room,target);
   if (room.mode==='sandbox') recoveryAt.set(target,now+SANDBOX_RECOVERY_MS);
-  broadcast(room,{type:'event',kind:'incapacitated',text:`${target.name} was taken by the Unseen`,playerId:target.id});
+  broadcast(room,{type:'event',kind:'incapacitated',text:by.role==='entity'?`${target.name} was taken by the Unseen`:`${target.name} was shot down by ${by.name}`,playerId:target.id,by:by.id,damage});
   room.reel?.moment(now,'down',`${target.name} went down`,target.position,target.id);
   return true;
 }
@@ -863,7 +888,7 @@ function stepPounce(room: Room, entity: PlayerState, now: number) {
     const text=`The Unseen pounced on ${victim.name}`;
     broadcast(room,{type:'event',kind:'pounce',text,playerId:entity.id,targetId:victim.id,position:{...victim.position}});
     room.reel?.moment(now,'pounce',text,victim.position,victim.id);
-    if (!damageHuman(room,victim,POUNCE_DAMAGE,now)) { victim.knockedUntil=now+POUNCE_KNOCKDOWN_MS; victim.crouching=false; }
+    if (!damageHuman(room,victim,POUNCE_DAMAGE,now,entity)) { victim.knockedUntil=now+POUNCE_KNOCKDOWN_MS; victim.crouching=false; }
     return;
   }
   if (k>=1) endPounce(entity);
@@ -987,7 +1012,7 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
   if (existing) { existing.position={x:shooter.position.x,y:0,z:shooter.position.z}; existing.expiresAt=now+GUNFIRE_REVEAL_MS; }
   else room.noises.push({id:`n-${now}-${++noiseSeq}`,position:{x:shooter.position.x,y:0,z:shooter.position.z},kind:'gunfire',expiresAt:now+GUNFIRE_REVEAL_MS,sourceId:shooter.id});
   shooter.markedUntil=Math.max(shooter.markedUntil,now+GUNFIRE_REVEAL_MS);
-  for (const [id,damage] of friendly) { const mate=room.players.get(id); if (mate?.alive && !damageHuman(room,mate,damage,now)) broadcast(room,{type:'event',kind:'hit',text:`${mate.name} was hit by ${shooter.name}`,playerId:mate.id}); }
+  for (const [id,damage] of friendly) { const mate=room.players.get(id); if (mate?.alive) damageHuman(room,mate,damage,now,shooter,`${mate.name} was hit by ${shooter.name}`); }
   if (entity && entityDamage>0 && entity.alive) {
     entity.health=Math.max(0,entity.health-entityDamage);
     if (entity.health<=0) {
@@ -1195,7 +1220,7 @@ wss.on('connection', (ws, req) => {
       const tryGrab=()=>{
         if (player.lantern) return;
         const prop=room!.props.find(p=>p.carrierId===undefined && distance(player.position,p.position)<2.1);
-        if (prop && !carrying) { prop.carrierId=player.id; player.carrying=prop.id; prop.velocity={x:0,y:0,z:0}; player.channel=undefined; }
+        if (prop && !carrying) { thrownGlass.delete(prop); prop.carrierId=player.id; player.carrying=prop.id; prop.velocity={x:0,y:0,z:0}; player.channel=undefined; }
       };
       if (msg.action==='grab') tryGrab();
       if (msg.action==='use') {
@@ -1210,6 +1235,7 @@ wss.on('connection', (ws, req) => {
         carrying.carrierId=undefined; player.carrying=undefined;
         const force=player.role==='entity'?10:7;
         carrying.velocity=throwVelocity(player.rotation,force);
+        if (carrying.kind==='bottle') thrownGlass.add(carrying);
         broadcast(room,{type:'event',kind:'propMove',text:`${player.name} sent ${carrying.kind} flying`});
       }
     }
@@ -1275,10 +1301,7 @@ wss.on('connection', (ws, req) => {
             const hungry=(player.hunger??0)>=1;
             const ambush=ambushReady(extra.ambush,now);
             const damage=attackDamage(hungry,ambush);
-            for(const target of targets) {
-              if (!damageHuman(room,target,damage,now))
-                broadcast(room,{type:'event',kind:'hit',text:`${target.name} was struck${hungry?' by a starving lunge':ambush?' from ambush':''}`,playerId:target.id});
-            }
+            for(const target of targets) damageHuman(room,target,damage,now,player,`${target.name} was struck${hungry?' by a starving lunge':ambush?' from ambush':''}`);
             if (hungry) { player.hunger=0; extra.burstUntil=now+HUNGER_BURST_MS; }
             if (ambush) consumeAmbush(extra.ambush,now);
           }
@@ -1366,8 +1389,10 @@ setInterval(() => {
         continue;
       }
       prop.carrierId = undefined;
-      stepFreeProp(prop, map, propDt);
+      const velocity = { ...prop.velocity };
+      if (stepFreeProp(prop, map, propDt) && thrownGlass.delete(prop)) shatterProp(room, prop, velocity, now);
     }
+    returnGlass(room, now);
     room.noises=room.noises.filter(n=>n.expiresAt>now);
     if (room.phase === 'playing') updateFeatures(room, now, featureDt);
     if (room.phase === 'playing') updateWave3(room, now);

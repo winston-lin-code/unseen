@@ -169,12 +169,16 @@ export type ServerMessage =
   | { type: 'welcome'; id: string }
   | { type: 'snapshot'; snapshot: RoomSnapshot }
   | { type: 'chat'; id: string; name: string; text: string }
-  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
+  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'|'shatter'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
       /** 'shot': shooter, muzzle and impact points, whether the Unseen was hit (and damage). */
       shot?: { by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number };
       /** 'scan' (scanner tool): private to the scanner's owner. */
       band?: ScanBand;
       targetId?: string;
+      /** 'hit' / 'incapacitated': who dealt it and how much (`playerId` is who was hurt). */
+      by?: string; damage?: number;
+      /** 'shatter': a thrown bottle burst at `position`, travelling like this. */
+      velocity?: Vec3;
       /** 'roundEnd': who was the most frightened. */
       rattled?: { id: string; name: string; peak: number } }
   /** Private, twice a second while it changes. Humans get their own fear, the Unseen every frightened human. */

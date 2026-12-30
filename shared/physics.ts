@@ -83,10 +83,12 @@ export function carriedPropOffset(yaw: number, distance = 1.2): { x: number; z: 
 }
 
 /** Server-owned free flight. Horizontal walls remain solid at every height. */
-export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number): void {
-  if (prop.carrierId || !Number.isFinite(dtSeconds) || dtSeconds <= 0) return;
+/** Returns what it ran into first this step, if anything. */
+export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number): 'wall' | 'floor' | undefined {
+  let met: 'wall' | 'floor' | undefined;
+  if (prop.carrierId || !Number.isFinite(dtSeconds) || dtSeconds <= 0) return undefined;
   const { position, velocity } = prop;
-  if (position.y === groundAt(map, position.x, position.z) && velocity.y === 0 && velocity.x === 0 && velocity.z === 0) return;
+  if (position.y === groundAt(map, position.x, position.z) && velocity.y === 0 && velocity.x === 0 && velocity.z === 0) return undefined;
 
   // Keep wall checks at most 50 ms apart, even after a delayed server tick.
   const elapsed = Math.min(dtSeconds, 0.1);
@@ -100,6 +102,7 @@ export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number
       position.x = x;
       position.z = z;
     } else {
+      met ??= 'wall';
       velocity.x *= -0.35;
       velocity.z *= -0.35;
     }
@@ -114,7 +117,8 @@ export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number
     if (position.y <= ground) {
       position.y = ground;
       velocity.x = velocity.y = velocity.z = 0;
-      return;
+      return met ?? 'floor';
     }
   }
+  return met;
 }

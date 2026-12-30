@@ -649,6 +649,62 @@ export class TextureLibrary {
     });
   }
 
+  /** Blood on a floor: one uneven pool with drops thrown out around it. Dark, and darker where it is deep. */
+  bloodSplash() {
+    return this.special('bloodSplash', () => {
+      const size = 256, [element, ctx] = canvas(size), rand = seeded(6161);
+      ctx.translate(size / 2, size / 2);
+      const pool = (radius: number, colour: string) => {
+        ctx.beginPath();
+        for (let i = 0; i <= 72; i++) {
+          const a = i / 72 * Math.PI * 2;
+          const r = radius * (1 + 0.13 * Math.sin(a * 3 + 1.1) + 0.09 * Math.sin(a * 5 + 4) + 0.05 * Math.sin(a * 11 + 2));
+          ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r);
+        }
+        ctx.fillStyle = colour; ctx.fill();
+      };
+      pool(62, 'rgba(92,8,8,.8)'); pool(58, 'rgba(74,5,6,.92)'); pool(40, 'rgba(50,3,4,.75)');
+      for (let i = 0; i < 46; i++) {
+        const a = rand() * Math.PI * 2, d = 62 + rand() ** 1.7 * 58, r = (1 + rand() * 5.5) * (1.25 - d / 160);
+        ctx.save();
+        ctx.rotate(a); ctx.translate(d, 0); ctx.scale(1 + rand() * 1.6, 1);
+        ctx.fillStyle = `rgba(${74 + rand() * 20 | 0},6,7,${0.75 + rand() * 0.2})`;
+        ctx.beginPath(); ctx.arc(0, 0, Math.max(0.8, r), 0, Math.PI * 2); ctx.fill();
+        ctx.restore();
+      }
+      return this.stainTexture(element);
+    });
+  }
+
+  /** Blood on a wall: a burst of drops high up, the heavy ones running down. */
+  bloodRuns() {
+    return this.special('bloodRuns', () => {
+      const size = 256, [element, ctx] = canvas(size), rand = seeded(8088);
+      for (let i = 0; i < 90; i++) {
+        const a = rand() * Math.PI * 2, d = rand() ** 1.5 * 78, r = 1 + rand() * (d < 30 ? 13 : 5);
+        ctx.fillStyle = `rgba(${66 + rand() * 26 | 0},6,7,${0.7 + rand() * 0.25})`;
+        ctx.beginPath(); ctx.ellipse(128 + Math.cos(a) * d * 1.1, 88 + Math.sin(a) * d * 0.85, r, r * (0.8 + rand() * 0.6), a, 0, Math.PI * 2); ctx.fill();
+      }
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 9; i++) {
+        const x = 128 + (rand() - 0.5) * 92, y = 84 + rand() * 22, l = 30 + rand() ** 1.5 * 105, w = 2 + rand() * 3;
+        const g = ctx.createLinearGradient(0, y, 0, y + l);
+        g.addColorStop(0, 'rgba(78,6,7,.9)'); g.addColorStop(1, 'rgba(60,4,5,.55)');
+        ctx.strokeStyle = g; ctx.lineWidth = w;
+        ctx.beginPath(); ctx.moveTo(x, y); ctx.quadraticCurveTo(x + (rand() - 0.5) * 5, y + l / 2, x + (rand() - 0.5) * 4, y + l); ctx.stroke();
+        ctx.fillStyle = 'rgba(64,4,5,.85)'; ctx.beginPath(); ctx.arc(x, y + l, w * 0.85, 0, Math.PI * 2); ctx.fill();
+      }
+      return this.stainTexture(element);
+    });
+  }
+
+  private stainTexture(element: HTMLCanvasElement) {
+    const texture = new THREE.CanvasTexture(element);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    texture.anisotropy = 4;
+    return texture;
+  }
+
   /** Aged mirror glass: dark silvering with foxing spots and a tarnished, flaking edge. */
   agedGlass() {
     return this.special('agedGlass', () => {
