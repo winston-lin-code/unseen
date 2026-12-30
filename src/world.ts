@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import type { BlackoutState, MapId, NoiseState, PlayerState, PropState, RoomSnapshot, WardState } from '../shared/protocol';
 import { GlassShards } from './visual/shatter';
 import { getMap } from '../shared/maps/registry';
-import { calculateRenderPixelRatio, shouldReplaceCachedKind } from './clientVisuals';
+import { shouldReplaceCachedKind } from './clientVisuals';
 import { type Avatar, createAvatar, type AvatarContext } from './visual/avatars';
 import { BeamDust, EffectsSystem, type EffectKind, type NoiseVisual, NoiseVisuals } from './visual/effects';
 import { Atmosphere, installGroundMist, type PlaceEvent } from './visual/atmosphere';
@@ -13,6 +13,7 @@ import { CombatEffects } from './visual/combat';
 import { MirrorVisuals } from './visual/mirrors';
 import { PolaroidRenderer } from './visual/polaroid';
 import { SoundSight } from './visual/soundSight';
+import { MimicMarker } from './visual/mimicMarker';
 import { Viewmodel } from './visual/viewmodel';
 import { groundAt } from '../shared/maps/mapRules';
 import { MachineView } from './visual/machine';
@@ -24,9 +25,12 @@ import { blackoutStrengthAt, ObjectiveVisuals } from './visual/objectives';
 import { createLanternModel, veilOf } from './visual/avatars';
 import { PostFX } from './visual/postfx';
 import { PropVisuals } from './visual/props';
-import { FrameTimeMonitor, lowerQuality, QUALITY_PROFILES, type QualityLevel, qualityPixelRatio } from './visual/quality';
+import { lowerQuality, QUALITY_PROFILES, type QualityLevel, qualityPixelRatio, ResolutionScaler } from './visual/quality';
+import { LightRig } from './visual/lightRig';
+import { createWarmStage, drawEverythingOnce } from './visual/warmStage';
 import { TextureLibrary } from './visual/textures';
 import { installToneMapping } from './visual/toneMap';
+import { installShaderTuning } from './visual/shaderTuning';
 
 export type { QualityLevel } from './visual/quality';
 export type VisualEffectKind = EffectKind;
@@ -72,6 +76,8 @@ const STANDING_EYE = 1.65;
 const CROUCHED_EYE = 1.05;
 /** Real point lights given to map practicals; the rest are emissive fixtures + halos only. */
 const MAP_POINT_LIGHTS = 5;
+/** Longest the picture waits for shaders (ms); after that they compile as they are met. */
+const WARM_LIMIT_MS = 6000;
 /**
  * Lower decay than physical light: 1.6x wider rooms need the beam to carry (over 2x brighter at 15 m)
  * without blowing out the wall in front of your nose.
@@ -120,7 +126,8 @@ export function wardRegionInfluence(distance: number, region: number): number {
 export class FacilityWorld {
   scene = new THREE.Scene();
   camera = new THREE.PerspectiveCamera(BASE_FOV, innerWidth / innerHeight, 0.05, 260);
-  renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
+  /** The canvas only ever receives the finished picture (PostFX): smoothing and depth live in its own target. */
+  renderer = new THREE.WebGLRenderer({ antialias: false, depth: false, powerPreference: 'high-performance' });
   /** Player id -> avatar root group (kept public for callers that inspect avatars). */
   playerMeshes = new Map<string, THREE.Group>();
   propMeshes = new Map<string, THREE.Object3D>();
@@ -163,10 +170,15 @@ export class FacilityWorld {
 
   private quality: QualityLevel = 'medium';
   private autoQuality = true;
-  private readonly monitor = new FrameTimeMonitor();
-  private renderScale = 1;
+  private readonly scaler = new ResolutionScaler();
+  private readonly rig = new LightRig();
+  /** Shaders to compile before the next picture (new map, new shadow type). */
+  private warmDue = true;
+  private warmingSince = 0;
+  private warmStage?: THREE.Group;
+  /** The previous map, kept until the new one is compiled: they share most shaders. */
+  private readonly retired: THREE.Group[] = [];
   private currentDevicePixelRatio = 0;
-  private currentPixelRatio = 0;
 
   private lastFrameAt = 0;
   private frameDt = 1 / 60;
@@ -219,6 +231,7 @@ export class FacilityWorld {
   private readonly drips = new Map<string, { x: number; z: number }>();
   private readonly handsState: HandsState = { mode: 'none', light: 0, focus: 0, cling: false };
   private readonly soundSight: SoundSight;
+  private readonly mimicMarker: MimicMarker;
   private readonly mirrors: MirrorVisuals;
   private readonly machine: MachineView;
   private nearWall = 1;
@@ -249,9 +262,12 @@ export class FacilityWorld {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     installToneMapping();
     installGroundMist();
+    installShaderTuning();
     this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.transmissionResolutionScale = 0.5;
-    this.renderer.shadowMap.enabled = false;
+    this.renderer.shadowMap.enabled = true;
+    // Redrawn only while the torch is lit.
+    this.renderer.shadowMap.autoUpdate = false;
     container.appendChild(this.renderer.domElement);
 
     this.camera.position.set(0, STANDING_EYE, 16);
@@ -291,6 +307,8 @@ export class FacilityWorld {
     this.camera.add(this.hands.root);
     this.soundSight = new SoundSight(this.textures);
     this.scene.add(this.soundSight.root);
+    this.mimicMarker = new MimicMarker(this.textures);
+    this.scene.add(this.mimicMarker.root);
     this.mirrors = new MirrorVisuals(this.textures);
     this.machine = new MachineView(this.textures);
     this.scene.add(this.machine.group);
@@ -304,14 +322,17 @@ export class FacilityWorld {
     this.grabRing.visible = false;
     this.grabRing.renderOrder = 3;
     this.scene.add(this.grabRing);
+    this.scene.add(this.rig.group);
+    this.rig.adopt(this.scene);
+    this.scene.onBeforeRender = (_renderer, _scene, camera) => this.rig.pack(camera);
 
     this.loadMap(this.activeMapId);
     this.applyQuality(this.quality);
     addEventListener('resize', () => {
       this.camera.aspect = innerWidth / innerHeight;
       this.camera.updateProjectionMatrix();
-      this.syncRendererSize(true);
-      this.monitor.reset();
+      this.syncRendererSize();
+      this.scaler.reset();
     });
   }
 
@@ -331,71 +352,101 @@ export class FacilityWorld {
   /** Auto-downgrade on sustained slow frames is on by default. */
   setAutoQuality(enabled: boolean) {
     this.autoQuality = enabled;
-    this.monitor.reset();
+    this.scaler.reset();
   }
 
   private applyQuality(level: QualityLevel) {
     const profile = QUALITY_PROFILES[level];
-    const previous = QUALITY_PROFILES[this.quality];
     this.quality = level;
-    const shadows = profile.shadowMapSize > 0;
-    this.renderer.shadowMap.enabled = shadows;
-    this.renderer.shadowMap.type = profile.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
-    this.flashlight.castShadow = shadows;
-    if (shadows && this.flashlight.shadow.mapSize.x !== profile.shadowMapSize) {
+    const type = profile.softShadows ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
+    // Only the shadow type is part of the shaders; everything else changes without compiling.
+    const recompile = this.renderer.shadowMap.type !== type;
+    this.renderer.shadowMap.type = type;
+    this.flashlight.castShadow = true;
+    if (this.flashlight.shadow.mapSize.x !== profile.shadowMapSize) {
       this.flashlight.shadow.mapSize.set(profile.shadowMapSize, profile.shadowMapSize);
       this.flashlight.shadow.map?.dispose();
       this.flashlight.shadow.map = null;
     }
     this.dust.setCount(profile.dustMotes);
-    this.atmosphere.setRich(profile.postProcessing);
+    this.atmosphere.setRich(profile.mist);
     this.post.configure(profile);
-    if (previous.refraction !== profile.refraction || this.avatarContext.refraction !== profile.refraction) {
+    if (this.avatarContext.refraction !== profile.refraction) {
       this.avatarContext.refraction = profile.refraction;
       this.rebuildAvatars();
     }
-    // Shadow type/enable changes alter shader programs.
-    this.scene.traverse((object) => {
-      const material = (object as THREE.Mesh).material;
-      if (!material) return;
-      for (const m of Array.isArray(material) ? material : [material]) m.needsUpdate = true;
-    });
-    this.syncRendererSize(true);
-    this.monitor.reset();
+    if (recompile) {
+      this.scene.traverse((object) => {
+        const material = (object as THREE.Mesh).material;
+        if (!material) return;
+        for (const m of Array.isArray(material) ? material : [material]) m.needsUpdate = true;
+      });
+      this.warmDue = true;
+    }
+    this.scaler.restart();
+    this.syncRendererSize();
   }
 
-  private syncRendererSize(force = false) {
-    const deviceRatio = window.devicePixelRatio || 1;
-    const pixelRatio = qualityPixelRatio(this.quality, calculateRenderPixelRatio(deviceRatio, this.renderScale));
-    if (!force && Math.abs(deviceRatio - this.currentDevicePixelRatio) < 0.01 && Math.abs(pixelRatio - this.currentPixelRatio) < 0.01) return;
-    this.currentDevicePixelRatio = deviceRatio;
-    this.currentPixelRatio = pixelRatio;
+  /** Sizes the canvas to the screen and the picture inside it to the current render scale. */
+  private syncRendererSize() {
+    this.currentDevicePixelRatio = window.devicePixelRatio || 1;
+    const pixelRatio = qualityPixelRatio(this.quality, this.currentDevicePixelRatio, innerWidth, innerHeight);
     this.renderer.setPixelRatio(pixelRatio);
     this.renderer.setSize(innerWidth, innerHeight);
-    this.post.setSize(innerWidth, innerHeight, pixelRatio);
-    const bufferHeight = innerHeight * pixelRatio;
+    this.applyScale();
+  }
+
+  /** The render scale touches the scene's own target only, never the canvas. */
+  private applyScale() {
+    const pixelRatio = this.renderer.getPixelRatio();
+    this.post.setSize(innerWidth, innerHeight, pixelRatio, this.scaler.scale);
+    const bufferHeight = innerHeight * pixelRatio * this.scaler.scale;
     this.effects.setPixelScale(bufferHeight);
     this.combat.setPixelScale(bufferHeight);
     this.dust.material.uniforms.uScale.value = bufferHeight * 0.5;
     this.atmosphere.setPixelScale(bufferHeight);
   }
 
-  private handleFrameVerdict(now: number) {
-    const verdict = this.monitor.sample(now);
-    if (!verdict) return;
-    if (verdict === 'degrade') {
-      if (!this.autoQuality) return;
-      if (this.quality !== 'low') {
-        this.applyQuality(lowerQuality(this.quality));
-      } else if (this.renderScale > 0.7) {
-        this.renderScale = Math.max(0.7, this.renderScale - 0.1);
-        this.syncRendererSize(true);
-      }
-    } else if (verdict === 'improve' && this.renderScale < 1) {
-      // Only the adaptive scale recovers automatically; quality never auto-upgrades (no oscillation).
-      this.renderScale = Math.min(1, this.renderScale + 0.05);
-      this.syncRendererSize(true);
+  /** Keeps the pace: render scale first, a lower level only when the smallest scale is still too slow. */
+  private keepPace(now: number) {
+    if (!this.autoQuality) return;
+    const step = this.scaler.frame(now);
+    if (!step) return;
+    if (step.lowerLevel) {
+      // Quality never climbs back by itself (no oscillation); the scale does.
+      if (this.quality !== 'low') this.applyQuality(lowerQuality(this.quality));
+      return;
     }
+    this.applyScale();
+  }
+
+  /**
+   * Compiles every shader the scene can need, the hidden and the not yet met included, without blocking:
+   * the driver works on them side by side while the last picture stays up (in the lobby nobody sees it).
+   */
+  private warmUp(now: number): boolean {
+    if (this.warmDue) {
+      this.warmDue = false;
+      this.warmingSince = now;
+      if (!this.warmStage) {
+        this.warmStage = createWarmStage(this.textures, this.propVisuals, this.camera.position);
+        this.scene.add(this.warmStage);
+        this.rig.adopt(this.warmStage);
+        this.rig.release(this.warmStage);
+      }
+      this.renderer.setRenderTarget(this.post.target);
+      this.renderer.compile(this.scene, this.camera);
+      this.renderer.setRenderTarget(null);
+      return true;
+    }
+    if (!this.warmingSince) return false;
+    const ready = (this.renderer.info.programs ?? []).every((program) => (program as unknown as { isReady(): boolean }).isReady());
+    if (!ready && now - this.warmingSince < WARM_LIMIT_MS) return true;
+    this.warmingSince = 0;
+    drawEverythingOnce(this.renderer, this.scene, this.camera);
+    for (const group of this.retired.splice(0)) disposeMapVisuals(group);
+    this.scaler.reset();
+    return false;
   }
 
   // ---------------------------------------------------------------------------------------------
@@ -412,11 +463,13 @@ export class FacilityWorld {
   }
 
   private loadMap(mapId: MapId) {
-    if (this.built) disposeMapVisuals(this.built.group);
+    if (this.built) { this.rig.release(this.built.group); this.built.group.removeFromParent(); this.retired.push(this.built.group); }
+    this.warmDue = true;
     const map = getMap(mapId);
     const built = buildMapVisuals(map, this.textures, MAP_POINT_LIGHTS);
     this.built = built;
     this.scene.add(built.group);
+    this.rig.adopt(built.group);
     this.atmosphere.setTheme(built.theme, built.mood.fogColor);
     this.skyMaterial = (built.group.getObjectByName('sky') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | undefined)?.material;
     this.activeMap = map;
@@ -787,6 +840,9 @@ export class FacilityWorld {
   /** The walkie-talkie: in hand while the key is held, its lamp lit while it is really sending. */
   setRadio(state: 'held' | 'live' | undefined) { this.handsState.radio = state; }
 
+  /** Where the Unseen's stolen voice is coming from (nothing for anyone else). */
+  setMimicMarker(position: Vec3Like | undefined, level = 0) { this.mimicMarker.set(position, level); }
+
   /** The local player's hands act out an ability the moment the key is pressed. */
   playGesture(gesture: HandGesture) { this.hands.play(gesture); }
 
@@ -849,6 +905,7 @@ export class FacilityWorld {
     this.combat.update(dt, performance.now());
     this.shards.update(dt);
     this.soundSight.update(dt, now);
+    this.mimicMarker.update(dt);
 
     // Mirrors show only the Unseen.
     let entityShown = false;
@@ -1266,22 +1323,23 @@ export class FacilityWorld {
 
   render() {
     if (document.visibilityState !== 'visible') {
-      this.monitor.reset();
+      this.scaler.reset();
       this.lastFrameAt = 0;
       return;
     }
     // Keep drawing while another window has focus (voice chat, second monitor), but don't let
     // background throttling drive the automatic quality downgrade.
-    if (!document.hasFocus()) this.monitor.reset();
+    if (!document.hasFocus()) this.scaler.reset();
     const frameTime = performance.now();
     this.frameDt = this.lastFrameAt ? Math.min(0.1, Math.max(0, (frameTime - this.lastFrameAt) / 1000)) : 1 / 60;
     this.lastFrameAt = frameTime;
     this.frameIndex++;
     if (Math.abs((window.devicePixelRatio || 1) - this.currentDevicePixelRatio) > 0.01) {
-      this.syncRendererSize(true);
-      this.monitor.reset();
+      this.syncRendererSize();
+      this.scaler.reset();
     }
-    this.handleFrameVerdict(frameTime);
+    // The browser's own frame time: free of the jitter of when this code gets to run.
+    this.keepPace(Number(document.timeline?.currentTime) || frameTime);
 
     const dt = this.frameDt;
     const time = this.clock.getElapsedTime();
@@ -1328,17 +1386,16 @@ export class FacilityWorld {
       this.grabRing.material.opacity = 0.32 + Math.sin(time * 4.2) * 0.14;
     }
 
-    if (this.post.enabled) {
-      const u = this.post.uniforms;
-      u.uTime.value = time;
-      u.uPulse.value = this.effects.pulse;
-      u.uDesaturate.value = Math.min(1, this.effects.desaturate * 0.85 + (local && !local.alive && !echo ? 0.55 : 0));
-      u.uEcho.value = this.echoVision;
-      u.uEntityVision.value = this.entityVision;
-      u.uDamage.value = this.effects.screenDamage * 0.6;
-      this.post.render(dt);
-    } else {
-      this.renderer.render(this.scene, this.camera);
-    }
+    const u = this.post.uniforms;
+    u.uTime.value = time;
+    u.uPulse.value = this.effects.pulse;
+    u.uDesaturate.value = Math.min(1, this.effects.desaturate * 0.85 + (local && !local.alive && !echo ? 0.55 : 0));
+    u.uEcho.value = this.echoVision;
+    u.uFaded.value = local && !local.alive && local.role === 'human' ? 0.8 : 0;
+    u.uEntityVision.value = this.entityVision;
+    u.uDamage.value = this.effects.screenDamage * 0.6;
+    if (this.warmUp(frameTime)) return;
+    this.renderer.shadowMap.needsUpdate = this.flashlight.intensity > 0.01;
+    this.post.render(dt);
   }
 }

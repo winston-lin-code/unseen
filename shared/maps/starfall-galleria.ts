@@ -10,14 +10,14 @@ import type { GrayboxMap } from './types.js';
  *  z=-7.5 |---------- z=-5 ------------+------------- NORTH ARCADE ----------+--------------|
  *         |  WEST WING (escalator)  [chemist]  SANTA'S GROTTO  [pet shop]    | FOOD COURT |K|
  *  z=6    |-------------------------+-------------- SOUTH ARCADE ------------+------------|I|
- *         |  ORPHEUM screen one     | cinema  | main doors  |  COMET LANES bowling  | pin  |
+ *         |  RIALTO screen one      | cinema  | main doors  |  COMET LANES bowling  | pin  |
  *  z=21   |  (seat rows)            | lobby   | (chained)   |                       | room |
  *
  * Loops: the arcade rings the grotto, the service corridor runs behind every north shop, and the
  * kitchens and pin room link the food court, the photo lab and the bowling alley at the back.
  *
  * Heights: the grotto stage in the atrium, a balcony up the dead escalators in the west wing, the food
- * court terrace and the raked seats of the Orpheum. Each looks over something worth watching.
+ * court terrace and the raked seats of the Rialto. Each looks over something worth watching.
  */
 const H = 5;
 const PLASTER: WallStyle = { color: 0x8d8178, material: 'plaster', height: H };
@@ -25,7 +25,7 @@ const BACK: WallStyle = { color: 0x5c6260, material: 'concrete', height: H };
 const DARK: WallStyle = { color: 0x4a3038, material: 'plaster', height: H };
 const RAIL: WallStyle = { color: 0x7d5a8c, material: 'metal', height: 1.05, thickness: 0.25, kind: 'cover' };
 
-/** Seat rows of the Orpheum climb away from the screen. */
+/** Seat rows of the Rialto climb away from the screen. */
 const RAKE = [-24.6, -22.2, -19.8, -17.6];
 const rakeAt = (x: number) => 1.5 * (x + 26.2) / 9.4;
 
@@ -85,7 +85,7 @@ const solids: Solid[] = [
   ...onto(0.8, ...[[19.6, -4.4], [22.4, -1.6], [19.8, 2.6], [22.4, 5.2]].map(([x, z], i) => block(`court-table-${i}`, 'cover', x, z, 1.5, 1.5, 0.8, 0xb0562e, 'wood')),
     block('court-sign-totem', 'landmark', 20.4, -1.2, 1.2, 1.2, 2.6, 0x9a3c50, 'wood')),
   block('kitchen-fryer', 'cover', 27.6, -1.6, 1.4, 2.6, 1.1, 0x8a8f90, 'metal'), block('kitchen-prep', 'cover', 26.4, 2.8, 1, 2.4, 1, 0x9aa0a0, 'metal'),
-  // --- Orpheum: seat rows with a centre aisle, facing the west wall.
+  // --- Rialto: seat rows with a centre aisle, facing the west wall.
   ...RAKE.flatMap((x, i) => [[10.4, 4], [17, 4.2]].flatMap(([z, d], j) => onto(rakeAt(x) - 0.1, block(`seats-${i}${j}`, 'cover', x, z, 0.9, d, 1.15, 0x6a1f2a, 'wood')))),
   block('popcorn-stand', 'cover', -9.2, 14.2, 3.4, 1.4, 1.2, 0xa03a30, 'wood'),
   block('main-planter', 'cover', -0.4, 13.8, 2.2, 2.2, 0.8, 0x7a5c50, 'brick'),
@@ -141,7 +141,7 @@ export const starfallGalleriaMap: GrayboxMap = {
   labels: [
     area('area-harlow', "Harlow's", -20, -5.2, 'south'), area('area-records', 'Records', -3.2, -10, 'west'), area('area-toys', 'Toys', 5.8, -9, 'west'),
     area('area-starcade', 'Starcade', 6.2, -9, 'east'), area('area-photo', 'Photo lab', 17.2, -9, 'east'), area('area-chemist', 'Chemist', -12.8, 2.4, 'east'),
-    area('area-pets', 'Pet shop', 6.2, 2.4, 'east'), area('area-kitchen', 'Kitchens', 25.2, 0.5, 'east'), area('area-orpheum', 'Orpheum', -28.8, 13.6, 'east'),
+    area('area-pets', 'Pet shop', 6.2, 2.4, 'east'), area('area-kitchen', 'Kitchens', 25.2, 0.5, 'east'), area('area-orpheum', 'Rialto', -28.8, 13.6, 'east'),
     area('area-lobby', 'Cinema lobby', -6.2, 12, 'west'), area('area-doors', 'Main doors', -3, 20.8, 'south'), area('area-lanes', 'Comet Lanes', 20, 8.7, 'north'), area('area-pins', 'Pin room', 28.8, 11, 'west'),
   ],
   signs: [
@@ -150,7 +150,7 @@ export const starfallGalleriaMap: GrayboxMap = {
     sign('sign-toys', "Tinker's Toys", 1.5, 4, -7.29, 'north', 4.4, 'neon', 0xffd23f),
     sign('sign-starcade', "STARCADE '84", 12, 4, -7.29, 'north', 5.6, 'neon', 0xff4fd8),
     sign('sign-photo', 'QuikPix 1 hr', 21.3, 4, -7.29, 'north', 3.8, 'neon', 0xffb03a),
-    sign('sign-orpheum', 'ORPHEUM', -10.6, 4.1, 8.29, 'south', 4.6, 'neon', 0xff4a4a),
+    sign('sign-orpheum', 'RIALTO', -10.6, 4.1, 8.29, 'south', 4.6, 'neon', 0xff4a4a),
     sign('sign-marquee', 'TONIGHT: IT NEVER LEFT', -10.6, 3.35, 8.29, 'south', 4.2, 'painted', 0xf2ead0),
     sign('sign-lanes', '* COMET LANES *', 12.6, 4, 8.29, 'south', 5.4, 'neon', 0x59f0b0),
     sign('sign-closed', 'MERRY XMAS! BACK 26 DEC', -0.5, 3.6, 20.7, 'south', 4.2, 'painted', 0xf2ead0),
@@ -183,7 +183,7 @@ export const starfallGalleriaMap: GrayboxMap = {
   wards: [
     { id: 'ward-records', label: 'Record Shop', position: { x: -8.2, y: 0, z: -8.5 } },
     { id: 'ward-starcade', label: 'Starcade', position: { x: 12, y: 0, z: -9 } },
-    { id: 'ward-orpheum', label: 'Orpheum Lobby', position: { x: -13, y: 0, z: 12.6 } },
+    { id: 'ward-orpheum', label: 'Rialto Lobby', position: { x: -13, y: 0, z: 12.6 } },
     { id: 'ward-food-court', label: 'Food Court', position: { x: 16, y: 0, z: 3 } },
     { id: 'ward-comet-lanes', label: 'Comet Lanes', position: { x: 11, y: 0, z: 18.6 } },
   ],

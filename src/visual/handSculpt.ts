@@ -87,7 +87,8 @@ export class Flesh {
     out.multiplyScalar(1 - 0.5 * Math.max(0, 1 - (second - first) / 0.0032) * (first < 0.002 ? 1 : 0));
   }
 
-  build(cell = 0.0034): THREE.BufferGeometry {
+  /** Meshes the hand a little at a time (0.1 to 0.4 s in all): whoever steps it decides when to pause. */
+  *steps(cell = 0.0034): Generator<void, THREE.BufferGeometry> {
     const all = [...this.palm, ...this.fingers.flat(), ...this.ridges, ...this.hard];
     const lo = [1, 1, 1], hi = [-1, -1, -1];
     for (const b of all) for (const [p, r] of [[[b.ax, b.ay, b.az], b.ra], [[b.bx, b.by, b.bz], b.rb]] as [number[], number][]) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i] - r); hi[i] = Math.max(hi[i], p[i] + r); }
@@ -97,6 +98,7 @@ export class Flesh {
     const whole: Bones = { palm: this.palm, fingers: this.fingers, ridges: this.ridges, hard: this.hard };
     const reach = cell * N * 0.87 + cell, blocks = new Map<number, Bones>(), bx = Math.ceil(nx / N), by = Math.ceil(ny / N), block = (i: number, j: number, k: number) => Math.floor(i / N) + bx * (Math.floor(j / N) + by * Math.floor(k / N));
     for (let k = 0; k < nz; k += N) for (let j = 0; j < ny; j += N) for (let i = 0; i < nx; i += N) {
+      if (i === 0) yield;
       const mx = o[0] + (i + N / 2) * cell, my = o[1] + (j + N / 2) * cell, mz = o[2] + (k + N / 2) * cell;
       const bones = this.near(mx, my, mz, reach), mid = Flesh.at(bones, mx, my, mz), skip = Math.abs(mid) > reach + 0.006;
       if (!skip) blocks.set(block(i, j, k), bones);
@@ -106,6 +108,7 @@ export class Flesh {
     }
     const vertexAt = new Int32Array(nx * ny * nz).fill(-1), position: number[] = [], index: number[] = [], owner: Bones[] = [];
     for (let k = 0; k < nz - 1; k++) for (let j = 0; j < ny - 1; j++) for (let i = 0; i < nx - 1; i++) {
+      if (i === 0 && j === 0) yield;
       let inside = 0;
       for (let c = 0; c < 8; c++) if (field[id(i + CORNERS[c][0], j + CORNERS[c][1], k + CORNERS[c][2])] < 0) inside |= 1 << c;
       if (inside === 0 || inside === 255) continue;
@@ -124,6 +127,7 @@ export class Flesh {
       if (flip) index.push(a, c, b, a, d, c); else index.push(a, b, c, a, c, d);
     };
     for (let k = 1; k < nz - 1; k++) for (let j = 1; j < ny - 1; j++) for (let i = 1; i < nx - 1; i++) {
+      if (i === 1 && j === 1) yield;
       const here = field[id(i, j, k)] < 0, v = (a: number, b: number, c: number) => vertexAt[id(a, b, c)];
       if (here !== field[id(i + 1, j, k)] < 0) quad(v(i, j - 1, k - 1), v(i, j, k - 1), v(i, j, k), v(i, j - 1, k), !here);
       if (here !== field[id(i, j + 1, k)] < 0) quad(v(i - 1, j, k - 1), v(i - 1, j, k), v(i, j, k), v(i, j, k - 1), !here);
@@ -131,6 +135,7 @@ export class Flesh {
     }
     const count = position.length / 3, normal = new Float32Array(count * 3), color = new Float32Array(count * 3), c = new THREE.Color(), e = cell * 0.35;
     for (let i = 0; i < count; i++) {
+      if (i % 64 === 0) yield;
       const bones = owner[i];
       let x = position[i * 3], y = position[i * 3 + 1], z = position[i * 3 + 2];
       let gx = 0, gy = 0, gz = 0;

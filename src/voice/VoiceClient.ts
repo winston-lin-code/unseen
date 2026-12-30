@@ -13,7 +13,7 @@ import {
   DEFAULT_ICE_SERVERS, MIMIC_CLIP_MS, VOICE_LOS_INTERVAL_MS,
   horizontalDistance, isPolitePeer, isVoiceMessageType, mayCaptureVoice, mimicVoiceMix, proximityVoiceMix,
   radioReception, shouldSendVoice, voiceClass, voiceLineBlocked,
-  type ClientVoiceMessage, type RadioReception, type ServerVoiceMessage, type VoiceClass, type VoiceIceServer,
+  type ClientVoiceMessage, type RadioReception, type ServerVoiceMessage, type VoiceClass, type VoiceErrorCode, type VoiceIceServer,
   type VoiceMix, type VoicePlayerLike, type VoiceSignal, type VoiceSnapshotFields,
 } from '../../shared/voiceProtocol';
 import { StolenVoiceStore, type StolenVoiceInfo } from './clipStore';
@@ -46,8 +46,41 @@ export interface VoiceUiState {
   radioFlat: boolean;
   radioTransmitting: boolean;
   radioJammed: boolean;
+  /** Your own voice was picked up a moment ago. */
+  micSpeaking: boolean;
+  /** Not one non-zero sample for a long time: muted outside the game. */
+  micSilent: boolean;
+  /** The browser has not let audio start yet, so nothing goes out. */
+  micAsleep: boolean;
   lastError?: string;
 }
+
+export type MimicRefusalCode = Extract<VoiceErrorCode, `mimic-${string}` | 'not-allowed'>;
+/** News for the Unseen about its own stolen voices. */
+export type MimicEvent =
+  | { kind: 'stolen'; sourceId: string; name: string }
+  | { kind: 'start'; sourceId: string; name: string; onlyFor?: string }
+  /** `cut`: ended early (unveiled, or its owner left). */
+  | { kind: 'end'; sourceId: string; name: string; onlyFor?: string; cut: boolean }
+  | { kind: 'refused'; sourceId: string; code: MimicRefusalCode; targeted: boolean };
+export interface PlayingMimic { sourceId: string; name: string; startedAt: number; until: number; onlyFor?: string }
+/** Playing right now: where the server put it, and how loud it is this moment (0..1). */
+export interface LiveMimic extends PlayingMimic { position?: Vec3; level: number }
+
+/** Own-mic meter: about 30 readings a second. */
+const METER_MS = 33;
+/** The level at which other players' browsers count it as speech (CAPTURE_OPTS.threshold). */
+const SPEAKING_LEVEL = 0.3;
+const SPEAKING_HOLD_MS = 450;
+/** Real microphones hiss; this long without a single non-zero sample is a mute switch. */
+const MIC_SILENT_MS = 20_000;
+const MIC_SILENT_MUTED_MS = 1500;
+/** RMS to the 0..1 of the meters. */
+const meterLevel = (samples: Float32Array, from = 0, to = samples.length) => {
+  let sum = 0;
+  for (let i = from; i < to; i++) sum += samples[i] * samples[i];
+  return to > from ? Math.min(1, Math.sqrt(Math.sqrt(sum / (to - from)) * 6)) : 0;
+};
 
 const CAPTURE_OPTS = { threshold: 0.015, minSpeechMs: 700, hangoverMs: 450 };
 const SMOOTH = 0.08;
@@ -121,9 +154,15 @@ export class VoiceClient {
   private radioHeld = false;
   private radioFlat = false;
   private micLevel = 0;
+  private meterAt = 0;
+  private spokeAt = 0;
+  private zeroSince = 0;
+  private micSilent = false;
+  private readonly mimicListeners = new Set<(e: MimicEvent) => void>();
+  private playing?: PlayingMimic & { samples: Float32Array; rate: number };
   private radioSent = false;
   private selfWasTransmitting = false;
-  private mimicPending?: { slot: number; sourceId: string; at: number };
+  private mimicPending?: { slot: number; sourceId: string; at: number; targeted: boolean };
   private mimicSource?: AudioBufferSourceNode;
   private mimicPlayingUntil = 0;
   /** The playing mimic is meant for this player alone. */
@@ -178,8 +217,11 @@ export class VoiceClient {
       case 'voice-error':
         this.lastError = msg.text;
         if (msg.code === 'radio-empty' && this.radioHeld) { this.radioFlat = true; this.playSquelch(false, undefined, 0.2); }
-        if (msg.code.startsWith('mimic')) this.mimicPending = undefined;
-        if (msg.code === 'not-allowed' && this.mimicPending) this.mimicPending = undefined;
+        if (this.mimicPending && (msg.code.startsWith('mimic') || msg.code === 'not-allowed')) {
+          const { sourceId, targeted } = this.mimicPending;
+          this.mimicPending = undefined;
+          this.tell({ kind: 'refused', sourceId, targeted, code: msg.code as MimicRefusalCode });
+        }
         this.emit(true);
         break;
     }
@@ -206,6 +248,8 @@ export class VoiceClient {
     });
     if (local && voiceClass(local) !== 'human' && this.radioSent) this.setPushToTalkRadio(false);
     this.radioEdges();
+    // The server ended it early (unveiled, its owner left): stop here too.
+    if (this.playing && snapshot.serverTime > this.playing.startedAt && snapshot.serverTime < this.playing.until - 300 && !voice?.mimics.some(m => m.id === localId)) this.stopMimic(true);
     const now = Date.now();
     if (now - this.lastMixAt >= VOICE_LOS_INTERVAL_MS) { this.lastMixAt = now; this.recomputeMixes(); }
     this.applyPanning();
@@ -266,16 +310,21 @@ export class VoiceClient {
     this.send({ type: 'voice-nerve', level });
   }
 
-  /** Ten looks a second at our own mic while alive in a round; at most two small messages a second. */
+  /** Our own mic: the meter thirty times a second, nerves ten; at most two small messages a second. */
   private readNerves(now: number) {
     const local = this.localPlayer(), analyser = this.nerveAnalyser;
-    if (!analyser || this.micState !== 'on' || now - this.nerveFedAt < 100) return;
-    this.nerveFedAt = now;
+    if (!analyser || this.micState !== 'on' || now - this.meterAt < METER_MS) return;
+    const gap = now - this.meterAt;
+    this.meterAt = now;
     this.nerveFrame ??= new Float32Array(analyser.fftSize);
     analyser.getFloatTimeDomainData(this.nerveFrame);
-    let sum = 0;
-    for (const v of this.nerveFrame) sum += v * v;
-    this.micLevel = Math.min(1, Math.sqrt(Math.sqrt(sum / this.nerveFrame.length) * 6));
+    this.micLevel = meterLevel(this.nerveFrame);
+    if (this.micLevel >= SPEAKING_LEVEL) this.spokeAt = now;
+    // Only an unbroken run of readings from a running context says anything about a mute switch.
+    if (this.micLevel > 0 || gap > 1000 || analyser.context.state !== 'running') this.zeroSince = now;
+    this.micSilent = now - this.zeroSince > (this.micStream?.getAudioTracks()[0]?.muted ? MIC_SILENT_MUTED_MS : MIC_SILENT_MS);
+    if (now - this.nerveFedAt < 100) return;
+    this.nerveFedAt = now;
     const level = this.nerves.feed(this.nerveFrame, analyser.context.sampleRate);
     if (this.snapshot?.phase !== 'playing' || !local || voiceClass(local) !== 'human' || !local.alive) return;
     if (now - this.nerveSentAt >= 500) this.sendNerve(level < 0.05 ? 0 : Math.round(level * 20) / 20, now);
@@ -289,12 +338,21 @@ export class VoiceClient {
     if (!local || local.role !== 'entity' || !clip || !this.snapshot?.voice?.mimicEnabled) return false;
     if (clip.readyAt > now || this.mimicPlayingUntil > now || (this.mimicPending && Date.now() - this.mimicPending.at < 1500)) return false;
     const durationMs = Math.min(MIMIC_CLIP_MS, Math.round(clip.samples.length / clip.sampleRate * 1000));
-    this.mimicPending = { slot, sourceId: clip.sourceId, at: Date.now() };
+    this.mimicPending = { slot, sourceId: clip.sourceId, at: Date.now(), targeted: !!targetId };
     this.send({ type: 'voice-mimic', slot, sourceId: clip.sourceId, position: { x: targetPosition.x, y: targetPosition.y, z: targetPosition.z }, durationMs, ...(targetId ? { targetId } : {}) });
     return true;
   }
 
   getStolenVoices(): StolenVoiceInfo[] { return this.store.list(); }
+  /** The stolen voice we are speaking in right now. */
+  getMimic(): LiveMimic | undefined {
+    const p = this.playing;
+    if (!p) return undefined;
+    const at = Math.max(0, Math.floor((this.serverNow() - p.startedAt) / 1000 * p.rate));
+    const position = this.snapshot?.voice?.mimics.find(m => m.id === this.localId)?.position;
+    return { sourceId: p.sourceId, name: p.name, startedAt: p.startedAt, until: p.until, onlyFor: p.onlyFor, position, level: meterLevel(p.samples, Math.min(at, p.samples.length), Math.min(at + 2048, p.samples.length)) };
+  }
+  onMimic(cb: (e: MimicEvent) => void): () => void { this.mimicListeners.add(cb); return () => this.mimicListeners.delete(cb); }
   /** How loud the player's own microphone is right now, 0..1 (display only). */
   getMicLevel(): number { return this.micState === 'on' ? this.micLevel : 0; }
   getMicState(): MicState { return this.micState; }
@@ -302,6 +360,8 @@ export class VoiceClient {
     const self = this.snapshot?.voice?.radio.find(r => r.id === this.localId);
     return {
       micState: this.micState,
+      micSpeaking: this.micState === 'on' && Date.now() - this.spokeAt < SPEAKING_HOLD_MS, micSilent: this.micState === 'on' && this.micSilent,
+      micAsleep: this.micState === 'on' && this.graph?.ctx.state !== 'running',
       radioHeld: this.radioHeld, radioFlat: this.radioFlat, radioBattery: self?.battery ?? 1, radioTransmitting: !!self?.transmitting, radioJammed: !!self?.jammed, lastError: this.lastError,
     };
   }
@@ -312,7 +372,7 @@ export class VoiceClient {
     this.closeAllPeers();
     this.store.purgeAll('room-leave');
     this.store.resetHistory();
-    this.stopMimic();
+    this.stopMimic(true);
     if (this.radioSent) this.setPushToTalkRadio(false);
     this.stopMic();
     if (this.micState === 'on' || this.micState === 'requesting') this.micState = 'off';
@@ -338,6 +398,7 @@ export class VoiceClient {
     this.sendFn = undefined;
     this.disposed = true;
     this.listeners.clear();
+    this.mimicListeners.clear();
   }
 
   // -------------------------------------------------------------------------
@@ -346,10 +407,11 @@ export class VoiceClient {
   private send(msg: ClientVoiceMessage) { this.sendFn?.(msg); }
   private serverNow() { return Date.now() + this.serverOffset; }
   private localPlayer() { return this.snapshot?.players.find(p => p.id === this.localId); }
+  private tell(event: MimicEvent) { for (const cb of this.mimicListeners) cb(event); }
   private emit(force: boolean) {
     if (!this.listeners.size) return;
     const s = this.getUiState();
-    const key = JSON.stringify([s.micState, Math.round(s.radioBattery * 20), s.radioHeld, s.radioFlat, s.radioTransmitting, s.radioJammed, s.lastError]);
+    const key = JSON.stringify([s.micState, Math.round(s.radioBattery * 20), s.radioHeld, s.radioFlat, s.radioTransmitting, s.radioJammed, s.micSilent, s.micAsleep, s.lastError]);
     if (!force && key === this.lastUiKey) return;
     this.lastUiKey = key;
     for (const cb of this.listeners) cb(s);
@@ -443,6 +505,7 @@ export class VoiceClient {
     try { this.micSource?.disconnect(); } catch { /* ignore */ }
     this.micSource = undefined;
     this.nerveAnalyser = undefined;
+    this.micLevel = 0; this.meterAt = 0; this.micSilent = false;
     this.micStream?.getTracks().forEach(t => t.stop());
     this.micStream = undefined;
     for (const p of this.peers.values()) this.applySendGate(p, false);
@@ -835,7 +898,9 @@ export class VoiceClient {
     const consent = snap.voice?.roster.find(r => r.id === sourceId)?.consent === true;
     // Re-check every rule at storage time: a clip finished after consent was revoked is discarded.
     if (!mayCaptureVoice({ localClass: voiceClass(local), phase: snap.phase, mimicEnabled: !!snap.voice?.mimicEnabled, sourceClass: voiceClass(source), consent, distance: horizontalDistance(local.position, source.position) })) return;
-    this.store.put(sourceId, source.name ?? 'Unknown', samples, sampleRate, this.serverNow());
+    const fresh = !this.store.list().some(v => v.sourceId === sourceId), name = source.name ?? 'Unknown';
+    this.store.put(sourceId, name, samples, sampleRate, this.serverNow());
+    if (fresh) this.tell({ kind: 'stolen', sourceId, name });
   }
 
   private playMimic(msg: Extract<ServerVoiceMessage, { type: 'voice-mimic-start' }>) {
@@ -844,7 +909,7 @@ export class VoiceClient {
     this.store.setReadyAt(msg.sourceId, msg.cooldownUntil);
     const g = this.graph;
     if (!clip || clip.sourceId !== msg.sourceId || !g) return;
-    this.stopMimic();
+    this.stopMimic(true);
     const ctx = g.ctx;
     const buffer = ctx.createBuffer(1, clip.samples.length, clip.sampleRate);
     buffer.copyToChannel(new Float32Array(clip.samples), 0);
@@ -854,20 +919,29 @@ export class VoiceClient {
     src.connect(g.mimicIn);
     const seconds = Math.max(0.05, (msg.until - msg.startedAt) / 1000);
     src.start(ctx.currentTime, 0, seconds);
-    src.onended = () => { if (this.mimicSource === src) { this.mimicSource = undefined; this.mimicPlayingUntil = 0; this.lastMixAt = 0; } try { src.disconnect(); } catch { /* ignore */ } };
+    src.onended = () => { if (this.mimicSource === src) { this.mimicSource = undefined; this.mimicPlayingUntil = 0; this.lastMixAt = 0; this.endPlaying(false); } try { src.disconnect(); } catch { /* ignore */ } };
     this.mimicSource = src;
     this.mimicPlayingUntil = msg.until;
     this.mimicOnlyFor = msg.onlyFor;
+    this.playing = { sourceId: msg.sourceId, name: clip.name, startedAt: msg.startedAt, until: msg.until, onlyFor: msg.onlyFor, samples: buffer.getChannelData(0), rate: clip.sampleRate };
+    this.tell({ kind: 'start', sourceId: msg.sourceId, name: clip.name, onlyFor: msg.onlyFor });
     this.lastMixAt = 0;
     this.recomputeMixes();
   }
 
-  private stopMimic() {
+  private stopMimic(cut: boolean) {
     if (!this.mimicSource) return;
     const src = this.mimicSource;
     this.mimicSource = undefined;
     this.mimicPlayingUntil = 0;
     try { src.stop(); src.disconnect(); } catch { /* ignore */ }
+    this.endPlaying(cut);
+  }
+
+  private endPlaying(cut: boolean) {
+    const p = this.playing;
+    this.playing = undefined;
+    if (p) this.tell({ kind: 'end', sourceId: p.sourceId, name: p.name, onlyFor: p.onlyFor, cut });
   }
 }
 

@@ -1,5 +1,15 @@
 # Progress
 
+## Smooth movement, a visible mic, louder lies and three borrowed floor plans (2026-12-30)
+
+- **Movement**: server and client now run the same rules (`shared/movement.ts`). Commands carry a number and a duration, the client replays what the server has not confirmed, and a client can only spend server time that has really passed (at most 300 ms saved up). Lantern, beam, burst and stagger speeds are predicted correctly, starts and stops ease over less than 0.1 s, stairs glide, head bob is weaker, and other players are drawn with a delay that adapts to the connection. `tests/movement.test.ts` simulates delay, jitter and loss.
+- **Microphone row** above your own bars: a live level and a few words on who can hear you. It never says anything about anyone else.
+- **Mimic**: the Unseen is told when it has stolen a voice, key 2 names the voice it will use, a card and a dim ring in the world show it playing, and every refusal has a reason. A voice aimed past the edge of the map lands short of it instead of failing.
+- **Three maps** whose floor flow follows a well-known one, with everything else original: `sterling-house` (Counter-Strike's Office), `orpheum-theatre` (Kino der Toten) and `halcyon-ferry` (The Skeld). `tools/map-walk.ts` reached every goal on all eight maps.
+- **Pickup sound**: the bell is gone; hands close on wood, glass or metal instead.
+- **Lag**: unlit lights no longer cost anything, maps are drawn in 48 m chunks, every shader is compiled in the lobby, and the picture gets slightly softer within a second when a computer cannot keep up (before: about five). Medium at 1920x1080 on an integrated AMD chip: Starfall Galleria 11.4 to 4.6 ms, MS Halcyon 13.1 to 7.1 ms per frame. The freezes at the first shot, breaking glass and the first sight of the Unseen are gone; the start of a round still has one frame of roughly 60 to 140 ms. Switching to high quality costs a freeze of about 0.7 s, but the game never does that by itself. `shaderTuning.ts` patches three.js shader text and throws if an upgrade changes it.
+- **Known limits**: nobody has judged the new sounds by ear or played the new maps with real people. Sterling House has much more cover than the other maps, and the ferry's hold and winch room are a long way apart; both may need balancing. Mimic was tested with recorded voices, not real microphones. Shots are rewound by at most 250 ms.
+
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 

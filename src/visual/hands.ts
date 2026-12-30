@@ -14,7 +14,7 @@ const HIDE = 0x6b5c60, HIDE_DARK = 0x3f3338, HIDE_TIP = 0x1f181b, HIDE_CORD = 0x
 
 /** Collects coloured primitives and merges them into one geometry. */
 class Sculpt {
-  private readonly parts: THREE.BufferGeometry[] = [];
+  private readonly parts: (THREE.BufferGeometry | Generator<void, THREE.BufferGeometry>)[] = [];
 
   add(geometry: THREE.BufferGeometry, color: number, at: P3 = [0, 0, 0], rot: P3 = [0, 0, 0], scale: P3 = [1, 1, 1]): this {
     geometry.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(...at), new THREE.Quaternion().setFromEuler(new THREE.Euler(...rot)), new THREE.Vector3(...scale)));
@@ -24,8 +24,8 @@ class Sculpt {
     this.parts.push(geometry);
     return this;
   }
-  /** Ready-coloured geometry, taken as it is. */
-  raw(geometry: THREE.BufferGeometry): this { this.parts.push(geometry); return this; }
+  /** A sculpted hand, ready-coloured, meshed when the parts are put together. */
+  flesh(flesh: Flesh, cell?: number): this { this.parts.push(flesh.steps(cell)); return this; }
   box(w: number, h: number, d: number, color: number, at: P3, rot?: P3) { return this.add(new THREE.BoxGeometry(w, h, d), color, at, rot); }
   ball(r: number, color: number, at: P3, scale?: P3) { return this.add(new THREE.SphereGeometry(r, 10, 7), color, at, undefined, scale); }
   /** Cylinder along z. */
@@ -45,9 +45,11 @@ class Sculpt {
     }
     return this;
   }
-  build(): THREE.BufferGeometry {
-    const parts = this.parts.map((p) => (p.index ? p.toNonIndexed() : p)), merged = mergeGeometries(parts)!;
-    for (const p of this.parts) p.dispose();
+  *steps(): Generator<void, THREE.BufferGeometry> {
+    const made: THREE.BufferGeometry[] = [];
+    for (const p of this.parts) made.push(p instanceof THREE.BufferGeometry ? p : yield* p);
+    const parts = made.map((p) => (p.index ? p.toNonIndexed() : p)), merged = mergeGeometries(parts)!;
+    for (const p of made) p.dispose();
     merged.userData.shared = true;
     return merged;
   }
@@ -60,7 +62,7 @@ const GLOVED: HandColors = { skin: 0x7c7566, dark: 0x5a554a, guard: 0x3a3935 };
 /** Adds a hand wrapped round something, with its sleeve. */
 function grip(s: Sculpt, o: GripOptions): Sculpt {
   const flesh = new Flesh(), wrist = wrapHand(flesh, o);
-  s.raw(flesh.build());
+  s.flesh(flesh);
   forearm(s, wrist, o.elbow, o.colors);
   return s;
 }
@@ -89,7 +91,7 @@ function openHand(s: Sculpt): void {
   }
   f.mass([[0.026, -0.007, 0.012], wrist], [0.014, 0.018], SKIN).mass([[-0.028, -0.006, -0.006], wrist], [0.012, 0.018], SKIN_DARK);
   f.finger([[0.028, -0.006, 0.014], [0.049, -0.015, -0.014], [0.049, -0.026, -0.036], [0.044, -0.035, -0.054]], [0.0125, 0.0112, 0.01, 0.0082], SKIN);
-  s.raw(f.build());
+  s.flesh(f);
   forearm(s, wrist, [-0.06, -0.12, 0.36], BARE);
 }
 
@@ -129,7 +131,7 @@ function clawHand(s: Sculpt): void {
   f.mass([[0.013, 0.004, 0.076], [0.026, -0.012, 0.15], [0.046, -0.05, 0.26], [0.082, -0.115, 0.43]], [0.0085, 0.0075, 0.0095, 0.014], HIDE_DARK);
   f.ridge([[0.004, 0.0125, 0.066], [0.011, 0.004, 0.12], [0.022, -0.02, 0.19], [0.045, -0.066, 0.3]], [0.0024, 0.0026, 0.003, 0.0024], HIDE_CORD);
   f.ridge([[0.011, 0.0135, 0.062], [0.021, 0.001, 0.115], [0.027, -0.008, 0.17], [0.05, -0.044, 0.26]], [0.0018, 0.0018, 0.002, 0.0016], VEIN);
-  s.raw(f.build(0.0027));
+  s.flesh(f, 0.0027);
 }
 
 function torchModel(s: Sculpt): void {
@@ -177,24 +179,25 @@ function sculpted(key: string, make: (s: Sculpt) => void): THREE.BufferGeometry 
   if (made) return made;
   const g = new THREE.BufferGeometry();
   cache.set(key, g);
-  waiting.push(() => { const s = new Sculpt(); make(s); const built = s.build(); g.copy(built); built.dispose(); });
+  waiting.push((function* () { const s = new Sculpt(); make(s); const built = yield* s.steps(); g.copy(built); built.dispose(); })());
   if (typeof window === 'undefined') finishHands();
   else if (waiting.length === 1) window.setTimeout(sculptNext, SCULPT_GAP_MS);
   return g;
 }
 /**
- * Sculpting every hand takes about a second, so they are made one at a time after the page is up,
- * while the player is still at the title screen. Until then a hand is simply empty.
+ * Sculpting every hand takes about a second, so they are made one after another once the page is up,
+ * a few milliseconds at a time: the queue may still be running when a quick player's round starts.
+ * Until then a hand is simply empty.
  */
-const waiting: (() => void)[] = [];
-const SCULPT_GAP_MS = 40;
+const waiting: Generator<void, void>[] = [];
+const SCULPT_GAP_MS = 10, SCULPT_SLICE_MS = 5;
 function sculptNext(): void {
-  waiting[0]?.();
-  waiting.shift();
+  const until = performance.now() + SCULPT_SLICE_MS;
+  while (waiting.length && performance.now() < until) if (waiting[0].next().done) waiting.shift();
   if (waiting.length) window.setTimeout(sculptNext, SCULPT_GAP_MS);
 }
 /** Make whatever is still waiting, now. */
-export function finishHands(): void { for (const job of waiting.splice(0)) job(); }
+export function finishHands(): void { for (const job of waiting.splice(0)) while (!job.next().done) { /* to the end */ } }
 
 const unit = (x: number, y: number, z: number): P3 => { const l = Math.hypot(x, y, z); return [x / l, y / l, z / l]; };
 /** Where a left hand is in a gun's own space: holding it steady, on the magazine or a shell, or working the action. */

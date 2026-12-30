@@ -6,14 +6,18 @@ export type QualityLevel = 'low' | 'medium' | 'high';
 
 export interface QualityProfile {
   level: QualityLevel;
-  /** Upper bound for renderer pixel ratio at this level. */
+  /** Upper bound for the pixel ratio at this level. */
   maxPixelRatio: number;
-  /** Composer post-processing (vignette, grain, aberration, grade). */
-  postProcessing: boolean;
-  /** MSAA samples of the post-processing render target. */
+  /** Upper bound for pixels drawn per frame: a 4K screen must not cost four times a 1080p one. */
+  maxPixels: number;
+  /** MSAA samples of the picture. */
   msaaSamples: number;
+  /** 16 bits per channel; otherwise the packed 11-11-10 bit float format, half the memory traffic. */
+  deepColor: boolean;
   bloom: boolean;
-  /** Flashlight shadow map size; 0 disables shadows. */
+  /** Ground mist and its drifting banks. */
+  mist: boolean;
+  /** Flashlight shadow map size. */
   shadowMapSize: number;
   softShadows: boolean;
   /** Use real screen-space refraction (MeshPhysicalMaterial transmission) for the Unseen. */
@@ -21,17 +25,21 @@ export interface QualityProfile {
   dustMotes: number;
 }
 
+/**
+ * Low and medium share every world shader (same shadow type, same lights): stepping down in the middle of
+ * a round then compiles nothing.
+ */
 export const QUALITY_PROFILES: Record<QualityLevel, QualityProfile> = {
   low: {
-    level: 'low', maxPixelRatio: 1, postProcessing: false, msaaSamples: 0, bloom: false,
-    shadowMapSize: 0, softShadows: false, refraction: false, dustMotes: 160,
+    level: 'low', maxPixelRatio: 1, maxPixels: 1.6e6, msaaSamples: 0, deepColor: false, bloom: false, mist: false,
+    shadowMapSize: 512, softShadows: false, refraction: false, dustMotes: 160,
   },
   medium: {
-    level: 'medium', maxPixelRatio: 1.25, postProcessing: true, msaaSamples: 2, bloom: false,
+    level: 'medium', maxPixelRatio: 1.25, maxPixels: 2.6e6, msaaSamples: 2, deepColor: false, bloom: false, mist: true,
     shadowMapSize: 512, softShadows: false, refraction: true, dustMotes: 360,
   },
   high: {
-    level: 'high', maxPixelRatio: 1.5, postProcessing: true, msaaSamples: 4, bloom: true,
+    level: 'high', maxPixelRatio: 1.5, maxPixels: 5e6, msaaSamples: 4, deepColor: true, bloom: true, mist: true,
     shadowMapSize: 1024, softShadows: true, refraction: true, dustMotes: 640,
   },
 };
@@ -47,77 +55,139 @@ export function isQualityLevel(value: unknown): value is QualityLevel {
   return value === 'low' || value === 'medium' || value === 'high';
 }
 
-/** Caps a pixel ratio (already adjusted by the adaptive render scale) to the profile limit. */
-export function qualityPixelRatio(level: QualityLevel, adaptiveRatio: number) {
-  const safe = Number.isFinite(adaptiveRatio) && adaptiveRatio > 0 ? adaptiveRatio : 1;
-  return Math.max(0.6, Math.min(QUALITY_PROFILES[level].maxPixelRatio, safe));
+/** Pixel ratio of the canvas: what the screen offers, within the profile's ratio and pixel count. */
+export function qualityPixelRatio(level: QualityLevel, deviceRatio: number, width = 0, height = 0) {
+  const profile = QUALITY_PROFILES[level];
+  const safe = Number.isFinite(deviceRatio) && deviceRatio > 0 ? deviceRatio : 1;
+  const area = width * height;
+  const byPixels = area > 0 ? Math.sqrt(profile.maxPixels / area) : Infinity;
+  return Math.max(0.5, Math.min(profile.maxPixelRatio, safe, byPixels));
 }
 
-export type FrameVerdict = 'degrade' | 'improve' | null;
+/** Smallest render scale: below it the picture gets visibly soft. */
+export const MIN_SCALE = 0.7;
+/** On screens faster than 60 Hz the last bit of speed is worth only this much sharpness. */
+const FAST_SCREEN_SCALE = 0.85;
+
+export interface ScaleStep {
+  scale: number;
+  /** The scale alone cannot hold the pace: a lower quality level should. */
+  lowerLevel?: boolean;
+}
 
 /**
- * Rolling-window frame time average. Feed it the timestamp of every rendered frame.
- * Long gaps (tab switch, pointer-lock dialogs) reset the window instead of counting as slow.
+ * Decides the render scale from the time between frames alone. Works in short windows,
+ * each without its worst frame, so one hitch does not count as slowness. Down quickly (two slow windows, under a second),
+ * up slowly, and a step up that turned out too much is taken back and not tried again for a while, so the
+ * picture never see-saws. If less resolution changes nothing (a browser held at 30 fps, a busy processor)
+ * the sharpness is given back.
  */
-export class FrameTimeMonitor {
+export class ResolutionScaler {
+  scale = 1;
+  /** Typical frame time of the last window in ms (0 until one completes). */
+  frameMs = 0;
+  /** Shortest typical frame time seen: the screen's own pace. */
+  private paceMs = 1000 / 60;
+  private readonly window = new Float64Array(120);
+  private count = 0;
   private windowStart = 0;
-  private lastFrame = 0;
-  private frames = 0;
-  private slowWindows = 0;
-  private fastWindows = 0;
-  /** Last measured average frame time in ms (0 until one window completes). */
-  averageMs = 0;
+  private last = 0;
+  private slow = 0;
+  private fastSince = 0;
+  private upWait = UP_WAIT_MS;
+  private raisedAt = -Infinity;
+  /** Frame time when this run of steps down began. */
+  private slowFrom = 0;
+  private slowFromScale = 1;
+  private restUntil = 0;
+  private rest = REST_MS;
 
-  constructor(
-    private readonly windowMs = 2500,
-    private readonly slowMs = 21,
-    private readonly fastMs = 15.5,
-    private readonly slowWindowsToDegrade = 2,
-    private readonly fastWindowsToImprove = 4,
-  ) {}
+  /** Forgets the running window (tab switch, resize, new map); keeps the scale. */
+  reset(): void { this.last = this.count = this.slow = this.fastSince = 0; }
 
-  reset() {
-    this.windowStart = 0;
-    this.lastFrame = 0;
-    this.frames = 0;
-    this.slowWindows = 0;
-    this.fastWindows = 0;
+  /** A new quality level starts at full scale and learns again. */
+  restart(scale = 1): void { this.reset(); this.scale = scale; this.slowFrom = 0; this.upWait = UP_WAIT_MS; this.raisedAt = -Infinity; }
+
+  /** Feed the timestamp of every drawn frame; returns a step when the scale (or level) should change. */
+  frame(now: number): ScaleStep | null {
+    const gap = now - this.last;
+    const first = !this.last;
+    this.last = now;
+    if (first || gap <= 0) { this.windowStart = now; this.count = 0; return null; }
+    // A stall this long (tab switch, loading) says nothing about drawing.
+    if (gap > 250) { this.windowStart = now; this.count = 0; return null; }
+    if (this.count < this.window.length) this.window[this.count++] = gap;
+    if (now - this.windowStart < WINDOW_MS || this.count < 5) return null;
+    const typical = this.typical();
+    const even = this.even(typical);
+    this.windowStart = now; this.count = 0;
+    this.frameMs = typical;
+    this.paceMs = Math.min(1000 / 60, Math.max(1000 / 165, Math.min(this.paceMs, typical)));
+    return this.judge(now, typical, even);
   }
 
-  sample(now: number): FrameVerdict {
-    if (this.lastFrame && now - this.lastFrame > 400) {
-      // A stall that long is not representative of steady-state rendering cost.
-      this.windowStart = 0;
+  /** Mean of the window without its slowest frame. */
+  private typical(): number {
+    let sum = 0, worst = 0;
+    for (let i = 0; i < this.count; i++) { sum += this.window[i]; worst = Math.max(worst, this.window[i]); }
+    return (sum - worst) / (this.count - 1);
+  }
+
+  /**
+   * No refresh was missed: every frame but one took the same time. Slightly over 17 ms and even is a screen
+   * of 48 to 59 Hz on time; drawing too slowly for a 60 Hz one shows up as gaps of two refreshes.
+   */
+  private even(typical: number): boolean {
+    let odd = 0;
+    for (let i = 0; i < this.count; i++) if (Math.abs(this.window[i] - typical) > typical * 0.3) odd++;
+    return odd <= 1;
+  }
+
+  private judge(now: number, typical: number, even: boolean): ScaleStep | null {
+    const slowScreen = even && typical < 22 && this.paceMs > 15;
+    const missed60 = typical > SLOW_MS && !slowScreen;
+    const missedPace = !slowScreen && typical > this.paceMs * 1.25 && this.scale > FAST_SCREEN_SCALE;
+    if (missed60 || missedPace) {
+      this.fastSince = 0;
+      if (++this.slow < 2 || now < this.restUntil) return null;
+      this.slow = 1;
+      return this.stepDown(now, typical, missed60 ? MIN_SCALE : FAST_SCREEN_SCALE, missed60 ? 1000 / 60 : this.paceMs);
     }
-    this.lastFrame = now;
-    if (!this.windowStart) {
-      this.windowStart = now;
-      this.frames = 0;
-      return null;
+    this.slow = 0;
+    this.slowFrom = 0;
+    if (this.scale >= 1) { this.fastSince = 0; return null; }
+    if (!this.fastSince) this.fastSince = now;
+    if (now - this.fastSince < this.upWait) return null;
+    this.fastSince = 0;
+    this.raisedAt = now;
+    this.scale = Math.min(1, Math.round((this.scale + 0.05) * 100) / 100);
+    return { scale: this.scale };
+  }
+
+  private stepDown(now: number, typical: number, floor: number, wanted: number): ScaleStep | null {
+    // Slow right after a step up: that was the limit. Wait longer before the next try.
+    if (now - this.raisedAt < 3000) { this.upWait = Math.min(60000, this.upWait * 3); this.raisedAt = -Infinity; }
+    if (!this.slowFrom) { this.slowFrom = typical; this.slowFromScale = this.scale; }
+    if (this.scale > floor) {
+      // Cost goes with the area. Frame times come in whole screen refreshes, so never trust a big ratio fully.
+      const factor = Math.min(0.95, Math.max(0.82, Math.sqrt(wanted / typical)));
+      this.scale = Math.max(floor, Math.round(this.scale * factor * 100) / 100);
+      return { scale: this.scale };
     }
-    this.frames++;
-    const elapsed = now - this.windowStart;
-    if (elapsed < this.windowMs) return null;
-    this.averageMs = elapsed / Math.max(1, this.frames);
-    this.windowStart = now;
-    this.frames = 0;
-    if (this.averageMs > this.slowMs) {
-      this.fastWindows = 0;
-      if (++this.slowWindows >= this.slowWindowsToDegrade) {
-        this.slowWindows = 0;
-        return 'degrade';
-      }
-      return null;
-    }
-    this.slowWindows = 0;
-    if (this.averageMs < this.fastMs) {
-      if (++this.fastWindows >= this.fastWindowsToImprove) {
-        this.fastWindows = 0;
-        return 'improve';
-      }
-    } else {
-      this.fastWindows = 0;
-    }
-    return null;
+    // Only a run from (nearly) full scale down to here can tell whether pixels are what costs the time.
+    if (this.slowFromScale < 0.95 || typical < this.slowFrom * 0.93) return { scale: this.scale, lowerLevel: true };
+    // They are not: give the sharpness back and leave it alone for a while, longer each time.
+    this.slowFrom = 0;
+    this.restUntil = now + this.rest;
+    this.rest = Math.min(600000, this.rest * 4);
+    this.scale = 1;
+    return { scale: 1 };
   }
 }
+
+const WINDOW_MS = 400;
+/** Slower than this is missing 60 fps, not timer noise. */
+const SLOW_MS = 17;
+/** Steady for this long before trying a sharper picture. */
+const UP_WAIT_MS = 4000;
+const REST_MS = 30000;

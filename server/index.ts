@@ -19,19 +19,19 @@ import {
   clingFace, damageAt, pelletDirections, pounceEnd, scanBand, sightClear, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
   type OmenSchedule, type ShotTarget,
 } from '../shared/wave3Rules.js';
-import { calculateMovementDelta, ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName } from '../shared/gameRules.js';
+import { ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName, type MovementIntent } from '../shared/gameRules.js';
 import {
   ATTACK_COOLDOWN_MS, ATTACK_RANGE, BLACKOUT_COOLDOWN_MS, BLACKOUT_MS, BLACKOUT_RADIUS, CHANNEL_MOVE_LIMIT,
   BIND_CANCEL_RANGE, BIND_CHANNEL_MS, BIND_IMMUNITY_MS, BIND_PUSHBACK, BIND_RANGE, BIND_STAGGER_MS, BINDING_HOUR_VEIL_CAP,
-  ECHO_SPEED, FOCUS_HALF_ANGLE, FOCUS_RANGE, PING_COOLDOWN_MS, PING_RANGE, SNUFF_RANGE,
+  FOCUS_HALF_ANGLE, FOCUS_RANGE, PING_COOLDOWN_MS, PING_RANGE, SNUFF_RANGE,
   UNVEIL_MS, VEIL_AFTER_UNVEIL, WARD_REGION_RADIUS,
   flareVeil, initialLitWardIds, lightRegionAt, nearBurningWard, roundedPosition, stepVeil, timerWinner, updateObjectives,
   veilBurnRate, veilRegenRate, walkableAlong, type ObjectiveState, type VeilState,
   DECOY_COOLDOWN_MS, DECOY_MS, EXPOSE_MS, FLARE_COOLDOWN_MS, FLARE_RANGE, HUNGER_BURST_MS, HUNGER_RANGE, MAX_FLARES,
   MOTION_COOLDOWN_MS, MOTION_RANGE, MOTION_RECENT_MS, REVIVE_CHANNEL_MS, REVIVE_HEALTH_FRACTION, REVIVE_RANGE,
-  WARD_RANGE, LANTERN_BURN_RANGE, LANTERN_GUTTER_MS, LANTERN_PICKUP_RANGE, LANTERN_SPEED,
+  WARD_RANGE, LANTERN_BURN_RANGE, LANTERN_GUTTER_MS, LANTERN_PICKUP_RANGE,
   flameCooldownMs, kindleChannel, packFactor, pickHumanUse, snuffChannelMs,
-  ambushReady, attackDamage, consumeAmbush, consumeFlare, containmentScore, decoyPosition, entitySpeedMultiplier,
+  ambushReady, attackDamage, consumeAmbush, consumeFlare, containmentScore, decoyPosition,
   FLASHLIGHT_RANGE, horizontalDistance, inFlashlightCone, inMachineLight, stepMachine,
   MACHINE_BURN_PER_SECOND, MACHINE_RANGE, MACHINE_RUN_MS, MACHINE_START_MS, MACHINE_WRECKED_MS, MACHINE_WRECK_MS, insideBlackout, isAbilityName, isInteractAction, motionBearing,
   nearest, stepFlashlight, stepHunger, toggleFlashlight, updateAmbush,
@@ -44,8 +44,9 @@ import {
 import { DEFAULT_MAP_ID, getMap, isMapId } from '../shared/maps/registry.js';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { propLayout } from '../shared/maps/props.js';
-import { canStandAt, groundAt, planRoundSpawns, spawnForArrival } from '../shared/maps/mapRules.js';
+import { groundAt, planRoundSpawns, spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId } from '../shared/protocol.js';
+import { allowedIntent, createMoveClock, runMoveCommand, settleOnGround, type MoveClock } from '../shared/movement.js';
 import { clampPhysicsDt, requestJump, stepVertical, stepFreeProp, throwVelocity, carriedPropOffset, type VerticalState } from '../shared/physics.js';
 
 interface ClientSession { id: string; ws: WsType }
@@ -111,13 +112,14 @@ interface PlayerExtra {
   /** Purge: fed on by the Unseen; out for the rest of the round (not revivable). */
   out: boolean;
   fear: FearState;
+  moveClock: MoveClock;
   /** Last fear message sent to this player (resent only when it changes). */
   fearSent: string;
 }
 const extras = new Map<string, PlayerExtra>();
 function freshExtra(): PlayerExtra {
   return { flashlight: { wanted: true, battery: 1 }, ambush: { windowUntil: 0 }, burstUntil: 0, lastMovedAt: 0, focusHeld: false, veil: { veil: 1, lastBurnAt: 0, immuneUntil: 0 }, lastHumanBurnAt: 0, staggerUntil: 0,
-    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, fear: createFear(), fearSent: '' };
+    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, fear: createFear(), fearSent: '', moveClock: createMoveClock() };
 }
 function extraFor(id: string): PlayerExtra {
   let extra = extras.get(id);
@@ -241,7 +243,12 @@ function broadcast(room: Room, message: unknown) {
   for (const [ws, session] of sessions) if (room.players.has(session.id) && ws.readyState === WebSocket.OPEN) ws.send(text);
 }
 
-const round2 = (key: string, value: unknown) => typeof value === 'number' && !Number.isInteger(value) ? Math.round(value * 100) / 100 : value;
+/** Positions keep millimetres: whole centimetres are a visible shiver at 20 snapshots a second. */
+const round2 = (key: string, value: unknown) => {
+  if (typeof value !== 'number' || Number.isInteger(value)) return value;
+  const grain = key === 'x' || key === 'y' || key === 'z' ? 1000 : 100;
+  return Math.round(value * grain) / grain;
+};
 /** Serialize once per audience: humans see decoys as ordinary footsteps; only the entity sees 'decoy'. */
 function sendRoomSnapshot(room: Room) {
   const snap = snapshot(room);
@@ -260,21 +267,24 @@ function sendRoomSnapshot(room: Room) {
   }
 }
 
+function snapshotPlayer(p: PlayerState): PlayerState {
+  const extra=extraFor(p.id), now=Date.now();
+  return {...p,cooldowns:cooldownsFor(p.id),movedAt:extra.moveClock.movedAt||undefined,
+    burstUntil:extra.burstUntil>now ? extra.burstUntil : undefined,staggerUntil:extra.staggerUntil>now ? extra.staggerUntil : undefined};
+}
+
 function snapshot(room: Room): RoomSnapshot {
-  return { roomCode:room.code, mode:room.mode, mapId:room.mapId, phase:room.phase, hostId:room.hostId, roundEndsAt:room.roundEndsAt, serverTime:Date.now(), players:[...room.players.values()].map(p=>({...p,cooldowns:cooldownsFor(p.id)})), props:room.props, noises:room.noises, settings:room.settings,
+  return { roomCode:room.code, mode:room.mode, mapId:room.mapId, phase:room.phase, hostId:room.hostId, roundEndsAt:room.roundEndsAt, serverTime:Date.now(), players:[...room.players.values()].map(snapshotPlayer), props:room.props, noises:room.noises, settings:room.settings,
     wards:room.wards, machine:room.machine, blackouts:room.blackouts, containment:containmentScore(room.wards), containmentGoal:room.wards.length,
     bindingHour:room.objective.bindingHour, longDarkEndsAt:room.objective.longDarkEndsAt, lanterns:room.lanterns,
     omen:room.phase==='playing' ? room.omens?.current : undefined, nextOmenAt:room.phase==='playing' ? room.omens?.nextAt : undefined, ...voice.snapshotFields(room) };
 }
 
-function clampPlayer(room: Room, player: PlayerState, dx: number, dz: number) {
-  const map=getMap(room.mapId);
-  const nx = Math.max(map.bounds.minX+0.38, Math.min(map.bounds.maxX-0.38, player.position.x + dx));
-  const nz = Math.max(map.bounds.minZ+0.38, Math.min(map.bounds.maxZ-0.38, player.position.z + dz));
-  if (canStandAt(map,nx, player.position.z, player.position.y)) player.position.x = nx;
-  if (canStandAt(map,player.position.x, nz, player.position.y)) player.position.z = nz;
-  // Feet never sink into a stair between physics ticks.
-  player.position.y = Math.max(player.position.y, groundAt(map,player.position.x,player.position.z));
+/** Runs one movement command for the server time it may claim. */
+function runCommand(room: Room, player: PlayerState, msg: ClientMessage, intent: MovementIntent, now: number, frozen=false) {
+  const extra=extraFor(player.id);
+  runMoveCommand(getMap(room.mapId),player,extra.moveClock,msg as {seq?:unknown;dt?:unknown},intent,
+    {...player,burstUntil:extra.burstUntil,staggerUntil:extra.staggerUntil},now,frozen);
 }
 
 function distance(a: {x:number,y:number,z:number}, b:{x:number,y:number,z:number}) {
@@ -714,11 +724,9 @@ function updateRecovery(room: Room, now: number) {
 function handleEcho(room: Room, player: PlayerState, msg: ClientMessage) {
   const now=Date.now();
   if (msg.type==='input') {
-    const intent=normalizeMovementIntent(msg);
-    const movement=calculateMovementDelta({...intent,crouch:false},'human',player.lastInputAt,now);
-    player.lastInputAt=now;
+    const intent=allowedIntent(player,normalizeMovementIntent(msg));
     player.rotation=intent.yaw; player.crouching=false;
-    clampPlayer(room,player,movement.dx*ECHO_SPEED,movement.dz*ECHO_SPEED);
+    runCommand(room,player,msg,intent,now);
     player.position.y=groundAt(getMap(room.mapId),player.position.x,player.position.z);
     return;
   }
@@ -1187,28 +1195,25 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type==='input' && player.alive) {
       const now=Date.now();
-      const intent=normalizeMovementIntent(msg);
+      let intent=normalizeMovementIntent(msg);
       const extra=extraFor(player.id);
       extra.pitch=clampPitch((msg as { pitch?: unknown }).pitch);
       if (player.role==='human') noteInput(extra.fear,intent.yaw,intent.sprint,now);
       // Clinging, mid-pounce or knocked down: aim only, no movement or jumps.
       if (player.cling || player.pounce || (player.knockedUntil??0)>now) {
-        player.lastInputAt=now; player.rotation=intent.yaw; player.crouching=false;
+        runCommand(room,player,msg,intent,now,true); player.rotation=intent.yaw; player.crouching=false;
         if (player.role==='human') { extra.focusHeld=intent.focus===true; player.focusing=extra.focusHeld && !!player.flashlightOn && !player.lantern; }
         return;
       }
-      if (player.lantern) intent.sprint=false;
-      const movement=calculateMovementDelta(intent,player.role,player.lastInputAt,now);
-      const speed=player.role!=='entity' ? (player.lantern ? LANTERN_SPEED : 1) : isStaggered(player,now) ? 0
-        : entitySpeedMultiplier(now,player.exposedUntil??0,extra.burstUntil,player.unveiledUntil??0);
-      player.lastInputAt=now;
+      intent=allowedIntent(player,intent);
       player.rotation=intent.yaw; player.crouching=intent.crouch;
       if (player.role==='human') { extra.focusHeld=intent.focus===true; player.focusing=extra.focusHeld && !!player.flashlightOn && !player.lantern; }
       const before={x:player.position.x,z:player.position.z};
-      clampPlayer(room,player,movement.dx*speed,movement.dz*speed);
+      runCommand(room,player,msg,intent,now);
       if (horizontalDistance(before,player.position)>0.001) extra.lastMovedAt=now;
       if (player.role==='entity') updateAmbush(extra.ambush,intent.crouch,Math.hypot(intent.forward,intent.strafe)>0.1 || intent.jump,now);
       const vertical=getVerticalState(player.id);
+      settleOnGround(getMap(room.mapId),player.position,vertical);
       const ground=groundAt(getMap(room.mapId),player.position.x,player.position.z);
       if(player.position.y<=ground+0.001) vertical.grounded=true;
       requestJump(vertical,intent.jump,player.role,player.position.y,ground);

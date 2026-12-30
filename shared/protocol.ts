@@ -5,7 +5,7 @@ export type Role = 'human' | 'entity';
 /** purge: soldiers with guns vs a killable Unseen (see shared/wave3.ts). */
 export type Mode = 'hunt' | 'sandbox' | 'purge';
 export type RoomPhase = 'lobby' | 'playing';
-export type MapId = 'starfall-galleria' | 'grand-aspen' | 'merriweather-pier' | 'hollow-lane' | 'ashgrove-manor' | 'research-facility';
+export type MapId = 'starfall-galleria' | 'grand-aspen' | 'merriweather-pier' | 'hollow-lane' | 'ashgrove-manor' | 'sterling-house' | 'orpheum-theatre' | 'halcyon-ferry' | 'research-facility';
 
 export interface Vec3 { x: number; y: number; z: number }
 export interface PlayerState {
@@ -65,6 +65,13 @@ export interface PlayerState {
   pounce?: PounceState;
   /** Human knocked down by a pounce until this time (no movement). */
   knockedUntil?: number;
+  /** Entity speed changes the client must predict: hunger burst and bind stagger, until these server times. */
+  burstUntil?: number;
+  staggerUntil?: number;
+  /** `seq` of the last movement command the server ran: `position` includes everything up to it. */
+  ack?: number;
+  /** Server time this position belongs to on the player's own timeline (commands arrive unevenly). */
+  movedAt?: number;
 }
 export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping'|'cling'|'pounce'|'tool'|'reload'|'swap';
 export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'|'feed'|'machine'|'wreck'; targetId: string; startedAt: number; endsAt: number }
@@ -140,6 +147,9 @@ export interface InputIntent {
   crouch: boolean;
   jump: boolean;
   yaw: number;
+  /** Movement commands: running number, and how many ms of movement this one covers (0..100, checked by the server). */
+  seq?: number;
+  dt?: number;
   /** Human focus beam held (right mouse). Anything but `true` is treated as false. */
   focus?: boolean;
   /** Camera pitch (radians, up positive, clamped to ±1.45). Used for hitscan and camera aim. */

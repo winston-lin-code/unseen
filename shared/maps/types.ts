@@ -72,11 +72,20 @@ export type DecorKind =
   | 'bed' | 'bathtub' | 'door' | 'tricycle' | 'fireplace' | 'typewriter' | 'bottles' | 'statue' | 'wallLamp'
   | 'kiosk' | 'gazebo' | 'grandfatherClock' | 'helterSkelter' | 'beachHut' | 'schoolBus' | 'boxTruck' | 'iceCreamVan' | 'pumpkin' | 'scarecrow'
   | 'santaThrone' | 'grottoHut' | 'organPipes' | 'grandChandelier' | 'candles' | 'dustSheet'
-  | 'carousel' | 'ferrisWheel' | 'clownMouth' | 'tentRoof' | 'bumperCar' | 'awning' | 'animatronic' | 'fortuneTeller' | 'prizes';
+  | 'carousel' | 'ferrisWheel' | 'clownMouth' | 'tentRoof' | 'bumperCar' | 'awning' | 'animatronic' | 'fortuneTeller' | 'prizes'
+  | 'officeDesk' | 'copier' | 'fileCabinets' | 'projector' | 'projectorScreen' | 'chairRow' | 'boardTable' | 'whiteboard' | 'waterCooler' | 'vending' | 'buffet' | 'brokenWindow' | 'streamer' | 'deadTubes'
+  | 'snowCar' | 'snowman' | 'yardLamp' | 'gateHut'
+  | 'ticketBooth' | 'vanity' | 'filmProjector' | 'movieScreen' | 'curtain' | 'filmCans' | 'dustbins' | 'boiler' | 'settee' | 'backdrop' | 'rain';
+
+/** Things found on ships, drawn by src/visual/shipDressing.ts. */
+export type ShipDecorKind =
+  | 'porthole' | 'messTable' | 'vending' | 'radarDesk' | 'chart' | 'lockers' | 'gasTank' | 'fanBox' | 'lifeboat' | 'davits' | 'raft' | 'cowl'
+  | 'searchlight' | 'funnel' | 'deckLamp' | 'lifeRing' | 'helm' | 'windlass' | 'radioSet' | 'rack' | 'shipModel' | 'container' | 'switchgear'
+  | 'screens' | 'berth' | 'marineEngine' | 'generator' | 'boiler' | 'valves' | 'hatch' | 'cageLamp' | 'ropeDrum' | 'drums' | 'curtain';
 
 /** Render-only set dressing, drawn by src/visual/placeDressing.ts. Collision always comes from `geometry`. */
 export interface MapDecor {
-  kind: DecorKind;
+  kind: DecorKind | ShipDecorKind;
   x: number;
   z: number;
   /** Height of its base above the floor (default 0). */
@@ -89,7 +98,7 @@ export interface MapDecor {
   size?: readonly [number, number, number];
   /** Hangs on a wall: keeps its exact distance from the wall when the layout is spread. */
   onWall?: boolean;
-  /** `lights` only: the far end of the string. */
+  /** `lights` and `streamer`: the far end of the string. `movieScreen`: the projector whose beam falls on it. */
   to?: { x: number; z: number };
 }
 
@@ -169,7 +178,7 @@ export interface GrayboxMap {
   labels: MapLabel[];
   signs?: MapSign[];
   decor?: MapDecor[];
-  /** Spread-out, reachable ward anchors clear of collision footprints; count scales with map size (4–6). */
+  /** Spread-out, reachable ward anchors clear of collision footprints; count scales with map size (4â€“6). */
   wards: MapWard[];
   rises?: MapRise[];
   machine?: MapMachine;

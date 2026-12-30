@@ -24,11 +24,3 @@ export class ClientResourceOwner {
 export function shouldReplaceCachedKind<T>(cachedKind:T|undefined,nextKind:T) {
   return cachedKind!==nextKind;
 }
-
-export function calculateRenderPixelRatio(devicePixelRatio:number,renderScale:number) {
-  const safeDeviceRatio=Number.isFinite(devicePixelRatio)&&devicePixelRatio>0?devicePixelRatio:1;
-  const safeScale=Number.isFinite(renderScale)?renderScale:1;
-  const baseRatio=Math.max(.7,Math.min(1.5,safeDeviceRatio));
-  const scale=Math.max(.7,Math.min(1,safeScale));
-  return Math.max(.7,baseRatio*scale);
-}

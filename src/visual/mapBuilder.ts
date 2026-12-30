@@ -16,6 +16,7 @@ import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, f
 import { addFacilityDecor, facilityDressingBoxes, facilityDressingLights } from './facilityDressing';
 import { dressPlace } from './placeDressing';
 import { dressWalls } from './wallDressing';
+import { depthFirst, depthOnlyMaterial, splitByCell } from './staticMesh';
 import type { SurfaceKind, TextureLibrary } from './textures';
 
 interface SurfaceSpec { tile: number; roughness: number; metalness: number; bump: number }
@@ -304,6 +305,15 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   for (const floor of map.floors) if (floor.material === 'asphalt') addRoadDetail(group, floor, textures);
   if (theme === 'manor') addPortraits(group, map, textures);
 
+  // Nothing in these moves: cut the map-wide meshes into cells, walls and ceilings depth first.
+  const solid = depthOnlyMaterial(THREE.FrontSide), sheet = depthOnlyMaterial(THREE.DoubleSide);
+  group.updateMatrixWorld(true);
+  for (const mesh of group.children.flatMap((child) => [child, ...(/^(dressing|architecture)$/.test(child.name) ? child.children : [])]) as THREE.Mesh[]) {
+    if (!/^(box:|floor:|ceiling$|dressing:|architecture:)/.test(mesh.name)) continue;
+    const pieces = splitByCell(mesh);
+    if (/^(box:|ceiling$)/.test(mesh.name)) for (const piece of pieces) depthFirst(piece, (mesh.material as THREE.Material).side === THREE.DoubleSide ? sheet : solid);
+  }
+
   return { group, lights, mood, theme };
 }
 
@@ -499,7 +509,8 @@ function addGrime(group: THREE.Group, map: GrayboxMap, floors: MapFloor[], textu
 function addRoadDetail(group: THREE.Group, floor: MapFloor, textures: TextureLibrary) {
   const alongX = floor.width >= floor.depth;
   const length = alongX ? floor.width : floor.depth;
-  const dashCount = Math.max(1, Math.floor(length / 4) - 1);
+  // Nobody paints a line down a yard.
+  const dashCount = floor.openSky ? 0 : Math.max(1, Math.floor(length / 4) - 1);
   const dashMaterial = new THREE.MeshStandardMaterial({ color: 0xcfc39a, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2 });
   const dashes = new THREE.InstancedMesh(new THREE.PlaneGeometry(alongX ? 2.1 : 0.12, alongX ? 0.12 : 2.1).rotateX(-Math.PI / 2), dashMaterial, dashCount);
   const matrix = new THREE.Matrix4();
@@ -509,7 +520,7 @@ function addRoadDetail(group: THREE.Group, floor: MapFloor, textures: TextureLib
     dashes.setMatrixAt(i, matrix);
   }
   dashes.instanceMatrix.needsUpdate = true;
-  group.add(dashes);
+  if (dashCount) group.add(dashes);
 
   // Wet puddles: very low roughness so streetlights and the flashlight glint off them.
   const rand = seeded(Math.floor(hash01(floor.id) * 1e9));
@@ -556,7 +567,7 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
   }
 
   // Ground beyond the playable floors so the horizon is not a void.
-  const sea = map.id === 'merriweather-pier';
+  const ship = map.id === 'halcyon-ferry', sea = map.id === 'merriweather-pier' || ship;
   const snow = map.floors.some((floor) => floor.openSky);
   const grass = textures.surface('grass', 'suburb');
   const ground = new THREE.Mesh(
@@ -565,7 +576,10 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
       ? new THREE.MeshStandardMaterial({ color: 0x0c1c2a, roughness: 0.32, metalness: 0.3, bumpMap: grass, bumpScale: 1.4 })
       : new THREE.MeshStandardMaterial({ color: snow ? 0x8a96a8 : 0x1a2118, roughness: 1, map: grass }),
   );
-  ground.position.set(cx, -0.01, cz);
+  // A ship's decks stand well above the water.
+  ground.position.set(cx, ship ? -6 : -0.01, cz);
+  // The deck mist belongs to the deck, not to the sea far below it (see installGroundMist).
+  if (ship) ground.material.onBeforeCompile = () => {};
   ground.receiveShadow = true;
   if (grass) {
     // Shared texture: scale via UVs instead of mutating its repeat.
@@ -642,9 +656,10 @@ function addPortraits(group: THREE.Group, map: GrayboxMap, textures: TextureLibr
       }
       const holder = new THREE.Group();
       const half = (alongX ? box.size.z : box.size.x) / 2 + 0.035;
+      const floorY = groundAt(map, box.position.x + (alongX ? 0 : side * (half + 0.3)), box.position.z + (alongX ? side * (half + 0.3) : 0));
       holder.position.set(
         box.position.x + (alongX ? 0 : side * half),
-        1.95,
+        floorY + 1.95,
         box.position.z + (alongX ? side * half : 0),
       );
       holder.rotation.y = alongX ? (side > 0 ? 0 : Math.PI) : (side > 0 ? Math.PI / 2 : -Math.PI / 2);

@@ -36,22 +36,27 @@ export function normalizeMovementIntent(value: unknown): MovementIntent {
   };
 }
 
+/** Metres per second at full input. */
+export function baseSpeed(role: 'human'|'entity', intent: Pick<MovementIntent,'sprint'|'crouch'>): number {
+  return role==='entity' ? (intent.sprint ? 6.7 : 5.8) : (intent.crouch ? 2.2 : (intent.sprint ? 5.4 : 3.8));
+}
+
+/** World direction and size (0..1) of the intent. */
+export function wishVector(intent: Pick<MovementIntent,'forward'|'strafe'|'yaw'>): { x: number; z: number } {
+  const scale = 1 / Math.max(1, Math.hypot(intent.forward, intent.strafe));
+  const sin = Math.sin(intent.yaw), cos = Math.cos(intent.yaw);
+  return { x: (cos*intent.strafe - sin*intent.forward) * scale, z: (-sin*intent.strafe - cos*intent.forward) * scale };
+}
+
 export function calculateMovementDelta(intent: MovementIntent, role: 'human'|'entity', previousInputAt: number, now: number) {
   const dtSeconds = previousInputAt <= 0
     ? 0.05
     : Math.max(0, Math.min(0.1, (now - previousInputAt) / 1000));
-  const speed = role==='entity'
-    ? (intent.sprint ? 6.7 : 5.8)
-    : (intent.crouch ? 2.2 : (intent.sprint ? 5.4 : 3.8));
-  const inputMagnitude = Math.hypot(intent.forward, intent.strafe);
-  const inputScale = inputMagnitude > 1 ? 1 / inputMagnitude : 1;
-  const forward = intent.forward * inputScale;
-  const strafe = intent.strafe * inputScale;
-  const sin = Math.sin(intent.yaw);
-  const cos = Math.cos(intent.yaw);
+  const speed = baseSpeed(role, intent);
+  const wish = wishVector(intent);
   return {
-    dx: (cos*strafe - sin*forward) * speed * dtSeconds,
-    dz: (-sin*strafe - cos*forward) * speed * dtSeconds,
+    dx: wish.x * speed * dtSeconds,
+    dz: wish.z * speed * dtSeconds,
     dtSeconds,
   };
 }

@@ -145,6 +145,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 #hud:not(.hidden) ~ .fs-lobby{display:none}
 .mic-gate{z-index:60}
 .voice-note{display:grid;gap:4px;margin:10px 0;font-size:13px;line-height:1.4;color:#c8d3d1}
+.voice-note .mic{color:inherit}.voice-note .mic[data-tone=speaking]{color:#fff}.voice-note .mic[data-tone]{opacity:1}
 .voice-note summary{cursor:pointer}.voice-note p{margin:4px 0 0}
 .voice-terms{margin:10px 0 0;font-size:13px;line-height:1.45;color:#c8d3d1}
 /* ---------- Responsive (the in-game HUD has its own rules in hud.css) ---------- */

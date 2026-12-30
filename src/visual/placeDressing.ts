@@ -5,9 +5,10 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { DecorKind, GrayboxMap, MapDecor, MapSign } from '../../shared/maps/types';
+import type { DecorKind, GrayboxMap, MapDecor, MapSign, ShipDecorKind } from '../../shared/maps/types';
 import { groundAt } from '../../shared/maps/mapRules';
 import { hash01 } from './mapMood';
+import { shipKinds } from './shipDressing';
 
 const TAU = Math.PI * 2;
 const BULBS = [0xff5a4a, 0xffc24a, 0x5aff8a, 0x5ab4ff, 0xff6ad8];
@@ -84,9 +85,32 @@ function turning(group: THREE.Group, axis: 'y' | 'z', radiansPerSecond: number) 
   return group;
 }
 
+/** An old black-and-white picture: grain, dust, a gate that slips. Brightness moves gently, never strobes. */
+const MOVIE = /* glsl */ `
+uniform float uTime; uniform float uPower; varying vec2 vUv;
+float h(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+float box(vec2 p, vec2 c, vec2 s){ vec2 d=abs(p-c)-s; return 1.0-smoothstep(-0.006,0.006,max(d.x,d.y)); }
+void main(){
+  float f=floor(uTime*16.0), slow=floor(uTime/9.0); vec2 p=vec2((vUv.x-0.5)*3.33,vUv.y);
+  p.y+=(h(vec2(f,2.0))-0.5)*0.006; p.x+=(h(vec2(f,5.0))-0.5)*0.004;
+  float light=0.16+0.75*smoothstep(0.62,0.1,length((p-vec2(0.0,0.24))*vec2(0.8,1.6)))+0.22*smoothstep(0.34+0.3*(1.0-p.y),0.0,abs(p.x))*p.y;
+  light-=0.12*step(p.y,0.24)*step(0.5,fract(p.x*3.0/(0.7-p.y)));
+  float chair=max(max(box(p,vec2(0.0,0.45),vec2(0.085,0.12)),box(p,vec2(0.0,0.31),vec2(0.1,0.018))),max(box(p,vec2(-0.085,0.22),vec2(0.012,0.09)),box(p,vec2(0.085,0.22),vec2(0.012,0.09))));
+  float beat=fract(uTime/9.0)*9.0, there=step(0.55,h(vec2(slow,3.0)))*step(6.0,beat)*step(beat,6.35);
+  float who=max(1.0-smoothstep(0.05,0.06,length((p-vec2(0.0,0.69))*vec2(1.15,0.85))),box(p,vec2(0.0,0.47),vec2(0.12,0.16)));
+  light*=1.0-0.93*max(chair,who*there);
+  float line=step(0.9965,h(vec2(floor(vUv.x*260.0),floor(uTime*3.0)))), speck=step(0.9988,h(vec2(floor(vUv.x*150.0)+f,floor(vUv.y*45.0))));
+  light=light*(0.93+0.07*sin(uTime*7.0))+(h(vUv*vec2(420.0,130.0)+f)-0.5)*0.09+0.16*line-0.5*speck;
+  light*=smoothstep(0.0,0.03,vUv.x)*smoothstep(1.0,0.97,vUv.x)*smoothstep(0.0,0.06,vUv.y)*smoothstep(1.0,0.94,vUv.y);
+  gl_FragColor=vec4(vec3(0.78,0.86,1.0)*max(light,0.0)*(0.42+0.75*uPower),1.0);
+  #include <tonemapping_fragment>
+  #include <colorspace_fragment>
+}`;
+
 type Draw = (k: Kit, d: MapDecor, seed: number, group: THREE.Group) => void;
 
-const DRAW: Record<DecorKind, Draw> = {
+const DRAW: Record<DecorKind | ShipDecorKind, Draw> = {
+  ...shipKinds({ newKit: () => new Kit(), turning, power: () => rides.power }),
   // A display window in a shopfront: a lit back panel with shapes standing in front of it.
   shopWindow(k, d, seed) {
     const [w, h] = d.size ?? [3, 2.1, 0], c = d.color ?? 0xffd9a0, y = 0.55 + h / 2;
@@ -311,6 +335,201 @@ const DRAW: Record<DecorKind, Draw> = {
   },
   fortuneTeller(k) { k.box(1.56, 0.5, 1.56, 0xc09a34, 0, 2.55, 0); k.box(1.2, 1.1, 0.04, 0x2a1838, 0, 1.55, 0.77); figureBust(k); k.ball(0.17, 0xa0d8ff, 0, 1.18, 0.86, 1.2); k.box(1.5, 0.1, 0.4, 0x7a5a2a, 0, 1, 0.9); },
   prizes(k, _d, seed) { for (let i = 0; i < 6; i++) { const c = [0xc4679a, 0x7aa0c4, 0xc4a04a, 0x6a9a6a][Math.floor((seed * 5 + i * 0.7) % 4)], x = -1.2 + i * 0.48; k.ball(0.14, c, x, 0.14, 0.06); k.ball(0.1, c, x, 0.34, 0.08); for (const s of [-1, 1]) k.ball(0.04, c, x + s * 0.08, 0.44, 0.07); } k.box(3.1, 0.08, 0.36, 0x5a4030, 0, -0.04, 0.08); },
+  // --- Offices. Everything faces +z: the side a person would sit or stand on.
+  officeDesk(k, d, seed) {
+    const wood = d.color ?? 0xa89c84, on = seed < 0.16, t = (n: number) => (seed * n) % 1;
+    k.box(1.56, 0.05, 0.8, wood, 0, 0.785, 0); k.box(0.42, 0.5, 0.03, 0x6c6a62, 0.5, 0.46, 0.38); for (const y of [0.34, 0.58]) k.box(0.16, 0.025, 0.03, 0x24282a, 0.5, y, 0.4);
+    const x = -0.12 + t(5) * 0.24;
+    k.box(0.44, 0.38, 0.4, 0xb4ac98, x, 1.03, -0.14); k.box(0.3, 0.06, 0.28, 0xa49c88, x, 0.83, -0.14); k.box(0.35, 0.28, 0.02, on ? 0x7fc8a4 : 0x141a1c, x, 1.04, 0.065, 0, 0, 0, on ? 0.6 : 0);
+    if (on) for (let i = 0; i < 4; i++) k.box(0.1 + t(7 + i) * 0.16, 0.015, 0.01, 0xd8ffe8, x - 0.06, 1.13 - i * 0.05, 0.08, 0, 0, 0, 0.9);
+    k.box(0.44, 0.03, 0.17, 0xb4ac98, x, 0.825, 0.24, 0, t(3) * 0.2 - 0.1); for (let i = 0; i < 3; i++) k.box(0.21, 0.012 + t(11 + i) * 0.05, 0.29, [0xd8d4c8, 0xc8b88a, 0x9ab0b8][i], (i ? 0.56 : -0.58) + i * 0.02, 0.83 + i * 0.03, i === 2 ? 0.05 : -0.1, 0, t(13 + i) * 0.8);
+    k.box(0.2, 0.07, 0.22, 0x33383c, -0.56, 0.85, 0.22); k.box(0.24, 0.05, 0.07, 0x3e4448, -0.56, 0.91, 0.2); k.tube(0.04, 0.035, 0.09, [0xb03a34, 0x34589a, 0xd8d0b8][Math.floor(t(17) * 3)], 0.36, 0.86, 0.24, 8);
+    // The chair, pushed back however its owner left it.
+    const a = (t(19) - 0.5) * 2.2, cx = (t(23) - 0.5) * 0.5, cz = 0.8 + t(29) * 0.2, c = [0x34465a, 0x5a3438, 0x3a4a40][Math.floor(t(31) * 3)];
+    k.tube(0.03, 0.03, 0.4, 0x2a2e30, cx, 0.26, cz, 6); for (let i = 0; i < 4; i++) k.box(0.05, 0.05, 0.52, 0x2a2e30, cx, 0.06, cz, 0, a + i * Math.PI / 4); k.box(0.46, 0.09, 0.46, c, cx, 0.49, cz, 0, a); k.box(0.42, 0.46, 0.07, c, cx + Math.sin(a) * 0.23, 0.84, cz + Math.cos(a) * 0.23, 0, a);
+    if (t(37) > 0.66) k.add(new THREE.ConeGeometry(0.09, 0.2, 10), [0xc03a3a, 0xd0a83a, 0x3a8a5a][Math.floor(t(41) * 3)], x, 1.32, -0.12, 0, 0, 0.12);
+  },
+  copier(k, _d, seed) {
+    k.box(1.56, 0.12, 0.94, 0xc4c4b8, 0, 1.12, 0); k.box(0.9, 0.09, 0.6, 0x3a4044, -0.2, 1.22, -0.05, -0.05); k.box(0.36, 0.03, 0.5, 0x2a3034, 0.52, 1.19, 0.1, 0.12); k.box(0.12, 0.012, 0.07, 0x8dffa0, 0.5, 1.215, 0.02, 0.12, 0, 0, seed > 0.4 ? 1 : 0.1);
+    for (const y of [0.24, 0.5]) { k.box(0.96, 0.22, 0.02, 0xb0b0a4, -0.18, y, 0.46); k.box(0.3, 0.03, 0.03, 0x3a4044, -0.18, y + 0.05, 0.48); } k.box(0.5, 0.04, 0.42, 0xa8a89c, -0.98, 0.86, 0, 0, 0, 0.2); for (let i = 0; i < 4; i++) k.box(0.3, 0.008, 0.21, 0xe0dccf, -0.95 + i * 0.03, 0.9 + i * 0.012, i * 0.02, 0, i * 0.3, 0.2);
+    for (let i = 0; i < 5; i++) k.box(0.21, 0.006, 0.29, 0xd8d4c6, -0.7 + ((seed * 9 + i * 0.37) % 1) * 1.4, 0.04 + i * 0.002, 0.6 + ((seed * 5 + i * 0.53) % 1) * 0.6, 0, i * 1.1);
+  },
+  fileCabinets(k, d, seed) {
+    const [w, h, z] = d.size ?? [1.7, 1.4, 0.7], n = Math.round(w / 0.5), rows = Math.round(h / 0.46), u = w / n, r = h / rows;
+    for (let i = 0; i < n; i++) for (let j = 0; j < rows; j++) { const open = (seed * 13 + i * 0.37 + j * 0.61) % 1 > 0.88 ? 0.28 : 0; k.box(u - 0.04, r - 0.04, 0.03 + open, open ? 0x7c8884 : 0x66726e, -w / 2 + (i + 0.5) * u, (j + 0.5) * r, z / 2 + 0.015 + open / 2); k.box(0.16, 0.025, 0.03, 0xb0b4ae, -w / 2 + (i + 0.5) * u, (j + 0.6) * r, z / 2 + 0.045 + open); k.box(0.12, 0.05, 0.012, 0xd8d4c4, -w / 2 + (i + 0.5) * u, (j + 0.78) * r, z / 2 + 0.038 + open); }
+    k.box(0.44, 0.3, 0.32, 0xa08458, -w * 0.22, h + 0.15, 0, 0, seed); k.box(0.3, 0.2, 0.24, 0xd8d2be, w * 0.24, h + 0.1, 0, 0, -seed);
+  },
+  projector(k) {
+    // A carousel slide projector on its stand, pointed over the chairs.
+    k.box(0.5, 0.2, 0.62, 0x24282c, 0, 1.16, 0); k.tube(0.22, 0.22, 0.09, 0x3a4044, 0, 1.31, -0.04, 20); k.tube(0.09, 0.1, 0.24, 0x14171a, 0, 1.17, 0.4, 14, Math.PI / 2); k.tube(0.078, 0.078, 0.02, 0xdce8ff, 0, 1.17, 0.53, 14, Math.PI / 2, 0, 1.8);
+    for (let i = 0; i < 20; i++) { const a = i / 20 * TAU; k.box(0.012, 0.05, 0.05, 0xd8d4c8, Math.sin(a) * 0.17, 1.37, -0.04 + Math.cos(a) * 0.17, 0, a); } k.box(0.4, 0.12, 0.2, 0xa08458, -0.3, 1.11, -0.34, 0, 0.3); k.box(0.03, 1.0, 0.03, 0x14171a, 0.3, 0.52, -0.56);
+  },
+  projectorScreen(k) {
+    // The last slide of the evening: the staff photograph, and one more at the back than there were staff.
+    k.box(5.5, 0.16, 0.16, 0x2a2e30, 0, 3.72, 0.1); k.box(5.3, 2.72, 0.03, 0x14181c, 0, 2.3, 0.05); k.box(5.1, 2.5, 0.02, 0x8ea6c4, 0, 2.3, 0.07, 0, 0, 0, 0.42); k.box(5.1, 0.7, 0.01, 0x5c6c84, 0, 1.4, 0.083, 0, 0, 0, 0.42); k.box(0.7, 0.05, 0.1, 0x2a2e30, 0, 0.92, 0.08);
+    for (let i = 0; i < 9; i++) { const x = -2 + i * 0.5, y = 1.95 + (i % 2) * 0.22 + (i % 3) * 0.05; k.box(0.36, 0.95, 0.008, 0x141a26, x, y - 0.42, 0.095); k.ball(0.12, i % 2 ? 0x1a2230 : 0x141a26, x, y + 0.18, 0.09, 0, 1, 1.2, 0.08); if (i !== 6) k.add(new THREE.ConeGeometry(0.08, 0.17, 3), 0xc8d4ea, x, y + 0.4, 0.1, 0, 0, 0, 0.5); }
+    k.box(0.3, 1.7, 0.008, 0x0a0d14, 1.24, 2.35, 0.088); k.ball(0.12, 0x0a0d14, 1.24, 3.24, 0.088, 0, 0.9, 1.5, 0.08); for (const s of [-1, 1]) k.box(0.06, 1.5, 0.008, 0x0a0d14, 1.24 + s * 0.24, 2.3, 0.086, 0, 0, s * 0.06);
+  },
+  chairRow(k, d, seed) {
+    const [w] = d.size ?? [3, 0.95, 0.8], n = Math.max(2, Math.round(w / 0.62));
+    for (let i = 0; i < n; i++) { const x = -w / 2 + (i + 0.5) * w / n, a = ((seed * 7 + i * 0.43) % 1 - 0.5) * 0.24; k.box(0.5, 0.07, 0.46, 0x34589a, x, 0.47, -0.04, 0, a); k.box(0.48, 0.4, 0.05, 0x34589a, x, 0.82, -0.3, -0.12, a); for (const s of [-1, 1]) { k.box(0.03, 0.46, 0.03, 0x9aa0a2, x + s * 0.21, 0.23, 0.16); k.box(0.03, 0.98, 0.03, 0x9aa0a2, x + s * 0.21, 0.49, -0.27); } }
+  },
+  boardTable(k, d, seed) {
+    const [w, h, z] = d.size ?? [8.6, 0.8, 1.7], n = Math.floor(w / 1.3);
+    k.box(w + 0.16, 0.06, z + 0.16, 0x6a4028, 0, h + 0.03, 0); k.box(0.36, 0.05, 0.3, 0x24282c, 0, h + 0.09, 0);
+    for (let i = 0; i < n; i++) for (const s of [-1, 1]) { const x = -w / 2 + (i + 0.5) * w / n, t = (seed * 11 + i * 0.37 + s * 0.21 + 1) % 1, out = z / 2 + 0.32 + t * 0.35, a = (t - 0.5) * 0.9; k.box(0.21, 0.01, 0.29, 0xe0dccf, x, h + 0.07, s * z * 0.28, 0, a); if (t < 0.2) continue; k.box(0.5, 0.08, 0.48, 0x2c3034, x, 0.5, s * out, 0, a); k.box(0.48, 0.62, 0.07, 0x2c3034, x, 0.92, s * (out + 0.24), 0, a); k.tube(0.04, 0.22, 0.44, 0x50565a, x, 0.24, s * out, 7); }
+  },
+  whiteboard(k, _d, seed) {
+    k.box(2.5, 1.34, 0.04, 0x8a9094, 0, 1.8, 0.02); k.box(2.38, 1.22, 0.02, 0xc8ccc8, 0, 1.8, 0.045); k.box(1.6, 0.04, 0.09, 0x8a9094, 0, 1.12, 0.06);
+    // Claims by month, climbing; the last bar runs off the top.
+    for (let i = 0; i < 7; i++) { const h = 0.12 + i * i * 0.017 + ((seed * 7 + i * 0.3) % 1) * 0.06; k.box(0.13, h, 0.008, i > 5 ? 0xa8282c : 0x34589a, -0.9 + i * 0.2, 1.3 + h / 2, 0.06); } k.box(1.5, 0.014, 0.008, 0x1a1e24, -0.3, 1.29, 0.06); for (let i = 0; i < 4; i++) k.box(0.34 + ((seed * 5 + i * 0.4) % 1) * 0.24, 0.022, 0.008, 0x1a1e24, 0.86, 2.2 - i * 0.13, 0.06);
+  },
+  waterCooler(k) { k.tube(0.17, 0.19, 0.44, 0x7ab0cc, 0, 1.62, 0, 14, 0, 0, 0.35); k.tube(0.07, 0.17, 0.1, 0x7ab0cc, 0, 1.36, 0, 14, 0, 0, 0.35); k.box(0.42, 0.3, 0.02, 0x3a4448, 0, 1.12, 0.31); for (const s of [-1, 1]) k.box(0.06, 0.07, 0.08, s > 0 ? 0xb03a34 : 0x34589a, s * 0.09, 1.16, 0.34); k.tube(0.05, 0.05, 0.4, 0xd8dcd8, 0.35, 1.16, 0.1, 8); for (let i = 0; i < 3; i++) k.tube(0.035, 0.028, 0.09, 0xd8dcd8, 0.2 + i * 0.16, 0.05, 0.5 + (i % 2) * 0.2, 7, Math.PI / 2, i); },
+  vending(k) {
+    k.box(1.1, 1.95, 0.8, 0x7a2430, 0, 0.975, 0); k.box(0.72, 1.3, 0.02, 0xe8f0e0, -0.12, 1.2, 0.41, 0, 0, 0, 0.32); k.box(1, 0.2, 0.02, 0xffe0b0, 0, 1.84, 0.41, 0, 0, 0, 0.6); k.box(0.18, 0.5, 0.03, 0x1a1e22, 0.4, 1.25, 0.41); k.box(0.7, 0.2, 0.03, 0x14171a, -0.1, 0.32, 0.41);
+    for (let r = 0; r < 4; r++) for (let i = 0; i < 5; i++) if ((r * 5 + i) % 7 !== 3) k.box(0.09, 0.2, 0.03, BULBS[(r + i * 2) % 5], -0.4 + i * 0.14, 0.7 + r * 0.31, 0.425, 0, 0, 0, 0.25);
+  },
+  buffet(k, d, seed) {
+    const [w, h, z] = d.size ?? [4.6, 0.9, 1.1];
+    k.box(w + 0.1, 0.04, z + 0.1, 0xe0dcd2, 0, h + 0.02, 0); for (const s of [-1, 1]) for (let i = 0; i < 12; i++) k.box(w / 12, 0.5 + (i % 2) * 0.05, 0.03, i % 2 ? 0xd4cfc4 : 0xc6c1b6, -w / 2 + (i + 0.5) * w / 12, h - 0.26, s * (z / 2 + 0.05));
+    k.ball(0.26, 0x8a2838, -w * 0.32, h + 0.16, 0, 0, 1, 0.7, 1); k.tube(0.34, 0.34, 0.03, 0xb8bcb8, w * 0.1, h + 0.05, 0, 16); k.tube(0.26, 0.26, 0.16, 0xe8e0d4, w * 0.1, h + 0.14, 0, 16); k.box(0.2, 0.18, 0.2, 0x6a3a24, w * 0.1 + 0.14, h + 0.15, 0.14, 0, 0.8);
+    for (let i = 0; i < 9; i++) { const x = -w / 2 + 0.3 + ((seed * 7 + i * 0.29) % 1) * (w - 0.6), zz = (((seed * 5 + i * 0.47) % 1) - 0.5) * z * 0.8; if (i % 3) k.tube(0.04, 0.03, 0.1, 0xc03a3a, x, h + 0.09, zz, 7, i % 4 ? 0 : Math.PI / 2); else k.tube(0.13, 0.1, 0.02, 0xd8d8d0, x, h + 0.05, zz, 12); }
+  },
+  streamer(k, d, seed) {
+    if (!d.to) return;
+    // Twisted crepe paper, sagging; one in three has let go and hangs from one end.
+    const dx = d.to.x - d.x, dz = d.to.z - d.z, long = Math.hypot(dx, dz), n = Math.max(8, Math.round(long / 0.4)), turn = Math.atan2(dx, dz), fallen = seed > 0.66, tint = [[0xa82632, 0x2f6a4a], [0xc09a34, 0xa82632], [0x2f6a4a, 0xd8d0b8]][Math.floor(seed * 3)];
+    for (let i = 0; i < n; i++) { const t = (i + 0.5) / n; if (fallen && t > 0.62) break; const sag = Math.cos(t * Math.PI) * (fallen ? -0.1 : 0.6) * Math.PI / long; k.box(0.13, 0.012, long / n + 0.03, tint[i % 2], dx * t, -Math.sin(t * Math.PI) * 0.6, dz * t, sag, turn, i * 0.55); }
+    if (fallen) for (let i = 0; i < 5; i++) k.box(0.13, 0.36, 0.012, tint[i % 2], dx * 0.62, -0.72 - i * 0.34, dz * 0.62, 0, turn + i * 0.6);
+  },
+  deadTubes(k, d) { const [cols, , rows] = d.size ?? [3, 0, 2]; for (let i = 0; i < cols; i++) for (let j = 0; j < rows; j++) { const x = (i - (cols - 1) / 2) * 4.4, z = (j - (rows - 1) / 2) * 4.4; k.box(1.3, 0.05, 0.62, 0x5a6062, x, -0.02, z); for (const s of [-1, 1]) k.box(1.2, 0.04, 0.05, 0xa8b0ae, x, -0.06, z + s * 0.15); } },
+  brokenWindow(k, d, seed) {
+    // A steel frame, teeth of glass left in the edges, and a blind hanging by one cord.
+    const [w, h] = d.size ?? [3.84, 2, 0], tilt = (seed - 0.5) * 0.1;
+    k.box(w, 0.06, 0.42, 0x3a4246, 0, 0.03, 0); for (const x of [-w / 2 + 0.03, 0, w / 2 - 0.03]) k.box(0.06, h, 0.1, 0x3a4246, x, h / 2, 0); k.box(w, 0.08, 0.12, 0x3a4246, 0, h - 0.18, 0);
+    for (let i = 0; i < 16; i++) { const t = (seed * 9 + i * 0.37) % 1, x = -w / 2 + 0.1 + (i + 0.5) * (w - 0.2) / 16; if (t > 0.3) k.add(new THREE.ConeGeometry(0.05 + t * 0.07, 0.1 + t * 0.2, 3).scale(1, 1, 0.12), 0x9cc0c8, x, 0.1 + t * 0.09, 0, 0, 0, (t - 0.5) * 0.5, 0.3); }
+    if (h > 1.5) for (let i = 0; i < 6; i++) k.box(w / 2 - 0.12, 0.012, 0.1, 0xb8b4a4, seed > 0.5 ? -w / 4 : w / 4, h - 0.26 - i * 0.065, 0.07, 0.5, 0, tilt * (i + 1) * 0.4);
+  },
+  // --- The snowed-in yard.
+  snowCar(k, d, seed) {
+    const c = d.color ?? 0x2f4458, white = 0xdfe8f2;
+    k.box(1.84, 0.56, 4.36, c, 0, 0.62, 0); k.box(1.56, 0.5, 2.1, 0x10161c, 0, 1.13, -0.15); for (const z of [-1.18, -0.15, 0.86]) k.box(1.62, 0.52, 0.09, c, 0, 1.13, z);
+    k.box(1.66, 0.16, 2.2, white, 0, 1.45, -0.15); k.box(1.7, 0.12, 1.1, white, 0, 0.95, 1.62, 0.05); k.box(1.7, 0.12, 0.86, white, 0, 0.95, -1.74); k.box(1.4, 0.5, 0.06, white, 0, 1.16, 0.98, -0.35);
+    for (const s of [-1, 1]) for (const z of [-1.35, 1.35]) k.tube(0.32, 0.32, 0.22, 0x101214, s * 0.86, 0.32, z, 14, 0, Math.PI / 2);
+    for (const s of [-1, 1]) { k.box(0.3, 0.14, 0.03, 0x8a2420, s * 0.68, 0.72, -2.19); k.box(0.32, 0.16, 0.03, 0xc8d0d0, s * 0.64, 0.72, 2.19); k.ball(0.5, white, s * 0.95, 0.02, 1.7 - seed * 3, 0, 0.8, 0.5, 2.2); } k.box(0.5, 0.12, 0.03, 0xd8d8c8, 0, 0.52, 2.2);
+  },
+  snowman(k, _d, seed) {
+    const white = 0xd4dfec; k.ball(0.46, white, 0, 0.38, 0); k.ball(0.33, white, 0.02, 0.98, 0); k.ball(0.23, white, 0.05, 1.42, 0.03);
+    k.add(new THREE.ConeGeometry(0.035, 0.26, 7), 0xd0691c, 0.05, 1.42, 0.34, Math.PI / 2); for (const s of [-1, 1]) { k.ball(0.03, 0x101214, 0.05 + s * 0.08, 1.49, 0.23); k.box(0.62, 0.03, 0.03, 0x3a2a1e, s * 0.55, 1.1 + s * 0.06, 0, 0, 0, s * 0.45); }
+    k.box(0.09, 0.5, 0.02, 0x7a2430, 0.02, 0.98, 0.33, -0.12); k.tube(0.24, 0.24, 0.07, 0x7a2430, 0.04, 1.23, 0.02, 14); if (seed > 0.3) { k.tube(0.26, 0.26, 0.02, 0x17181a, 0.05, 1.6, 0.02, 14); k.tube(0.16, 0.16, 0.24, 0x17181a, 0.05, 1.72, 0.02, 14); }
+  },
+  yardLamp(k) { k.tube(0.06, 0.09, 5.1, 0x3a4246, 0, 2.55, 0, 8); k.tube(0.16, 0.2, 0.4, 0x3a4246, 0, 0.2, 0, 10); k.box(0.07, 0.07, 1.3, 0x3a4246, 0, 5.02, 0.6); k.ball(0.42, 0xdfe8f2, 0, 0, 0, 0, 1.2, 0.5, 1.2); },
+  gateHut(k) {
+    k.box(2, 1.1, 2, 0x55626a, 0, 0.55, 0); k.box(1.9, 1.2, 1.9, 0x0e1418, 0, 1.65, 0); for (const x of [-1, 1]) for (const z of [-1, 1]) k.box(0.12, 2.5, 0.12, 0x46525a, x * 0.95, 1.25, z * 0.95); for (const s of [-1, 1]) { k.box(2, 0.08, 0.1, 0x46525a, 0, 1.12, s * 0.97); k.box(0.1, 0.08, 2, 0x46525a, s * 0.97, 1.12, 0); }
+    k.box(2, 0.2, 2, 0x46525a, 0, 2.35, 0); k.box(2.4, 0.1, 2.4, 0x3a444a, 0, 2.5, 0); k.box(2.3, 0.2, 2.3, 0xdfe8f2, 0, 2.63, 0); k.box(0.5, 0.36, 0.02, 0xffc070, 0.4, 1.7, 0.96, 0, 0, 0, 0.35);
+    k.box(0.16, 1, 0.16, 0x8a2a2c, 0.2, 0.5, 1.5); for (let i = 0; i < 6; i++) k.box(0.1, 0.1, 0.5, i % 2 ? 0xd8d4c8 : 0xa82a2c, 0.2, 1.05 + i * 0.36, 1.6 + i * 0.2, -1.07);
+  },
+  ticketBooth(k) {
+    // A gilt sentry box with glass on all sides; the blind is down on one.
+    k.box(1.9, 1.05, 1.9, 0x6a2028, 0, 0.525, 0); k.box(2.06, 0.09, 2.06, 0xc09a4a, 0, 1.09, 0); k.box(2.04, 0.14, 2.04, 0x3a1a14, 0, 0.07, 0);
+    for (const x of [-1, 1]) for (const z of [-1, 1]) { k.tube(0.07, 0.07, 1.3, 0xc09a4a, x * 0.88, 1.75, z * 0.88, 8); k.box(0.3, 0.7, 0.03, 0xb8923e, x * 0.5, 0.55, z * 0.96); k.box(0.03, 0.7, 0.3, 0xb8923e, x * 0.96, 0.55, z * 0.5); }
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2, s = Math.sin(a), c = Math.cos(a); k.box(1.6, 1.12, 0.03, i === 2 ? 0x8a7a58 : 0xffc878, s * 0.84, 1.72, c * 0.84, 0, a, 0, i === 2 ? 0 : 0.24); k.box(0.05, 1.2, 0.05, 0xc09a4a, s * 0.87, 1.72, c * 0.87); k.tube(0.19, 0.19, 0.04, 0x2a1a14, s * 0.89, 1.42, c * 0.89, 14, i % 2 ? 0 : Math.PI / 2, i % 2 ? Math.PI / 2 : 0); }
+    // Someone is in there, or their coat is.
+    k.box(0.5, 0.62, 0.02, 0x140a08, 0.26, 1.42, 0.862); k.ball(0.14, 0x140a08, 0.26, 1.86, 0.862, 0, 1, 1.2, 0.08);
+    k.box(2.1, 0.3, 2.1, 0x6a2028, 0, 2.5, 0); k.box(2.2, 0.07, 2.2, 0xc09a4a, 0, 2.67, 0); k.add(new THREE.SphereGeometry(0.85, 12, 6, 0, TAU, 0, Math.PI / 2).scale(1, 0.6, 1), 0x9a7838, 0, 2.7, 0); k.ball(0.09, 0xffd890, 0, 3.27, 0, 1.4);
+    for (let i = 0; i < 28; i++) { const side = Math.floor(i / 7), t = ((i % 7) - 3) * 0.31, a = side * Math.PI / 2; if (i % 9 !== 4) k.ball(0.035, 0xffd27a, Math.sin(a) * 1.08 + Math.cos(a) * t, 2.5, Math.cos(a) * 1.08 - Math.sin(a) * t, 1.5); }
+  },
+  vanity(k, _d, seed) {
+    // Three-sided mirror in a frame of bulbs, half of them gone; a stool pushed back from it.
+    k.box(1.36, 1.12, 0.05, 0x4a3324, 0, 1.44, -0.36); k.box(1.1, 0.88, 0.02, 0x9ab0bc, 0, 1.44, -0.325, 0, 0, 0, 0.16);
+    for (const s of [-1, 1]) { k.box(0.5, 1, 0.04, 0x4a3324, s * 0.9, 1.4, -0.24, 0, -s * 0.5); k.box(0.38, 0.86, 0.02, 0x9ab0bc, s * 0.89, 1.4, -0.21, 0, -s * 0.5, 0, 0.12); for (let i = 0; i < 4; i++) k.ball(0.042, 0xffdca0, s * 0.62, 1.03 + i * 0.27, -0.3, (seed * 10 + i * 3 + s) % 5 > 2.4 ? 1.7 : 0.12); }
+    for (let i = 0; i < 4; i++) k.ball(0.042, 0xffdca0, -0.42 + i * 0.28, 1.95, -0.3, (seed * 7 + i * 2) % 3 > 1 ? 1.7 : 0.12);
+    for (let i = 0; i < 6; i++) { const t = (seed * 9 + i * 0.37) % 1; k.tube(0.04, 0.045, 0.07 + t * 0.12, [0xc8a0a0, 0x8a2430, 0xd8cfb8][i % 3], -0.95 + i * 0.36, 0.9 + t * 0.05, 0.12 + t * 0.2, 8); }
+    k.box(0.34, 0.012, 0.24, 0x2a1a14, 0.5, 0.86, 0.12, 0, 0.4); k.ball(0.14, 0xa88448, -0.72, 0.98, -0.06, 0, 1, 0.8, 1); // a wig on its block
+    k.tube(0.2, 0.2, 0.07, 0x7a2430, seed * 0.5, 0.52, 1.0, 12); k.tube(0.03, 0.12, 0.5, 0x6a6e70, seed * 0.5, 0.25, 1.0, 7);
+  },
+  filmProjector(k) {
+    // Faces +z: lamp house at the back, film path in the middle, a reel above and one below.
+    k.tube(0.1, 0.26, 0.9, 0x2a2f30, 0, 0.45, 0, 10); k.box(0.42, 0.62, 0.62, 0x39423f, 0, 1.2, -0.36); k.box(0.3, 0.5, 0.42, 0x4a5450, 0, 1.24, 0.16); k.tube(0.09, 0.11, 0.42, 0x15181a, 0, 1.3, 0.55, 12, Math.PI / 2); k.tube(0.085, 0.085, 0.02, 0xdfe8ff, 0, 1.3, 0.77, 12, Math.PI / 2, 0, 1.6);
+    for (const [y, z] of [[1.92, 0.08], [0.72, 0.34]] as const) for (const x of [-0.05, 0.05]) { k.tube(0.36, 0.36, 0.015, 0x9aa0a0, x + 0.16, y, z, 20, 0, Math.PI / 2); k.tube(0.26, 0.26, 0.05, 0x16100e, 0.16, y, z, 16, 0, Math.PI / 2); }
+    k.box(0.02, 0.62, 0.03, 0x1c1410, 0.16, 1.5, 0.3, 0.12); k.tube(0.09, 0.09, 2, 0x5a5e5c, 0, 2.5, -0.42, 10); for (let i = 0; i < 3; i++) k.box(0.02, 0.05, 0.36, 0xffb060, 0.215, 1.04 + i * 0.13, -0.36, 0, 0, 0, 0.9); k.box(0.7, 0.05, 1.3, 0x23282a, 0, 0.03, 0);
+  },
+  movieScreen(k, d, _seed, group) {
+    // The film never stopped: a chair in a pool of light. Now and then, for a frame or two, somebody is in it.
+    const w = 13, h = 3.9, y = 2.45;
+    k.box(w + 0.7, h + 0.6, 0.06, 0x100c0c, 0, y, 0.04);
+    const picture = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uPower: { value: 0 } }, vertexShader: 'varying vec2 vUv; void main(){ vUv=uv; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }', fragmentShader: MOVIE }));
+    picture.name = 'movie-picture'; picture.rotation.y = d.turn ?? 0; picture.position.set(Math.sin(d.turn ?? 0) * 0.09, y, Math.cos(d.turn ?? 0) * 0.09);
+    const uniforms = (picture.material as THREE.ShaderMaterial).uniforms;
+    picture.onBeforeRender = () => { uniforms.uTime.value = (performance.now() / 1000) % 600; uniforms.uPower.value = rides.power; };
+    group.add(picture);
+    if (!d.to) return;
+    // The beam overhead, faint until the projector runs in earnest.
+    const from = new THREE.Vector3(d.to.x - d.x, 1.95, d.to.z - d.z), to = new THREE.Vector3(Math.sin(d.turn ?? 0) * 0.3, y, 0), length = from.distanceTo(to);
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 1.8, length, 24, 1, true).translate(0, -length / 2, 0).scale(1.9, 1, 1), new THREE.ShaderMaterial({ uniforms: { uPower: uniforms.uPower }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      vertexShader: 'varying float vT; varying vec3 vN; varying vec3 vV; void main(){ vT=uv.y; vec4 p=modelViewMatrix*vec4(position,1.0); vN=normalMatrix*normal; vV=-p.xyz; gl_Position=projectionMatrix*p; }',
+      fragmentShader: 'uniform float uPower; varying float vT; varying vec3 vN; varying vec3 vV; void main(){ float a=(0.018+0.05*uPower)*pow(abs(dot(normalize(vN),normalize(vV))),1.5)*(0.35+0.65*vT*vT)*smoothstep(0.5,4.0,length(vV)); gl_FragColor=vec4(vec3(0.72,0.8,1.0)*a,a); }' }));
+    beam.name = 'movie-beam'; beam.position.copy(from); beam.quaternion.setFromUnitVectors(new THREE.Vector3(0, -1, 0), to.clone().sub(from).normalize()); beam.renderOrder = 5;
+    group.add(beam);
+  },
+  curtain(k, d) {
+    const [w, h] = d.size ?? [3, 4, 0], n = Math.max(4, Math.round(w / 0.17)), c = d.color ?? 0x7a1a26, dark = new THREE.Color(c).multiplyScalar(0.62).getHex();
+    for (let i = 0; i < n; i++) k.box(w / n + 0.03, h - (i % 3) * 0.02, 0.1, i % 2 ? dark : c, -w / 2 + (i + 0.5) * w / n, h / 2 + 0.04, i % 2 ? 0.05 : -0.05);
+    k.box(w, 0.12, 0.26, 0xb8923e, 0, 0.2, 0); k.box(w + 0.1, 0.34, 0.34, c, 0, h - 0.05, 0); k.box(w + 0.12, 0.07, 0.36, 0xb8923e, 0, h - 0.24, 0);
+  },
+  filmCans(k, d, seed) {
+    // Flat round tins stacked along both long faces of a shelf.
+    const [w, h, z] = d.size ?? [1, 2, 1], alongX = w >= z, long = alongX ? w : z, half = (alongX ? z : w) / 2, n = Math.max(2, Math.floor(long / 0.48));
+    for (let shelf = 0; shelf * 0.6 + 0.45 < h; shelf++) for (const side of [-1, 1]) {
+      const y = 0.25 + shelf * 0.6; if (alongX) k.box(long, 0.04, 0.3, 0x2c2a28, 0, y, side * (half + 0.12)); else k.box(0.3, 0.04, long, 0x2c2a28, side * (half + 0.12), y, 0);
+      for (let i = 0; i < n; i++) { const t = (seed * 19 + i * 0.43 + shelf * 0.29 + side * 0.17 + 1) % 1, u = -long / 2 + (i + 0.5) * long / n, v = side * (half + 0.13), tins = Math.floor(t * 5); for (let j = 0; j < tins; j++) k.tube(0.19, 0.19, 0.055, [0x9aa0a0, 0x7a8286, 0xa8925a][(i + j) % 3], alongX ? u + j * 0.01 : v, y + 0.055 + j * 0.065, alongX ? v : u, 12); }
+    }
+  },
+  settee(k, d) {
+    // Buttoned plush, back towards -z; a square one is the round island seat of a grand lounge.
+    const [w, h, z] = d.size ?? [2.4, 0.95, 1], c = d.color ?? 0x7a1f2a, dark = new THREE.Color(c).multiplyScalar(0.7).getHex();
+    if (w === z) {
+      k.tube(w / 2, w / 2 - 0.08, 0.34, c, 0, 0.32, 0, 24); k.tube(w / 2 - 0.05, w / 2 - 0.05, 0.16, 0x2a1710, 0, 0.09, 0, 24); k.tube(0.42, 0.68, h - 0.46, dark, 0, h / 2 + 0.23, 0, 20); k.tube(0.5, 0.5, 0.08, 0xb8923e, 0, h, 0, 20);
+      for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; k.box(0.03, 0.36, 0.03, dark, Math.sin(a) * (w / 2), 0.32, Math.cos(a) * (w / 2)); k.ball(0.03, 0xb8923e, Math.sin(a) * 0.58, 0.72, Math.cos(a) * 0.58); }
+      return;
+    }
+    const n = Math.max(2, Math.round(w / 0.72)), step = (w - 0.36) / n;
+    k.box(w, 0.14, z - 0.1, 0x2a1710, 0, 0.14, 0); k.box(w - 0.1, h - 0.24, 0.24, dark, 0, h / 2 + 0.1, -z / 2 + 0.13); k.box(w, 0.07, 0.3, 0x5a3420, 0, h, -z / 2 + 0.14);
+    for (let i = 0; i < n; i++) { const x = -w / 2 + 0.18 + (i + 0.5) * step; k.box(step - 0.03, 0.22, z - 0.34, c, x, 0.36, 0.1, -0.03); k.box(step - 0.04, h - 0.52, 0.1, c, x, h / 2 + 0.2, -z / 2 + 0.28, -0.1); k.ball(0.022, 0xb8923e, x, h / 2 + 0.22, -z / 2 + 0.34); }
+    for (const s of [-1, 1]) { k.box(0.17, 0.46, z, dark, s * (w / 2 - 0.085), 0.42, 0); k.tube(0.11, 0.11, z, 0x5a3420, s * (w / 2 - 0.085), 0.68, 0, 10, Math.PI / 2); for (const v of [-1, 1]) k.tube(0.04, 0.03, 0.1, 0x1c100a, s * (w / 2 - 0.12), 0.05, v * (z / 2 - 0.12), 7); }
+  },
+  backdrop(k, d, seed) {
+    // A painted flat: night hills on one side, a drawing-room wall on the other, bare battens showing at the edge.
+    const [w, h, z] = d.size ?? [4, 3.4, 0.2], front = z / 2 + 0.012, sky = [0x2c4258, 0x4a3a58, 0x5a4634][Math.floor(seed * 3)];
+    k.box(w - 0.12, h - 0.14, 0.012, sky, 0, h / 2, front); k.add(new THREE.CircleGeometry(0.34, 22), 0xd8cfae, w * 0.22, h * 0.72, front + 0.012);
+    for (let i = 0; i < 5; i++) { const t = (seed * 7 + i * 0.37) % 1, r = 0.7 + t * 0.5; k.add(new THREE.CircleGeometry(r, 18, 0, Math.PI), [0x24382e, 0x31483a, 0x1c2c28][i % 3], Math.max(-w / 2 + r + 0.08, Math.min(w / 2 - r - 0.08, -w / 2 + (i + 0.5) * w / 5)), 0.1, front + 0.014 + i * 0.004); }
+    for (let i = 0; i < 9; i++) k.box(0.05, 0.05, 0.006, 0xd8cfae, -w * 0.42 + i * w * 0.1, h * (0.62 + ((seed * 13 + i * 0.41) % 1) * 0.3), front + 0.012, 0, 0, 0.78);
+    k.box(w - 0.12, h - 0.14, 0.012, 0x8a7858, 0, h / 2, -front); for (let i = 0; i < Math.round(w / 0.6); i++) k.box(0.16, h - 1.2, 0.008, 0x74603e, -w / 2 + 0.36 + i * 0.6, h / 2 + 0.45, -front - 0.01);
+    k.box(w - 0.12, 0.08, 0.03, 0x4a3420, 0, 1.02, -front - 0.012); k.box(0.92, 1.3, 0.02, 0x3a2818, 0, h * 0.62, -front - 0.014); k.box(0.74, 1.12, 0.02, 0x9ab0c0, 0, h * 0.62, -front - 0.022);
+    for (const s of [-1, 1]) k.box(0.07, 0.07, 0.9, 0x6a5236, s * w * 0.3, 0.05, -front - 0.4);
+  },
+  rain(_k, d, _seed, group) {
+    // Thin streaks over an open yard, all in one draw; the shader does the falling.
+    const [w, h, z] = d.size ?? [10, 9, 10], n = Math.min(260, Math.round(w * z * 0.8)), at = new Float32Array(n * 6), phase = new Float32Array(n * 4);
+    for (let i = 0; i < n; i++) { const x = (hash01(`rain-x:${d.x}:${i}`) - 0.5) * w, y = hash01(`rain-y:${i}`), v = (hash01(`rain-z:${d.z}:${i}`) - 0.5) * z; at.set([x, 0, v, x + 0.02, 0, v], i * 6); phase.set([y, 0, y, 1], i * 4); }
+    const geometry = new THREE.BufferGeometry(); geometry.setAttribute('position', new THREE.BufferAttribute(at, 3)); geometry.setAttribute('fall', new THREE.BufferAttribute(phase, 2)); geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(0, h / 2, 0), Math.hypot(w, h, z) / 2);
+    const rain = new THREE.LineSegments(geometry, new THREE.ShaderMaterial({ uniforms: { uTime: { value: 0 }, uHeight: { value: h } }, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+      vertexShader: 'uniform float uTime; uniform float uHeight; attribute vec2 fall; varying float vA; void main(){ vec3 p=position; float y=fract(fall.x-uTime*(1.0+fall.x*0.25)); p.y=y*uHeight+fall.y*0.42; vec4 m=modelViewMatrix*vec4(p,1.0); vA=(0.3+0.7*fall.y)*smoothstep(26.0,5.0,-m.z); gl_Position=projectionMatrix*m; }',
+      fragmentShader: 'varying float vA; void main(){ gl_FragColor=vec4(vec3(0.5,0.6,0.75)*0.2*vA,vA); }' }));
+    const time = (rain.material as THREE.ShaderMaterial).uniforms.uTime;
+    rain.name = 'rain'; rain.renderOrder = 6; rain.onBeforeRender = () => { time.value = (performance.now() / 1000) % 1000; };
+    group.add(rain);
+  },
+  dustbins(k, _d, seed) {
+    for (const s of [-1, 1]) { const x = s * 0.47, lid = s > 0 ? 0.12 : 0; k.tube(0.4, 0.34, 0.95, 0x6a7274, x, 0.48, 0, 14); for (const y of [0.3, 0.7]) k.tube(0.41, 0.4, 0.04, 0x83898a, x, y, 0, 14); k.tube(0.1, 0.44, 0.1, 0x787f80, x + lid, 1.02, 0, 14, 0, lid * 2.4); }
+    k.ball(0.32, 0x15171a, 0.1, 0.24, 0.62, 0, 1.2, 0.8, 1); k.ball(0.24, 0x1b1d20, -0.55, 0.18, 0.6 + seed * 0.1, 0, 1, 0.8, 1); k.box(0.5, 0.02, 0.36, 0x8a7a58, 0.75, 0.02, 0.66, 0, seed * 4);
+  },
+  boiler(k) {
+    // Faces +z. The door is ajar and there is a fire behind it.
+    k.tube(1.02, 1.02, 2.1, 0x5a4a42, 0, 1.45, 0, 20, Math.PI / 2); for (const z of [-0.8, 0, 0.8]) k.add(new THREE.TorusGeometry(1.03, 0.04, 6, 24), 0x2c2624, 0, 1.45, z); k.box(1.9, 0.5, 2.1, 0x3a3432, 0, 0.25, 0);
+    k.tube(0.52, 0.52, 0.06, 0xff6a1e, 0, 1.2, 1.07, 18, Math.PI / 2, 0, 1.1); for (let i = 0; i < 5; i++) k.box(0.05, 0.9, 0.05, 0x1c1614, -0.34 + i * 0.17, 1.2, 1.11); k.tube(0.56, 0.56, 0.07, 0x2c2624, 0.68, 1.2, 1.36, 18, Math.PI / 2, 0.0);
+    k.tube(0.16, 0.16, 0.05, 0xe8dcc0, -0.5, 2.0, 1.08, 14, Math.PI / 2); k.tube(0.2, 0.2, 3.2, 0x4a403a, 0, 4, -0.6, 12); for (const s of [-1, 1]) k.tube(0.08, 0.08, 3.4, 0x7a5236, s * 0.75, 3.9, 0.4, 8);
+  },
 };
 function figureBust(k: Kit) { k.tube(0.24, 0.32, 0.5, 0x7a2a5a, 0, 1.38, 0.84, 10); k.ball(0.15, 0xd8b898, 0, 1.76, 0.86, 0, 0.9, 1.15, 0.9); k.ball(0.18, 0xb8862c, 0, 1.86, 0.83, 0, 1.05, 0.7, 1); for (const s of [-1, 1]) k.ball(0.02, 0xfff0d0, s * 0.055, 1.78, 1, 2); }
 
@@ -358,16 +577,16 @@ function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undef
 export function dressPlace(group: THREE.Group, map: GrayboxMap) {
   const kit = new Kit();
   for (const [index, item] of (map.decor ?? []).entries()) {
-    const y = (item.y ?? 0) + (item.onWall || item.kind === 'lights' ? 0 : groundAt(map, item.x, item.z)), scale = item.scale ?? 1;
+    const y = (item.y ?? 0) + (item.onWall || item.kind === 'lights' || item.kind === 'streamer' ? 0 : groundAt(map, item.x, item.z)), scale = item.scale ?? 1;
     const frame = new THREE.Matrix4().compose(new THREE.Vector3(item.x, y, item.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), item.turn ?? 0), new THREE.Vector3(scale, scale, scale));
     const moving = new THREE.Group();
     kit.frame.copy(frame);
     DRAW[item.kind](kit, item, hash01(`${map.id}:${item.kind}:${index}`), moving);
     if (moving.children.length) { moving.position.set(item.x, y, item.z); group.add(moving); }
   }
-  // Snow lies along the top of every hedge.
+  // Snow lies along the top of every hedge and garden wall.
   kit.frame.identity();
-  for (const box of map.geometry) if (map.id === 'grand-aspen' && box.id.startsWith('hedge')) kit.box(box.size.x + 0.12, 0.16, box.size.z + 0.12, 0xdfe8f2, box.position.x, box.position.y + box.size.y / 2 + 0.05, box.position.z);
+  for (const box of map.geometry) if ((map.id === 'grand-aspen' && box.id.startsWith('hedge')) || (map.id === 'sterling-house' && /^(yard|alley-baffle)-/.test(box.id))) kit.box(box.size.x + 0.12, 0.16, box.size.z + 0.12, 0xdfe8f2, box.position.x, box.position.y + box.size.y / 2 + 0.05, box.position.z);
   // Funhouse glass: every panel is framed in tube light, so the maze is corridors of glowing frames.
   let pane = 0;
   for (const box of map.geometry) {

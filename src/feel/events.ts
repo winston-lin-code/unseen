@@ -113,7 +113,7 @@ export type FeelEvent =
   | { kind: 'localMarked' }
   | { kind: 'entityMarked'; position: Vec3 }
   | { kind: 'reveal'; position: Vec3; local: boolean }
-  | { kind: 'pickup'; propId: string }
+  | { kind: 'pickup'; propId: string; propKind: PropState['kind'] }
   | { kind: 'throw'; propId: string; position: Vec3; local: boolean }
   | { kind: 'impact'; propId: string; propKind: PropState['kind']; position: Vec3; speed: number }
   | { kind: 'noise'; noise: NoiseState }
@@ -189,7 +189,7 @@ export class SnapshotEventDetector {
     for (const prop of snapshot.props) {
       const before = prevProps.get(prop.id);
       if (!before) continue;
-      if (prop.carrierId === localId && before.carrierId !== localId) events.push({ kind: 'pickup', propId: prop.id });
+      if (prop.carrierId === localId && before.carrierId !== localId) events.push({ kind: 'pickup', propId: prop.id, propKind: prop.kind });
       if (before.carrierId && !prop.carrierId && (prop.position.y > 0.05 || Math.hypot(prop.velocity.x, prop.velocity.z) > 1)) {
         events.push({ kind: 'throw', propId: prop.id, position: { ...prop.position }, local: before.carrierId === localId });
       }

@@ -108,7 +108,8 @@ void main() {
   float boil = uNoise(vUnseenRest * vec3(9.0, 6.0, 9.0) + vec3(0.0, uTime * 1.5, 0.0)) - 0.5;
   float ripple = (n.y * 0.5 + boil) * smoothstep(0.0, 0.55, facing) * uWarp * 1.9;
   if (abs(ripple) < 0.006) discard;
-  gl_FragColor = vec4(vec3(0.5 * (1.0 + clamp(ripple, -0.2, 0.2))), 1.0);
+  // The picture is still linear light here; the curve makes the ripple as strong as it was meant on screen.
+  gl_FragColor = vec4(vec3(0.5 * pow(1.0 + clamp(ripple, -0.2, 0.2), 1.75)), 1.0);
 }`;
 
 const VEIL_VERTEX = /* glsl */ `

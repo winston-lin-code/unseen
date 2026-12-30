@@ -3,6 +3,7 @@
  * so the decisions here are unit-testable. Everything is derived from GrayboxMap data;
  * the only per-map knowledge is the mood profile keyed by the stable map id.
  */
+import { groundAt } from '../../shared/maps/mapRules';
 import type { AtmosphereCue, GrayboxMap, MapBox, MapPoint } from '../../shared/maps/types';
 
 export type MapTheme = 'facility' | 'suburb' | 'manor';
@@ -10,7 +11,7 @@ export type MapTheme = 'facility' | 'suburb' | 'manor';
 export interface MapMood {
   theme: MapTheme;
   /** Which carpet is laid. */
-  carpet?: 'arcade' | 'hotel';
+  carpet?: 'arcade' | 'hotel' | 'office' | 'ferry';
   /** Indoor maps get a render-only ceiling and no sky. */
   indoor: boolean;
   background: number;
@@ -68,8 +69,10 @@ export function themeForMap(map: Pick<GrayboxMap, 'id' | 'floors' | 'geometry'>)
   if (map.id === 'research-facility') return 'facility';
   if (map.id === 'hollow-lane') return 'suburb';
   if (map.id === 'ashgrove-manor' || map.id === 'grand-aspen') return 'manor';
-  if (map.id === 'starfall-galleria') return 'facility';
+  if (map.id === 'starfall-galleria' || map.id === 'sterling-house') return 'facility';
   if (map.id === 'merriweather-pier') return 'suburb';
+  if (map.id === 'orpheum-theatre') return 'manor';
+  if (map.id === 'halcyon-ferry') return 'facility';
   // Unknown future maps: outdoor if a large share of floor area is asphalt/vegetation.
   const outdoor = map.floors.some((floor) => floor.material === 'asphalt' || floor.material === 'vegetation');
   return outdoor ? 'suburb' : 'facility';
@@ -88,6 +91,18 @@ const PLACES: Record<string, Partial<MapMood>> = {
   'merriweather-pier': {
     background: 0x0a1424, fogColor: 0x142338, fogDensity: 0.0088, hemiSky: 0x7a90c4, hemiGround: 0x44382e, hemiIntensity: 0.95,
     moonColor: 0xa8c4f4, moonIntensity: 0.5, practicalColor: 0xffb45c, dustColor: 0xc4d4e4,
+  },
+  'sterling-house': {
+    carpet: 'office', background: 0x0c1218, fogColor: 0x1a242c, fogDensity: 0.0112, hemiSky: 0xaab6be, hemiGround: 0x5a5c56, hemiIntensity: 0.92,
+    moonColor: 0xb4c8ec, moonIntensity: 0.5, moonDirection: { x: -0.5, y: 1, z: 0.35 }, practicalScale: 34, practicalColor: 0xd4e6dc, dustColor: 0xe8eef2,
+  },
+  'orpheum-theatre': {
+    carpet: 'hotel', background: 0x120c14, fogColor: 0x25161c, fogDensity: 0.0118, hemiSky: 0xb8938a, hemiGround: 0x6a463e, hemiIntensity: 1,
+    moonColor: 0xa4b4dc, moonIntensity: 0.42, moonDirection: { x: -0.35, y: 1, z: 0.45 }, practicalColor: 0xffb468, dustColor: 0xecd8b8,
+  },
+  'halcyon-ferry': {
+    carpet: 'ferry', background: 0x08121c, fogColor: 0x121e28, fogDensity: 0.0125, hemiSky: 0xa4b0b4, hemiGround: 0x5a5044, hemiIntensity: 1,
+    moonColor: 0xa4c0e4, moonIntensity: 0.4, moonDirection: { x: 0.8, y: 1, z: -0.35 }, practicalScale: 26, practicalColor: 0xffb870, flashlightColor: 0xfff4e4, dustColor: 0xc8d4d8,
   },
 };
 
@@ -139,7 +154,8 @@ export function isLampPost(box: MapBox) {
   return box.size.x <= 0.35 && box.size.z <= 0.35 && box.size.y >= 4 && top >= 4.5;
 }
 
-function styleForCue(theme: MapTheme, cue: AtmosphereCue): LightStyle {
+function styleForCue(theme: MapTheme, cue: AtmosphereCue, outdoors = false): LightStyle {
+  if (outdoors && theme === 'facility') return 'street';
   if (theme === 'manor') return cue.position.y >= 4 ? 'chandelier' : 'sconce';
   if (theme === 'suburb') return cue.position.y >= 4 ? 'street' : 'porch';
   return 'ceiling';
@@ -161,7 +177,7 @@ export function planMapLights(map: GrayboxMap, theme: MapTheme, mood: MapMood = 
       color: cue.color,
       intensity: Math.min(1.2, Math.max(0.15, cue.intensity)) * mood.practicalScale,
       distance: Math.min(26, Math.max(7, cue.radius * 1.35)),
-      style: styleForCue(theme, cue),
+      style: styleForCue(theme, cue, map.floors.some(f => f.openSky && Math.abs(f.x - cue.position.x) < f.width / 2 && Math.abs(f.z - cue.position.z) < f.depth / 2)),
       faulty: seed < 0.3,
       seed,
       coneHeight: Math.max(0, cue.position.y),
@@ -223,7 +239,7 @@ const DOOR_MAX = 5.6;
  * gap, fill it from the header height to the wall top and trim its lower edge. A room then ends at its
  * door instead of bleeding through a full-height slot. Kept above every body, so shots are unaffected.
  */
-export function doorHeaders(map: Pick<GrayboxMap, 'geometry'>): MapBox[] {
+export function doorHeaders(map: Pick<GrayboxMap, 'geometry' | 'rises'>): MapBox[] {
   const headers: MapBox[] = [];
   const walls = map.geometry.filter((b) => (b.kind === 'wall' || b.kind === 'building') && b.collisionId && b.position.y - b.size.y / 2 < 0.1 && b.size.y > 2.8);
   for (const along of ['x', 'z'] as const) {
@@ -241,7 +257,9 @@ export function doorHeaders(map: Pick<GrayboxMap, 'geometry'>): MapBox[] {
         const from = a.position[along] + a.size[along] / 2, to = b.position[along] - b.size[along] / 2;
         const gap = to - from;
         if (gap < DOOR_MIN || gap > DOOR_MAX) continue;
-        const top = a.size.y, clear = Math.min(DOOR_CLEAR, top * 0.74), thick = a.size[across];
+        const middle = { x: 0, z: 0 }; middle[along] = (from + to) / 2; middle[across] = a.position[across];
+        // A doorway on a raised floor is as tall as any other, measured from that floor.
+        const top = a.size.y, base = groundAt(map, middle.x, middle.z), clear = base + Math.min(DOOR_CLEAR, (top - base) * 0.74), thick = a.size[across];
         const piece = (id: string, y0: number, y1: number, length: number, depth: number, color: number, material: MapBox['material']) => {
           const position = { x: 0, y: (y0 + y1) / 2, z: 0 }, size = { x: 0, y: y1 - y0, z: 0 };
           position[along] = (from + to) / 2; position[across] = a.position[across];

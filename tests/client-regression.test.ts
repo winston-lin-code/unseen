@@ -4,7 +4,7 @@ import { escapeHtml, getAbilityKeys, getDownMessage, renderInteractionPrompt, re
 import type { PlayerState, RoomSnapshot, WardState } from '../shared/protocol';
 import { TIMER_WIN_LIT_WARDS } from '../shared/features';
 import { activeWardChannels, bearingArrow, channelProgress, cooldownFraction, directionToPoint, formatCooldown, hungerState, isRevivable, longDarkRemaining, parseMotionBearing, resolveContainment, resolveInteractionPrompt, resolveLightView, resolveMotionToast, resolvePhaseBanner, resolveRoundWinner, resolveVeilView, trackCooldown, wardDisplayState } from '../src/ui/hudState';
-import { calculateRenderPixelRatio, ClientResourceOwner, shouldReplaceCachedKind } from '../src/clientVisuals';
+import { ClientResourceOwner, shouldReplaceCachedKind } from '../src/clientVisuals';
 import { shouldRenderFirstPersonAvatar } from '../src/world';
 
 describe('first-person avatar rendering',()=>{
@@ -83,16 +83,6 @@ describe('client rendering lifecycle',()=>{
     resources.own(owned);resources.own(owned);
     resources.dispose();resources.dispose();
     expect(calls).toEqual({owned:1,unowned:0});
-  });
-
-  it('applies adaptive scale after capping base DPR at 1, 2, and 3',()=>{
-    expect(calculateRenderPixelRatio(1,1)).toBeCloseTo(1);
-    expect(calculateRenderPixelRatio(2,1)).toBeCloseTo(1.5);
-    expect(calculateRenderPixelRatio(3,1)).toBeCloseTo(1.5);
-    expect(calculateRenderPixelRatio(1,.7)).toBeCloseTo(.7);
-    expect(calculateRenderPixelRatio(2,.7)).toBeCloseTo(1.05);
-    expect(calculateRenderPixelRatio(3,.7)).toBeCloseTo(1.05);
-    expect(calculateRenderPixelRatio(2,4)).toBeCloseTo(1.5);
   });
 });
 
@@ -176,7 +166,7 @@ describe('UI markup',()=>{
   });
 
   it('lists every registered map by display name',()=>{
-    expect(getMapOptions().map(m=>m.name)).toEqual(['Starfall Galleria','Grand Aspen Hotel','Merriweather Pier','Hollow Lane','Ashgrove Manor']);
+    expect(getMapOptions().map(m=>m.name)).toEqual(['Starfall Galleria','Grand Aspen Hotel','Merriweather Pier','Hollow Lane','Ashgrove Manor','Sterling House','The Orpheum','MS Halcyon']);
   });
 
   it('keeps the ids other code relies on in the HUD',()=>{

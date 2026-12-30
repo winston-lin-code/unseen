@@ -79,13 +79,13 @@ export interface CameraProfile {
 /** Tuning constants: edit here. Humans are grounded and heavy; The Unseen floats. */
 export const CAMERA_PROFILES: Record<Role, CameraProfile> = {
   human: {
-    stepLength: 1.25, bobAmplitude: 0.042, sprintBobAmplitude: 0.064, crouchBobAmplitude: 0.022,
-    swayAmplitude: 0.022, rollAmplitude: 0.011, referenceSpeed: 3.8, sprintFov: 5, baseFov: 0,
+    stepLength: 1.25, bobAmplitude: 0.026, sprintBobAmplitude: 0.036, crouchBobAmplitude: 0.016,
+    swayAmplitude: 0.012, rollAmplitude: 0.005, referenceSpeed: 3.8, sprintFov: 5, baseFov: 0,
     breathAmplitude: 0.006, breathRate: 1.6, distortionFov: 0, distortionRoll: 0, threatFov: -4.5, landingScale: 1,
   },
   entity: {
     stepLength: 2.1, bobAmplitude: 0.016, sprintBobAmplitude: 0.022, crouchBobAmplitude: 0.01,
-    swayAmplitude: 0.03, rollAmplitude: 0.016, referenceSpeed: 5.8, sprintFov: 7, baseFov: 3,
+    swayAmplitude: 0.018, rollAmplitude: 0.008, referenceSpeed: 5.8, sprintFov: 7, baseFov: 3,
     breathAmplitude: 0.012, breathRate: 0.9, distortionFov: 1.4, distortionRoll: 0.009, threatFov: 2, landingScale: 0.45,
   },
 };

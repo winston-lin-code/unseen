@@ -55,7 +55,7 @@ export const VOICE_DISCLOSURE_TEXT =
 /** HUD control hints (30-second onboarding: every control readable in the HUD). */
 export const VOICE_HUD_HINTS = {
   human: 'Hold V: radio to all humans (30 s battery, dies in blackouts)',
-  entity: '2: mimic your newest stolen voice where you aim (8 s per voice; whispers if you have none)',
+  entity: '2: speak where you aim in the newest voice you stole. You steal one when a human talks within 15 m (each rests 8 s; with none, you whisper)',
 } as const;
 
 // ---------------------------------------------------------------------------

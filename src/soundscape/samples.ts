@@ -276,7 +276,6 @@ const RECIPES = {
     c.strike(0, 0.9, [[1500, 0.03, 1], [2700, 0.03, 0.9], [4300, 0.02, 0.7]], 0.12);
     for (let i = 0; i < 48; i++) { const u = c.rng(); c.strike(0.015 + u * u * 1.2, 0.55 * (1 - u) * c.rng(), [[c.between(2200, 8800), c.between(0.012, 0.07), 1], [c.between(4000, 9800), 0.015, 0.5]]); }
   } },
-  chime: { seconds: 1.1, variants: 2, build: (c, v) => { c.strike(0, 0.6, [[880, 0.2, 1], [2640, 0.08, 0.3], [4750, 0.03, 0.15]], 0.004); c.strike(0.085, 0.7, [[v ? 1174.7 : 1318.5, 0.26, 1], [3950, 0.08, 0.25]], 0.004); } },
   camera: { seconds: 1.7, variants: 1, build: (c) => {
     latch(c, 0, 0.7); latch(c, 0.055, 0.9, 0.7);
     c.noise({ at: 0.008, dur: 0.16, gain: 1, kind: 'low', freq: [[0, 5200], [1, 600]], attack: 0.0005, tau: 0.022 });
@@ -414,6 +413,8 @@ const RECIPES = {
     c.drive(2.2);
   } },
   blip: { seconds: 0.7, variants: 1, build: (c) => { c.strike(0.001, 1, [[1040, 0.11, 1], [2110, 0.05, 0.35], [3380, 0.02, 0.2]], 0); } },
+  /** An office telephone two rooms away: two warbling rings, and nobody picks up. */
+  deskPhone: { seconds: 5, variants: 2, build: (c, v) => { for (const at of [0, 2.4]) for (let i = 0; i < 20; i++) c.tone({ at: at + i * 0.055, dur: 0.055, gain: 0.5, freq: (i % 2 ? 860 : 690) * (v ? 1.05 : 1), attack: 0.006, tau: 0.09 }); } },
 } satisfies Record<string, Recipe>;
 
 export type SampleName = keyof typeof RECIPES;
@@ -469,6 +470,13 @@ export function renderBed(mapId: SoundPlace, rate: number): [Float32Array, Float
       for (let i = 0; i < foam.length; i++) { const t = i / rate, g = Math.pow(0.5 + 0.5 * Math.sin(2 * Math.PI * (3 / seconds) * t + side * 0.7), 3) * 0.8 + 0.15; c.data[i] += foam[i] * g; }
       steady(0.12, 'band', wander(500, 900), 4);
       for (let i = 0; i < 7; i++) c.strike(c.between(0.5, seconds - 1), c.between(0.03, 0.09), [[1240, 0.05, 1], [2710, 0.03, 0.5]], 0.05);
+    } else if (mapId === 'sterling-house') {
+      // Ventilation left running over empty desks, ballast hum, snow ticking on the glass, a clock on the wall.
+      steady(1, 'low', 230, 0.6);
+      steady(0.3, 'band', wander(560, 760), 0.6);
+      steady(0.3, 'band', wander(240, 430), 6);
+      for (const [f, g] of [[100, 0.12], [200, 0.045], [300, 0.03]]) c.tone({ dur: all, gain: g, freq: f, attack: 0.001, tau: 1e6 });
+      for (let k = 0; k < all - 0.2; k++) c.strike(k + (side ? 0.012 : 0), 0.03, [[1500, 0.012, 1], [2700, 0.008, 0.5]], 0.2);
     } else if (mapId === 'grand-aspen') {
       // A blizzard on the other side of thick glass, a fire's worth of warmth inside.
       steady(1, 'low', wander(170, 330), 0.7);
@@ -482,6 +490,13 @@ export function renderBed(mapId: SoundPlace, rate: number): [Float32Array, Float
       steady(0.42, 'band', wander(820, 1150), 0.5);
       for (const [f, g] of [[60, 0.09], [120, 0.1], [240, 0.05], [360, 0.03], [1080, 0.006]]) c.tone({ dur: all, gain: g, freq: f, attack: 0.001, tau: 1e6 });
       for (let k = 0; k * 0.7 < all - 0.2; k++) c.strike(k * 0.7 + (side ? 0.02 : 0), 0.035, [[210, 0.03, 1], [830, 0.012, 0.5]], 0.2);
+    } else if (mapId === 'halcyon-ferry') {
+      // Inside a steel hull: a generator decks away, vents, and the sea leaning on the plates.
+      steady(0.9, 'low', 180, 0.7);
+      steady(0.22, 'band', wander(420, 640), 0.7);
+      for (let i = 0; i < c.data.length; i++) c.data[i] *= 0.7 + 0.3 * Math.sin(2 * Math.PI * (2 / seconds) * i / rate + side * 0.6);
+      for (const [f, g] of [[50, 0.09], [75, 0.06], [100, 0.07], [150, 0.03], [250, 0.012]]) c.tone({ dur: all, gain: g, freq: f, attack: 0.001, tau: 1e6 });
+      for (let i = 0; i < 5; i++) c.strike(c.between(0.5, seconds - 1), c.between(0.03, 0.08), [[310, 0.16, 1], [742, 0.09, 0.5], [1630, 0.04, 0.3]], 0.05);
     } else if (mapId === 'ashgrove-manor') {
       // A big closed house: soft air, a flue that hums, timber settling somewhere.
       steady(1, 'low', 190, 0.7);
@@ -489,6 +504,13 @@ export function renderBed(mapId: SoundPlace, rate: number): [Float32Array, Float
       steady(0.12, 'band', wander(620, 980), 22);
       steady(0.05, 'high', 2500, 0.7);
       for (let i = 0; i < 6; i++) c.strike(c.between(0.5, seconds - 1), c.between(0.04, 0.12), WOOD.map(([f, t, l]) => [f * 1.4, t, l] as const), 0.2);
+    } else if (mapId === 'orpheum-theatre') {
+      // Rain drumming on a high roof, gutters running, and a loop of film ticking through its gate.
+      steady(0.8, 'low', 210, 0.6);
+      steady(0.4, 'band', wander(700, 1300), 0.5);
+      steady(0.1, 'high', 3800, 0.6);
+      steady(0.3, 'band', wander(140, 210), 14);
+      for (let k = 0; k * 0.1 < all - 0.1; k++) c.strike(k * 0.1 + (side ? 0.012 : 0), 0.018 + (k % 4 ? 0 : 0.012), [[1850, 0.006, 1], [3200, 0.004, 0.5]], 0.2);
     } else {
       // Plant noise: air handling, transformer harmonics, a fan slightly out of balance.
       steady(1, 'low', 210, 0.6);
@@ -519,8 +541,14 @@ export const ROOM_ACOUSTICS: Record<SoundPlace, { decay: readonly [number, numbe
   'grand-aspen': { decay: [0.3, 0.17, 0.045], bounces: [0.013, 0.022, 0.034], diffuse: 0.8, wet: 0.42 },
   // Open sea on every side: only the stalls answer.
   'merriweather-pier': { decay: [0.16, 0.1, 0.04], bounces: [0.041, 0.097], diffuse: 0.16, wet: 0.26 },
+  // Carpet tile and partitions under a low ceiling: close, dry, a flat slap off the hall walls.
+  'sterling-house': { decay: [0.26, 0.18, 0.07], bounces: [0.009, 0.019, 0.031, 0.044], diffuse: 0.85, wet: 0.4 },
   // Panelled halls: long and dark.
   'ashgrove-manor': { decay: [0.42, 0.32, 0.1], bounces: [0.017, 0.029, 0.043, 0.061, 0.083], diffuse: 1, wet: 0.55 },
+  // A hall built to carry a voice, then hung with plush: a long low bloom and a soft top.
+  'orpheum-theatre': { decay: [0.46, 0.27, 0.06], bounces: [0.023, 0.041, 0.067, 0.094], diffuse: 0.85, wet: 0.48 },
+  // Steel on every side: tight, hard, ringing at the top.
+  'halcyon-ferry': { decay: [0.3, 0.27, 0.16], bounces: [0.009, 0.015, 0.023, 0.034, 0.048], diffuse: 0.95, wet: 0.5 },
 };
 
 /** Stereo impulse response for a map. Must be rendered at the context's own rate. */

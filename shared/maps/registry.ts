@@ -6,12 +6,15 @@ import { ashgroveManorMap } from './ashgrove-manor.js';
 import { starfallGalleriaMap } from './starfall-galleria.js';
 import { grandAspenMap } from './grand-aspen.js';
 import { merriweatherPierMap } from './merriweather-pier.js';
+import { sterlingHouseMap } from './sterling-house.js';
+import { orpheumTheatreMap } from './orpheum-theatre.js';
+import { halcyonFerryMap } from './halcyon-ferry.js';
 import { groundAt, openFacing } from './mapRules.js';
 import { scaleMap } from './scale.js';
 
 export type { MapId } from '../protocol.js';
 /** Maps the lobby offers, first one the default. */
-export const MAP_IDS: readonly MapId[] = ['starfall-galleria', 'grand-aspen', 'merriweather-pier', 'hollow-lane', 'ashgrove-manor'];
+export const MAP_IDS: readonly MapId[] = ['starfall-galleria', 'grand-aspen', 'merriweather-pier', 'hollow-lane', 'ashgrove-manor', 'sterling-house', 'orpheum-theatre', 'halcyon-ferry'];
 export const DEFAULT_MAP_ID: MapId = MAP_IDS[0];
 export const MAPS: Record<MapId, GrayboxMap> = {
   // Authored on a compact grid; spread out so 8 players have room to split up and hide.
@@ -20,6 +23,9 @@ export const MAPS: Record<MapId, GrayboxMap> = {
   'merriweather-pier': scaleMap(merriweatherPierMap),
   'hollow-lane': scaleMap(hollowLaneMap),
   'ashgrove-manor': scaleMap(ashgroveManorMap),
+  'sterling-house': scaleMap(sterlingHouseMap),
+  'orpheum-theatre': scaleMap(orpheumTheatreMap),
+  'halcyon-ferry': scaleMap(halcyonFerryMap),
   // Retired from the lobby (one big hall). The rule tests and load tools still use it as a test range.
   'research-facility': scaleMap(facilityMap),
 };

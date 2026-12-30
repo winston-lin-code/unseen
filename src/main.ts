@@ -3,9 +3,9 @@ import './hud.css';
 import { FacilityWorld } from './world';
 import { GameAudio } from './audio';
 import { VoiceClient } from './voice/VoiceClient';
-import { MIC_HELP, radioView, renderVoiceNote } from './voice/ui';
+import { drawMicMeter, MIC_HELP, radioView, renderVoiceNote } from './voice/ui';
+import { createVoiceHud, type VoiceHudFrame } from './voice/voiceHud';
 import { installFullscreen } from './ui/fullscreen';
-import { mimicTargetFromAim } from '../shared/voiceProtocol';
 import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
 import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, resolveSpaceAction, shouldBlockBrowserKey } from './clientInput';
@@ -20,7 +20,6 @@ import { PING_COOLDOWN_MS } from '../shared/features';
 import { showReel } from './reel';
 import { createMinimap, MINIMAP_SIZES, MINIMAP_TURNS, nextMinimapSize, type MinimapFrame } from './minimap';
 import { icon, keycapIcon } from './ui/icons';
-import { INTERPOLATION_TUNING } from './feel/interpolation';
 import { buildWebSocketUrl } from '../shared/network';
 import { getMap } from '../shared/maps/registry';
 import { escapeHtml, getDownMessage, getObjectiveShortText, getObjectiveText, renderContainmentMarkup, renderLightMarkup, renderHudMarkup, renderInteractionPrompt, renderIntroMarkup, renderRoomLobbyMarkup, renderStatusMarkup, renderWardListMarkup } from './ui/markup';
@@ -48,23 +47,22 @@ function terrifiedPrey():PlayerState|undefined{
   const target=top&&top.level>=FEAR_TERRIFIED?snapshot?.players.find(p=>p.id===top.id):undefined;
   return me&&target?.alive&&Math.hypot(target.position.x-me.position.x,target.position.z-me.position.z)<=PREY_RANGE?target:undefined;
 }
-function tryMimic():boolean{
-  const me=localPlayer();if(!me)return false;
-  const target=terrifiedPrey();
-  // A friend's voice frightens more than your own; otherwise the newest clip.
-  const clips=[...voice.getStolenVoices()].sort((a,b)=>Number(a.sourceId===target?.id)-Number(b.sourceId===target?.id)||b.capturedAt-a.capturedAt);
-  for(const c of clips)if(voice.mimic(c.slot,mimicTargetFromAim(me.position,yaw,8),target?.id))return true;
-  return false;
+function voiceFrame():VoiceHudFrame|undefined{
+  const local=localPlayer();
+  return snapshot&&{snapshot,local,serverNow:Date.now()+serverTimeOffset,listener:local?.role==='entity'?terrifiedPrey():undefined};
 }
+/** False when there is no stolen voice to use: the key whispers instead. */
+function tryMimic():boolean{const f=voiceFrame();return !!f&&voiceHud.speak(f,yaw);}
 function clearFear(){ownFear=0;prey=[];feel.setFear(0,[]);}
-if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,get feel(){return feel;},get snapshot(){return snapshot;}};
+if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,voice,get feel(){return feel;},get snapshot(){return snapshot;}};
 const wave3=createWave3Hud(hudEl);
+const voiceHud=createVoiceHud(hudEl,voice,{world,audio});
 let reelView:{destroy():void}|undefined;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const minimap=createMinimap({size:loadChoice('map',MINIMAP_SIZES,'small'),turn:loadChoice('map-turn',MINIMAP_TURNS,'player'),reducedMotion});
 /** Reused every frame. */
 let mapFrame:MinimapFrame|undefined;
-const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion});
+const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion,onCommand:command=>send({type:'input',...command,pitch,focus:focusHeld})});
 const LOCAL_FEEL_ABILITIES=new Set<string>(LOCAL_ABILITIES);
 function useAbility(ability:AbilityName){send({type:'ability',ability});if(LOCAL_FEEL_ABILITIES.has(ability))feel.onLocalAbility(ability as LocalAbility);}
 
@@ -223,6 +221,7 @@ function updateVoice(){
   voiceAt=performance.now();
   voice.update(snapshot,localId,{position:world.camera.position,yaw});
   updateRadio();
+  const f=voiceFrame();if(f)voiceHud.update(f);
 }
 
 function send(msg:ClientMessage){socket?.readyState===WebSocket.OPEN&&socket.send(JSON.stringify(msg));}
@@ -741,7 +740,7 @@ function updateAbilityCooldowns(local:PlayerState,now:number){
   const hunger=hungerState(local.hunger);
   hudEl.querySelectorAll<HTMLElement>('.ability[data-ability]').forEach(el=>{
     const ability=el.dataset.ability as AbilityName;
-    const track=trackCooldown(cooldownTracks.get(ability),cooldowns?.[ability],now);
+    const track=trackCooldown(cooldownTracks.get(ability),voiceHud.readyAt(ability,cooldowns?.[ability]),now);
     if(track)cooldownTracks.set(ability,track);else cooldownTracks.delete(ability);
     const visible=!!track&&track.total>=MIN_VISIBLE_COOLDOWN_MS;
     const fraction=visible?cooldownFraction(track,now).toFixed(3):'0';
@@ -753,6 +752,7 @@ function updateAbilityCooldowns(local:PlayerState,now:number){
     let empty=false;let activeState=false;let empowered=false;
     if(ability==='flare'&&typeof local.flares==='number')empty=local.flares<=0;
     if(ability==='flashlight'){activeState=local.flashlightOn??false;empty=typeof local.battery==='number'&&local.battery<=0.02;}
+    if(ability==='whisper')activeState=!!voice.getMimic();
     if(ability==='attack')empowered=!!hunger?.empowered;
     if(el.classList.contains('empty')!==empty)el.classList.toggle('empty',empty);
     if(el.classList.contains('active')!==activeState)el.classList.toggle('active',activeState);
@@ -812,8 +812,7 @@ function updateRadio(){
   const set=(sel:string,text:string)=>{const el=chip.querySelector(sel);if(el&&el.textContent!==text)el.textContent=text;};
   set('#radioTitle',view.title);set('#radioDetail',view.detail);
   chip.querySelector<HTMLElement>('#radioCharge')!.style.width=`${Math.round(view.battery*100)}%`;
-  const level=voice.getMicLevel();
-  chip.querySelectorAll<HTMLElement>('.radio-bars i').forEach((bar,i)=>{bar.style.height=`${4+20*Math.max(0,Math.min(1,level*(1.25-Math.abs(i-2)*.28)))}px`;});
+  drawMicMeter(chip,voice.getMicLevel());
 }
 voice.onChange(updateRadio);
 
@@ -898,15 +897,13 @@ function tryFire(){
   if(!weapon||!isSoldier())return;
   if(!feel.onLocalFire(weapon))return;
   // Remotes are drawn this far behind the server clock: let the server rewind to what we saw.
-  send({type:'fire',yaw,pitch,viewTime:Date.now()+serverTimeOffset-INTERPOLATION_TUNING.remoteDelayMs,weapon});
+  send({type:'fire',yaw,pitch,viewTime:feel.viewTime??Date.now()+serverTimeOffset,weapon});
 }
 function localPlayer(){return snapshot?.players.find(p=>p.id===localId);}
 function localCarrying(){return !!localPlayer()?.carrying;}
 
-setInterval(()=>{
-  if(!socket||socket.readyState!==WebSocket.OPEN||snapshot?.phase!=='playing')return;
-  send({type:'input',forward:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),jump:jumpQueued,yaw,pitch,focus:focusHeld});jumpQueued=false;
-},50);
+// Movement commands go out from feel.frame; a hidden tab has no frames, so tell the server we stand still.
+setInterval(()=>{if(document.hidden&&snapshot?.phase==='playing')send({type:'input',forward:0,strafe:0,sprint:false,crouch:false,jump:false,yaw,pitch,focus:false});},250);
 
 let renderedSnapshot:RoomSnapshot|undefined;
 
@@ -940,7 +937,7 @@ function updateInteraction(){
   interaction.classList.toggle('hidden',!prompt);
 }
 
-function animate(time=0){
+function animate(time=performance.now()){
   requestAnimationFrame(animate);
   const now=Date.now();
   if(fireHeld){if(!isSoldier()||localCarrying()||document.pointerLockElement!==world.renderer.domElement)fireHeld=false;else if(localPlayer()?.weapon?.equipped==='rifle')tryFire();}
@@ -957,8 +954,8 @@ function animate(time=0){
     if(wantLight!==flashOn){flashOn=wantLight;world.setFlashlight(flashOn);}
     const typing=isTypingTarget(document.activeElement);
     if(local&&localId)updateVoice();
-    feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),yaw,pitch});
-  }else{renderedSnapshot=undefined;feel.frame(now,{forward:0,strafe:0,sprint:false,crouch:false,yaw,pitch});}
+    feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),jump:jumpQueued,yaw,pitch},time);jumpQueued=false;
+  }else{renderedSnapshot=undefined;feel.frame(now,{forward:0,strafe:0,sprint:false,crouch:false,yaw,pitch},time);}
   world.render();
   updateMinimap(time);
 }

@@ -552,7 +552,7 @@ export class TextureLibrary {
   }
 
   /** Patterned carpet: our own hotel weave, or the confetti of a 1980s arcade. Multiplies the floor colour. */
-  carpet(style: 'arcade' | 'hotel') {
+  carpet(style: 'arcade' | 'hotel' | 'office' | 'ferry') {
     return this.special(`carpet:${style}`, () => {
       const size = 256;
       const [element, ctx] = canvas(size);
@@ -566,6 +566,22 @@ export class TextureLibrary {
           for (const [k, tint] of [[1, '#2c1c22'], [0.92, '#7e4a3c'], [0.72, '#ffe2a8'], [0.64, '#4c5a52'], [0.42, '#e8b070'], [0.32, '#2a1a1c'], [0.12, '#ffe2a8']] as const) {
             ctx.fillStyle = tint; ctx.beginPath(); ctx.arc(x, y, (w / 2) * k, 0, Math.PI * 2); ctx.fill();
           }
+        }
+      } else if (style === 'office') {
+        // Carpet tiles laid quarter-turned: the pile catches the light two ways.
+        const t = size / 4;
+        for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) {
+          const odd = (r + c) % 2; ctx.fillStyle = odd ? '#c6cacc' : '#b4b8bc'; ctx.fillRect(c * t, r * t, t, t); ctx.fillStyle = 'rgba(40,46,54,.22)';
+          for (let i = 0; i < t; i += 4) if (odd) ctx.fillRect(c * t + i, r * t, 1, t); else ctx.fillRect(c * t, r * t + i, t, 1);
+          ctx.fillStyle = 'rgba(20,24,30,.4)'; ctx.fillRect(c * t, r * t, t, 1); ctx.fillRect(c * t, r * t, 1, t);
+        }
+      } else if (style === 'ferry') {
+        // Ropes crossing in diamonds, a small compass star wherever they knot.
+        ctx.fillStyle = '#b4a89c'; ctx.fillRect(0, 0, size, size);
+        const w = size / 4;
+        for (const [width, tint] of [[9, '#5a4a48'], [4, '#f0dcae']] as const) { ctx.lineWidth = width; ctx.strokeStyle = tint; for (let i = -4; i <= 8; i++) for (const s of [-1, 1]) { ctx.beginPath(); ctx.moveTo(i * w, 0); ctx.lineTo(i * w + s * size, size); ctx.stroke(); } }
+        for (let r = 0; r <= 4; r++) for (let c = 0; c <= 4; c++) for (const [reach, tint] of [[15, '#4a3c3e'], [11, '#ffe8b8']] as const) {
+          ctx.fillStyle = tint; ctx.beginPath(); for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2, d = i % 2 ? reach * 0.36 : i % 4 ? reach * 0.62 : reach; ctx.lineTo(c * w + Math.cos(a) * d, r * w + Math.sin(a) * d); } ctx.fill();
         }
       } else {
         ctx.fillStyle = '#8a82a8'; ctx.fillRect(0, 0, size, size);

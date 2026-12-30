@@ -56,11 +56,13 @@ export function installGroundMist(): void {
   chunks.fog_fragment += /* glsl */ `
 #ifdef USE_FOG
   if ( uMistAmount > 0.0 ) {
-    vec2 mistAt = vMistPosition.xz * 0.17 + vec2( uMistTime * 0.035, uMistTime * -0.021 );
-    float mistBank = mistNoise( mistAt ) * 0.65 + mistNoise( mistAt * 2.7 - uMistTime * 0.03 ) * 0.35;
-    float mistLayer = exp( - max( vMistPosition.y, 0.0 ) / uMistHeight ) * smoothstep( 2.0, 13.0, vFogDepth );
-    float mist = uMistAmount * mistLayer * smoothstep( 0.22, 0.78, mistBank );
-    gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor * 3.4 + 0.012, mist );
+    float mistLayer = uMistAmount * exp( - max( vMistPosition.y, 0.0 ) / uMistHeight ) * smoothstep( 2.0, 13.0, vFogDepth );
+    // Most of a picture is above or before the layer: no noise there.
+    if ( mistLayer > 0.004 ) {
+      vec2 mistAt = vMistPosition.xz * 0.17 + vec2( uMistTime * 0.035, uMistTime * -0.021 );
+      float mistBank = mistNoise( mistAt ) * 0.65 + mistNoise( mistAt * 2.7 - uMistTime * 0.03 ) * 0.35;
+      gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor * 3.4 + 0.012, mistLayer * smoothstep( 0.22, 0.78, mistBank ) );
+    }
   }
 #endif`;
   THREE.Material.prototype.onBeforeCompile = function bindMist(shader) { Object.assign(shader.uniforms, mistUniforms); };

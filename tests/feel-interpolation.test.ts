@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PlayerState, PropState } from '../shared/protocol';
-import { INTERPOLATION_TUNING, PREDICTION_TUNING, LocalMotionPredictor, ServerClock, SnapshotInterpolator, lerpAngle } from '../src/feel/interpolation';
+import { INTERPOLATION_TUNING, PREDICTION_TUNING, LocalMotionPredictor, RenderClock, ServerClock, SnapshotInterpolator, lerpAngle, type MoveCommand } from '../src/feel/interpolation';
 import { createMapCollider } from '../src/feel/integration';
 
 function player(id: string, x: number, z: number, extra: Partial<PlayerState> = {}): PlayerState {
@@ -106,90 +106,86 @@ describe('ServerClock', () => {
   });
 });
 
+describe('RenderClock', () => {
+  it('stays behind late snapshots and changes its delay without a jump', () => {
+    const clock = new RenderClock();
+    let last = clock.advance(1000, 0);
+    expect(1000 - last).toBeLessThanOrEqual(80);
+    for (let t = 1016; t < 6000; t += 16) {
+      if (t > 2000) clock.observe(t % 400 < 16 ? 120 : 0);
+      const now = clock.advance(t, 16);
+      expect(now - last).toBeGreaterThan(16 * 0.9);
+      expect(now - last).toBeLessThan(16 * 1.1);
+      last = now;
+    }
+    expect(clock.delayMs).toBeGreaterThan(150);
+  });
+});
+
 describe('LocalMotionPredictor', () => {
   const intent = { forward: 1, strafe: 0, sprint: false, crouch: false, jump: false, yaw: 0 };
 
-  it('responds to input immediately and stays within the lead clamp of the server', () => {
+  const step = (p: LocalMotionPredictor, t: number, moving = true, extra = {}) => p.step(t, 0.016, { intent: { ...intent, forward: moving ? 1 : 0, ...extra }, role: 'human', canMove: true })!;
+
+  it('answers a key within the frame, sends it at once, and is at full speed in a tenth of a second', () => {
     const predictor = new LocalMotionPredictor();
+    const sent: MoveCommand[] = [];
+    predictor.onCommand = c => sent.push(c);
     predictor.reconcile({ x: 0, y: 0, z: 0 }, 0);
-    let p = predictor.step(16, 0.016, { intent, role: 'human', canMove: true })!;
-    expect(p.z).toBeLessThan(0); // yaw 0 forward is -Z
-    // Server never confirms movement: display must not run away.
-    for (let t = 32; t < 3000; t += 16) p = predictor.step(t, 0.016, { intent, role: 'human', canMove: true })!;
-    expect(Math.abs(p.z)).toBeLessThanOrEqual(PREDICTION_TUNING.maxLeadDistance + 1e-9);
+    step(predictor, 16, false); sent.length = 0;
+    expect(step(predictor, 32).z).toBeLessThan(0); // yaw 0 forward is -Z
+    expect(sent).toHaveLength(1);
+    let before = 0;
+    for (let t = 48; t <= 144; t += 16) { before = predictor.position!.z; step(predictor, t); }
+    expect(before - predictor.position!.z).toBeCloseTo(3.8 * 0.016, 4);
+  });
+
+  it('stands still when nothing it sends is confirmed any more', () => {
+    const predictor = new LocalMotionPredictor();
+    predictor.reconcile({ x: 0, y: 0, z: 0 }, 0, false, 0);
+    for (let t = 16; t < 6000; t += 16) step(predictor, t);
+    expect(-predictor.position!.z).toBeLessThan(3.8 * (PREDICTION_TUNING.maxPendingMs + 150) / 1000);
+  });
+
+  it('replays exactly the commands a snapshot does not include yet', () => {
+    const predictor = new LocalMotionPredictor();
+    const sent: MoveCommand[] = [];
+    predictor.onCommand = c => sent.push(c);
+    predictor.reconcile({ x: 0, y: 0, z: 0 }, 0, false, 0);
+    for (let t = 16; t < 500; t += 16) step(predictor, t);
+    const shown = predictor.position!;
+    const acked = sent[4], at = sent.slice(0, 5).reduce((z, c) => z - c.forward * 3.8 * c.dt / 1000, 0);
+    predictor.reconcile({ x: 0, y: 0, z: at }, 500, false, acked.seq);
+    for (let t = 500; t < 900; t += 16) predictor.step(t, 0, { intent, role: 'human', canMove: true });
+    expect(predictor.position!.z).toBeCloseTo(shown.z, 3);
   });
 
   it('converges on the authoritative position when input stops', () => {
     const predictor = new LocalMotionPredictor();
     predictor.reconcile({ x: 0, y: 0, z: 0 }, 0);
-    for (let t = 16; t < 300; t += 16) predictor.step(t, 0.016, { intent, role: 'human', canMove: true });
-    predictor.reconcile({ x: 2, y: 0, z: -1 }, 300);
-    let p = predictor.position!;
-    for (let t = 316; t < 2500; t += 16) {
-      if (t % 48 === 28) predictor.reconcile({ x: 2, y: 0, z: -1 }, t);
-      p = predictor.step(t, 0.016, { role: 'human', canMove: false })!;
+    for (let t = 16; t < 300; t += 16) step(predictor, t);
+    for (let t = 300; t < 2500; t += 16) {
+      if (t % 48 === 12) predictor.reconcile({ x: 2, y: 0, z: -1 }, t);
+      predictor.step(t, 0.016, { role: 'human', canMove: false });
     }
-    expect(p.x).toBeCloseTo(2, 2);
-    expect(p.z).toBeCloseTo(-1, 2);
+    expect(predictor.position!.x).toBeCloseTo(2, 2);
+    expect(predictor.position!.z).toBeCloseTo(-1, 2);
   });
 
-  it('tracks steady server motion smoothly (no 20 Hz stepping)', () => {
-    const predictor = new LocalMotionPredictor();
-    const speed = 3.8;
-    predictor.reconcile({ x: 0, y: 0, z: 0 }, 0);
-    const deltas: number[] = [];
-    let last = 0;
-    for (let frame = 1; frame <= 120; frame++) {
-      const t = frame * 1000 / 60;
-      if (Math.floor(t / 50) !== Math.floor((t - 1000 / 60) / 50)) predictor.reconcile({ x: 0, y: 0, z: -speed * (Math.floor(t / 50) * 50 - 60) / 1000 }, t);
-      const z = predictor.step(t, 1 / 60, { intent, role: 'human', canMove: true })!.z;
-      if (frame > 60) deltas.push(last - z);
-      last = z;
-    }
-    const mean = deltas.reduce((a, b) => a + b, 0) / deltas.length;
-    const worst = Math.max(...deltas.map(d => Math.abs(d - mean)));
-    expect(mean).toBeCloseTo(speed / 60, 2);
-    expect(worst).toBeLessThan(mean * 0.35);
-  });
-
-  it('does not rubber-band at start or stop under steady network latency', () => {
-    for (const latencyMs of [40, 100, 180]) {
-      const predictor = new LocalMotionPredictor();
-      const speed = 5.4;
-      const serverZ = (t: number) => -speed * Math.max(0, Math.min(1000, t - latencyMs)) / 1000;
-      predictor.reconcile({ x: 0, y: 0, z: 0 }, 0);
-      let last = 0;
-      let minMovingStep = Infinity;
-      let maxBackward = 0;
-      for (let frame = 1; frame <= 150; frame++) {
-        const t = frame * 1000 / 60;
-        if (Math.floor(t / 50) !== Math.floor((t - 1000 / 60) / 50)) predictor.reconcile({ x: 0, y: 0, z: serverZ(Math.floor(t / 50) * 50) }, t);
-        const moving = t <= 1000;
-        const z = predictor.step(t, 1 / 60, { intent: { ...intent, sprint: true }, role: 'human', canMove: moving })!.z;
-        const step = last - z;
-        if (moving && frame > 1) minMovingStep = Math.min(minMovingStep, step);
-        if (!moving) maxBackward = Math.max(maxBackward, -step);
-        last = z;
-      }
-      expect(minMovingStep).toBeGreaterThan(speed / 60 * 0.8);
-      expect(maxBackward).toBeLessThan(0.01);
-      expect(last).toBeCloseTo(-speed, 1);
-      expect(predictor.latency * 1000).toBeGreaterThan(latencyMs - 30);
-      expect(predictor.latency * 1000).toBeLessThan(latencyMs + 60);
-    }
-  });
-
-  it('stays bounded when the server refuses to move, then settles on it', () => {
+  it('jumps once per press, at once, like the server', () => {
     const predictor = new LocalMotionPredictor();
     predictor.reconcile({ x: 0, y: 0, z: 0 }, 0);
-    let p = predictor.position!;
-    for (let frame = 1; frame <= 120; frame++) {
-      const t = frame * 1000 / 60;
-      if (Math.floor(t / 50) !== Math.floor((t - 1000 / 60) / 50)) predictor.reconcile({ x: 0, y: 0, z: 0 }, t);
-      p = predictor.step(t, 1 / 60, { intent, role: 'human', canMove: frame <= 60 })!;
-      expect(Math.abs(p.z)).toBeLessThanOrEqual(PREDICTION_TUNING.maxLeadDistance + 1e-9);
+    step(predictor, 16, false);
+    let top = 0, landings = 0, air = false;
+    for (let t = 32; t < 2000; t += 16) {
+      step(predictor, t, false, { jump: true });
+      top = Math.max(top, predictor.position!.y);
+      if (air && predictor.airHeight === 0) landings++;
+      air = predictor.airHeight > 0;
+      if (t === 48) expect(predictor.position!.y).toBeGreaterThan(0.1);
     }
-    expect(Math.abs(p.z)).toBeLessThan(0.1);
+    expect(top).toBeCloseTo(1.27, 1);
+    expect(landings).toBe(1);
   });
 
   it('snaps on respawn-sized corrections and when forced', () => {

@@ -1,5 +1,6 @@
 // Pure HTML builders for the lobby and HUD. No DOM access here so the copy is unit-testable.
 import { VOICE_DISCLOSURE_TEXT } from '../../shared/voiceProtocol';
+import { METER_BARS, micMarkup } from '../voice/ui';
 import type { AbilityName, Mode, PlayerState, Role, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { MAP_IDS, getMap } from '../../shared/maps/registry';
 import { AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
@@ -20,6 +21,9 @@ export const MAP_BLURBS:Record<string,string>={
   'merriweather-pier':'An abandoned fairground. Mirrors show what your eyes cannot.',
   'hollow-lane':'A too-quiet street of yards, fences and alleys.',
   'ashgrove-manor':'A decaying manor of long halls and galleries.',
+  'sterling-house':'A snowed-in office, hours after the Christmas party.',
+  'orpheum-theatre':'A shuttered picture palace: red plush, a deep stage, a film still running.',
+  'halcyon-ferry':'A night ferry adrift: steel passages, silent engines, a black sea.',
 };
 
 export function getMapOptions():Array<{id:string;name:string;blurb:string}> {
@@ -97,7 +101,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
     ?[
       {keys:['1','Click'],action:'Slash (hunger empowers it)'},
       {keys:['Click'],action:'While clinging: pounce (knocks a human down)'},
-      {keys:['2'],action:'Mimic a stolen voice ahead (or whisper)'},
+      {keys:['2'],action:'Speak ahead in a stolen voice (none yet: whisper). You steal one when a human talks near you'},
       {keys:['3'],action:'Disturb nearest prop'},
       {keys:['F'],action:`Blackout: lights die within ${BLACKOUT_RADIUS} m`},
       {keys:['Q'],action:'Decoy footsteps ahead'},
@@ -337,6 +341,7 @@ export function renderHudMarkup(m:HudModel):string {
 <div id="hitMarker" class="hit-marker" aria-hidden="true"></div>
 <div id="clingChip" class="cling-chip hidden" role="status"></div>
 <div id="radioChip" class="radio-chip hidden"><span class="radio-lamp" aria-hidden="true"></span><span class="radio-text"><strong id="radioTitle" role="status"></strong><small id="radioDetail"></small></span><span class="radio-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="radio-charge" aria-hidden="true"><i id="radioCharge"></i></span></div>
+${entity?`<div id="mimicChip" class="radio-chip mimic-chip hidden"><span class="radio-lamp" aria-hidden="true"></span><span class="radio-text"><strong id="mimicTitle" role="status"></strong><small id="mimicDetail"></small></span><span class="radio-bars" aria-hidden="true">${METER_BARS}</span><span class="radio-charge" aria-hidden="true"><i id="mimicProgress"></i></span></div>`:''}
 <div id="knockOverlay" class="knock-overlay hidden" role="alert"></div>
 <div id="polaroidStack" class="polaroid-stack" aria-live="polite"></div>
 <div class="hud-area hud-tc"><div class="round-line"><span id="roundTimer" class="timer hidden" aria-label="${timerLabel}" title="${timerTitle}"></span><span id="squadCount" class="squad-count hidden"></span></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div><div id="bossBar" class="boss-bar hidden" role="meter" aria-label="${entity?'Your health':'The Unseen health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="boss-row"><span id="bossLabel" class="boss-label">${entity?'Your health':'The Unseen'}</span><span id="bossValue" class="boss-value"></span></div><div class="boss-track"><div id="bossLag" class="boss-lag"></div><div id="bossFill" class="boss-fill"></div></div></div>${entity?'':meter('veil','Its veil','veil-meter enemy-veil')}<div id="omenChip" class="omen-chip hidden" role="status"></div>
@@ -356,7 +361,7 @@ ${renderRoleBannerMarkup(m)}
 </div>
 <div class="hud-area hud-feed"><div id="eventFeed" class="event-feed" role="log" aria-live="polite" aria-relevant="additions"></div></div>
 ${renderPauseCardMarkup(m)}
-<div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat</label><input id="chatInput" maxlength="120" placeholder="Enter to chat" autocomplete="off" enterkeyhint="send"></div><div class="vitals">${entity
+<div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat</label><input id="chatInput" maxlength="120" placeholder="Enter to chat" autocomplete="off" enterkeyhint="send"></div><div class="vitals"><div id="micMeter" class="mic" aria-label="Your microphone">${micMarkup(true)}</div>${entity
   ?`<div id="healthRow" class="state-line"><span id="healthLabel"></span></div>${meter('hunger','Hunger','hunger-meter')}${meter('veil','Veil','veil-meter primary-meter')}`
   :`<div class="gear">${meter('battery','Battery','battery-meter')}</div><div id="healthRow" class="meter primary-meter health-meter"><span class="meter-label" id="healthLabel"></span><div class="meter-track"><div id="healthFill" class="meter-fill"></div></div><span class="meter-value" id="healthValue"></span></div>`}</div></div>
 <div class="hud-area hud-br">${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>

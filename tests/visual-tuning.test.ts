@@ -6,6 +6,9 @@ import { ashgroveManorMap } from '../shared/maps/ashgrove-manor';
 import { starfallGalleriaMap } from '../shared/maps/starfall-galleria';
 import { grandAspenMap } from '../shared/maps/grand-aspen';
 import { merriweatherPierMap } from '../shared/maps/merriweather-pier';
+import { sterlingHouseMap } from '../shared/maps/sterling-house';
+import { orpheumTheatreMap } from '../shared/maps/orpheum-theatre';
+import { halcyonFerryMap } from '../shared/maps/halcyon-ferry';
 import { scaleMap } from '../shared/maps/scale';
 import type { MapBox } from '../shared/maps/types';
 import { facilityDressingBoxes } from '../src/visual/facilityDressing';
@@ -14,7 +17,7 @@ import { installToneMapping, toneMapGrey } from '../src/visual/toneMap';
 import { springStep } from '../src/visual/wave3Math';
 
 const S = 1.6;
-const maps = [starfallGalleriaMap, grandAspenMap, merriweatherPierMap, facilityMap, hollowLaneMap, ashgroveManorMap];
+const maps = [starfallGalleriaMap, grandAspenMap, merriweatherPierMap, facilityMap, hollowLaneMap, ashgroveManorMap, sterlingHouseMap, orpheumTheatreMap, halcyonFerryMap];
 const top = (b: MapBox) => b.position.y + b.size.y / 2;
 
 describe('tone mapping', () => {
@@ -39,7 +42,7 @@ describe('tone mapping', () => {
 describe('taller rooms', () => {
   it('gives every indoor space at least 4.4 m (sheds 3.4 m) and keeps all of it under the lid', () => {
     expect(ceilingHeight(facilityMap)).toBeCloseTo(5.4);
-    for (const map of [starfallGalleriaMap, grandAspenMap, facilityMap, ashgroveManorMap]) {
+    for (const map of [starfallGalleriaMap, grandAspenMap, facilityMap, ashgroveManorMap, sterlingHouseMap, orpheumTheatreMap]) {
       const planes = ceilingPlanes(map);
       for (const box of map.geometry) {
         const lid = ceilingAt(planes, box.position.x, box.position.z);

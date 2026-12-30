@@ -7,7 +7,7 @@ import { groundAt, STEP_UP, isSpawnClear, pointBlocked, pointInBounds, pointInsi
 import { scaleMap } from '../shared/maps/scale';
 import type { GrayboxMap, MapLabel } from '../shared/maps/types';
 
-const GRAYBOXES = ['starfall-galleria', 'grand-aspen', 'merriweather-pier', 'hollow-lane', 'ashgrove-manor'] as const;
+const GRAYBOXES = ['starfall-galleria', 'grand-aspen', 'merriweather-pier', 'hollow-lane', 'ashgrove-manor', 'sterling-house', 'orpheum-theatre', 'halcyon-ferry'] as const;
 // Deliberately fatter than the 0.38 server radius so narrow slivers do not count as routes.
 const TRAVERSAL_RADIUS = 0.8;
 const STEP = 0.25;
@@ -112,7 +112,7 @@ function propPositions(mapId: string): Array<[number, number, number, string]> {
 
 describe('iconic map integration',()=>{
   it('selects only known maps and falls back safely',()=>{
-    expect(MAP_IDS).toEqual(['starfall-galleria','grand-aspen','merriweather-pier','hollow-lane','ashgrove-manor']);
+    expect(MAP_IDS).toEqual(['starfall-galleria','grand-aspen','merriweather-pier','hollow-lane','ashgrove-manor','sterling-house','orpheum-theatre','halcyon-ferry']);
     expect(isMapId('hollow-lane')).toBe(true);
     expect(isMapId('unknown-map')).toBe(false);
     expect(getMap('unknown-map').id).toBe('starfall-galleria');
@@ -252,6 +252,9 @@ describe.each(GRAYBOXES)('%s layout data', mapId => {
       ['cellar-stair-east', 'long-gallery-west'],
       ['music-room', 'billiard-room'],
     ],
+    'sterling-house': [['front-path', 'main-hall'], ['garage-door', 'copy-corner'], ['kitchen', 'boardroom'], ['reception', 'party-room'], ['office-west', 'director'], ['yard-south', 'archive']],
+    'orpheum-theatre': [['lobby', 'stalls-front'], ['lounge', 'vestibule'], ['tea-room', 'workshop'], ['upper-hall', 'scene-dock'], ['dressing-room', 'yard'], ['behind-screen', 'crush-room']],
+    'halcyon-ferry': [['mess-west', 'hold-north'], ['engine-upper', 'engine-lower'], ['mess-east', 'winch'], ['boiler-back', 'port-corridor'], ['bridge', 'hold-south'], ['office', 'deck-south']],
   };
 
   it('can climb onto every raised floor and find the machine', () => {
@@ -292,7 +295,7 @@ describe.each([...MAP_IDS])('%s ward anchors', mapId => {
   const map = getMap(mapId);
 
   it('defines labeled, uniquely identified grounded wards scaled to map size', () => {
-    const expected = ({ 'starfall-galleria': 5, 'grand-aspen': 5, 'merriweather-pier': 6, 'research-facility': 5, 'hollow-lane': 6, 'ashgrove-manor': 4 } as Record<string, number>)[mapId];
+    const expected = ({ 'starfall-galleria': 5, 'grand-aspen': 5, 'merriweather-pier': 6, 'research-facility': 5, 'hollow-lane': 6, 'ashgrove-manor': 4, 'sterling-house': 5, 'orpheum-theatre': 5, 'halcyon-ferry': 6 } as Record<string, number>)[mapId];
     expect(map.wards).toHaveLength(expected);
     expect(new Set(map.wards.map(w => w.id)).size).toBe(expected);
     for (const ward of map.wards) {

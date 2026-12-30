@@ -43,7 +43,7 @@ One player is **the Unseen**; everyone else is **human**. The HUD always shows y
 | F | flashlight | blackout (lights die nearby) |
 | Q | motion scan (direction only); Purge: swap weapon | decoy footsteps |
 | R | stun flare; Purge: reload | reveal surge |
-| 2 | — | mimic a stolen voice (or whisper) |
+| 2 | — | speak ahead in a stolen voice (or whisper) |
 | 3 | — | disturb nearest prop |
 | V (hold) | walkie-talkie | — |
 | Enter / H / Esc | chat / hide controls / free cursor | same |

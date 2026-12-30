@@ -56,11 +56,32 @@ const LOOKS: Record<string, Record<string, WallLook>> = {
     '': { siding: 0x8a8874, post: 0xb8b29c }, 'no7-interior': { skirt: 0xb8b0a0, paper: 0x7a8a70, cornice: 0xb8b0a0, pictures: 0.4 }, 'no9-interior': { skirt: 0xb8b0a0, paper: 0xa89858, cornice: 0xb8b0a0, pictures: 0.15 },
     'no4-interior': { skirt: 0x2a1c14, dado: 1, frame: 0x4a3020, inset: 0x5e3e28, paper: 0x6a3a34, cornice: 0x4a3020, pictures: 0.5, drapes: 0.2 }, 'shed-floor': { post: 0x3a2f22, siding: 0x4a3f30 }, 'frame-subfloor': {},
   },
+  'sterling-house': {
+    '': { skirt: 0x2a2e32, dado: 0.95, frame: 0x7a8488, inset: 0x6a7478, cornice: 0xa8aca4 }, snow: { skirt: 0xdfe8f2, siding: 0x5c6264, post: 0x6a7070 },
+    garage: { skirt: 0xc09a2c, pipes: 0x6a5a4a }, kitchen: { skirt: 0x4a5a56, tiles: 0x3f7a7a, cornice: 0xb8bcb0 }, paper: { skirt: 0x2a2e2e, pipes: 0x7a6a52 }, copy: { skirt: 0x2a2e32, dado: 0.95, frame: 0x7a8a7c, inset: 0x6a7a6c, pipes: 0x5a6462 }, archive: { skirt: 0x2a2e2e, pipes: 0x5a6462 },
+    'rear-hall': { skirt: 0x2a2226, dado: 0.95, frame: 0x6a4a4c, inset: 0x7c5a5c, cornice: 0xa8a294, pictures: 0.25 }, reception: { skirt: 0x2a1c14, dado: 1.1, frame: 0x5a3c28, inset: 0x74502f, cornice: 0xb8b09c, post: 0x5a3c28, pictures: 0.25 },
+    projector: { skirt: 0x20262e, dado: 1.2, frame: 0x33404e, inset: 0x40505f, drapes: 0.25 }, board: { skirt: 0x2a1c14, dado: 1.3, frame: 0x4e3424, inset: 0x66462c, paper: 0x5c7466, cornice: 0x4e3424, pictures: 0.4 }, office: { skirt: 0x20262c, cornice: 0xa8aca4, post: 0x828880, pictures: 0.12 },
+    party: { skirt: 0x2a1c14, dado: 0.95, frame: 0x7a3a34, inset: 0x8e4a40, cornice: 0xb8b09c, pictures: 0.2 }, claims: { skirt: 0x2a2226, dado: 0.95, frame: 0x6a5a40, inset: 0x7c6a4a, pictures: 0.3 }, underwriting: { skirt: 0x2a2226, dado: 0.95, frame: 0x6a5a40, inset: 0x7c6a4a, pictures: 0.3 }, director: { ...OAK, paper: 0x3f4a5e, pictures: 0.5, drapes: 0.15 },
+  },
   'ashgrove-manor': {
     '': SERVICE, chapel: { skirt: 0x3c3832, post: 0x7d776a, cornice: 0x7d776a, dado: 0.9, frame: 0x5e5a50, inset: 0x6c675c }, 'music-room': { ...OAK, paper: 0x3f5a4e, drapes: 0.2 },
     nursery: { skirt: 0xa89c84, dado: 1, frame: 0xa89c84, inset: 0x8f8a78, paper: 0x8a6a78, cornice: 0xa89c84, pictures: 0.3 }, 'stair-hall': OAK, study: { ...OAK, dado: 2, pictures: 0.7 },
     ballroom: { skirt: 0x2a1a10, dado: 1.2, frame: 0x8a7444, inset: 0x6a5a3c, paper: 0x6a2c2c, cornice: 0xb09048, post: 0xa0854a, drapes: 0.3, pictures: 0.2 }, billiard: { ...OAK, paper: 0x2c4a34, pictures: 0.5 },
     'entrance-hall': { ...OAK, paper: 0x5a3a34, pictures: 0.6 }, kitchen: { skirt: 0x3a3a34, tiles: 0x4a6a72, pipes: 0x7a5236 }, conservatory: {},
+  },
+  'orpheum-theatre': {
+    '': { skirt: 0x2a1210, dado: 1.2, frame: 0x7a5426, inset: 0x5a1c22, paper: 0xa07038, cornice: 0xc09a4a, post: 0xa87c34, pictures: 0.2 },
+    lobby: { skirt: 0x2a1a12, dado: 1.3, frame: 0x8a6430, inset: 0x5a2a24, cornice: 0xc8a050, post: 0xb48a3c }, cloak: { skirt: 0x24170f, dado: 1.1, frame: 0x4a2f1c, inset: 0x5f3f26, cornice: 0x4a2f1c },
+    lounge: { skirt: 0x1e2018, dado: 1.2, frame: 0x6a5228, inset: 0x34442e, paper: 0x8a7a48, cornice: 0xb8923e, post: 0x8a6a30, pictures: 0.4, drapes: 0.2 }, stalls: { skirt: 0x2a0e12, dado: 1.1, frame: 0x6a4a24, inset: 0x6a1f28, cornice: 0xb8923e, post: 0xa07c34, drapes: 0.4 },
+    dressing: { skirt: 0x3a3228, dado: 1, frame: 0x8a8068, inset: 0x7a705a, pictures: 0.3 }, dock: { skirt: 0x2a2620, pipes: 0x6a4a34 }, stage: { drapes: 0.5 }, booth: { skirt: 0x201c1a, pipes: 0x5a4a3a },
+    tea: { skirt: 0x2a3a34, tiles: 0x3f7a62, cornice: 0xc8c0a4, post: 0x8fa08c }, yard: { pipes: 0x4a4e4c }, lane: { pipes: 0x4a4e4c }, workshop: { pipes: 0x7a5236 },
+  },
+  // Painted steel: ribs and pipes everywhere, panelling only where passengers were allowed.
+  'halcyon-ferry': {
+    '': { skirt: 0x2a3436, post: 0x6c7a76, pipes: 0x8a5a3a }, mess: { skirt: 0x2a1c16, dado: 1.1, frame: 0x7a4a2c, inset: 0xa0683a, cornice: 0xc8b890, post: 0xc8b890 },
+    corridor: { skirt: 0x22303a, dado: 1, frame: 0x34506a, inset: 0x44688a, post: 0xb0b4a8, pipes: 0xb0b4a8 }, sick: { skirt: 0x4a5a56, tiles: 0x2f7a78, cornice: 0xc8d0c8 }, bridge: { skirt: 0x1c2428, dado: 1, frame: 0x4a3020, inset: 0x6a4630, post: 0x3c4a50 },
+    office: { skirt: 0x2a1c14, dado: 1.2, frame: 0x5a3a24, inset: 0x7a5232, cornice: 0x5a3a24, pictures: 0.35 }, radio: { skirt: 0x2a1c14, dado: 1.5, frame: 0x4a3222, inset: 0x664630, post: 0x4a3222 }, camera: { skirt: 0x1c2028, post: 0x4a5264, pipes: 0x4a5264 },
+    hold: { skirt: 0x20282c, post: 0x3f6076, pipes: 0x8a5a3a }, engine: { skirt: 0x26302c, post: 0x4f6a5c, pipes: 0xa8623a }, boiler: { skirt: 0x2a1c18, post: 0x6a4a3c, pipes: 0xb0704a }, deck: { skirt: 0x5a4a3a, post: 0xc8c8bc },
   },
 };
 

@@ -191,7 +191,7 @@ export const AUDIO_TUNING = {
   ambienceLevel: 0.9,
   ambienceFadeSeconds: 3.5,
   /** Bed level per map, matched by measured loudness (the manor drone was 8 dB over the facility). */
-  ambienceBed: { 'research-facility': 0.085, 'hollow-lane': 0.072, 'ashgrove-manor': 0.068, 'starfall-galleria': 0.075, 'grand-aspen': 0.068, 'merriweather-pier': 0.072 } as Record<SoundPlace, number>,
+  ambienceBed: { 'research-facility': 0.085, 'hollow-lane': 0.072, 'ashgrove-manor': 0.068, 'starfall-galleria': 0.075, 'grand-aspen': 0.068, 'merriweather-pier': 0.072, 'sterling-house': 0.07, 'orpheum-theatre': 0.066, 'halcyon-ferry': 0.074 } as Record<SoundPlace, number>,
   /** Relative to the bed: at full dread it sits just above the air. */
   tensionMax: 1.1,
   heartbeatMin: 0.06,
@@ -380,11 +380,28 @@ const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind;
     { kind: 'creakFloor', gain: 0.24, weight: 4 }, { kind: 'creakDoor', gain: 0.24, weight: 3 }, { kind: 'knock', gain: 0.26, weight: 2 },
     { kind: 'musicBox', gain: 0.12, weight: 1 }, { kind: 'scurry', gain: 0.34, weight: 2 }, { kind: 'windMoan', gain: 0.2, weight: 3 }, { kind: 'thunder', gain: 0.4, weight: 2 },
   ],
+  // Nobody left to answer: a desk telephone, a tube giving up, the lift, snow leaning on the windows.
+  'sterling-house': [
+    { kind: 'deskPhone', gain: 0.15, weight: 3 }, { kind: 'gust', gain: 0.32, weight: 3 }, { kind: 'arc', gain: 0.36, weight: 2 }, { kind: 'liftBell', gain: 0.12, weight: 1 },
+    { kind: 'powerSag', gain: 0.3, weight: 2 }, { kind: 'knock', gain: 0.2, weight: 1 }, { kind: 'tink', gain: 0.2, weight: 2 },
+  ],
+  // Rain on a big roof, a house settling round its seats, a band that stopped playing long ago.
+  'orpheum-theatre': [
+    { kind: 'drip', gain: 0.36, weight: 4 }, { kind: 'creakFloor', gain: 0.24, weight: 3 }, { kind: 'farBand', gain: 0.14, weight: 2 }, { kind: 'creakDoor', gain: 0.2, weight: 2 },
+    { kind: 'thunder', gain: 0.4, weight: 2 }, { kind: 'powerSag', gain: 0.28, weight: 1 },
+  ],
+  // Adrift: the hull works against the swell, something loose below, a radio nobody answers.
+  'halcyon-ferry': [
+    { kind: 'groanMetal', gain: 0.34, weight: 5 }, { kind: 'wave', gain: 0.3, weight: 4 }, { kind: 'slam', gain: 0.24, weight: 1 }, { kind: 'drip', gain: 0.34, weight: 2 },
+    { kind: 'radio', gain: 0.08, weight: 1 }, { kind: 'powerSag', gain: 0.3, weight: 1 }, { kind: 'tink', gain: 0.22, weight: 2 }, { kind: 'buoy', gain: 0.1, weight: 1 },
+  ],
 };
 /** Score notes in semitones from A2: a few low bowed tones, never a tune. */
 const SCORE_NOTES: Record<SoundPlace, readonly number[]> = {
   'research-facility': [-12, -5, -4, 0, 1], 'hollow-lane': [-9, -5, -2, 0, 3], 'ashgrove-manor': [-12, -8, -4, 0, 3, 6],
-  'starfall-galleria': [-10, -7, -3, 0, 4], 'grand-aspen': [-12, -9, -6, 0, 3], 'merriweather-pier': [-14, -7, -2, 0, 5],
+  'starfall-galleria': [-10, -7, -3, 0, 4], 'grand-aspen': [-12, -9, -6, 0, 3], 'merriweather-pier': [-14, -7, -2, 0, 5], 'orpheum-theatre': [-11, -8, -4, 0, 1],
+  'sterling-house': [-12, -7, -6, 0, 1],
+  'halcyon-ferry': [-13, -6, -5, 0, 2],
 };
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -793,8 +810,7 @@ export class GameAudio {
         this.playClip('boom', { gain: 0.1, length: 0.7, spatial });
         break;
       case 'pickup':
-        this.playClip('cloth', { gain: 0.1, bus: 'dry' });
-        this.playClip('chime', { gain: 0.13, delay: 0.04, rate: 1, bus: 'dry' });
+        this.pickup();
         break;
       case 'roundStart':
         this.playClip('braam', { gain: 0.5, rate: 1 });
@@ -980,7 +996,14 @@ export class GameAudio {
   /** Convenience cue for a flare launch. */
   flare(position?: AudioPosition): void { this.playCue('flare', position); }
   /** Convenience cue for successfully collecting a prop. */
-  pickup(): void { this.playCue('pickup'); }
+  /** Taking hold of a thing: a sleeve, then hands closing on wood, glass or metal. */
+  pickup(kind?: ImpactKind | string): void {
+    if (!this.canPlay()) return;
+    this.playClip('cloth', { gain: 0.2, rate: this.vary(0.06), bus: 'dry' });
+    if (kind === 'bottle') this.playClip('glass', { gain: 0.07, rate: 1.25 * this.vary(0.05), delay: 0.07, length: 0.16, bus: 'dry' });
+    else if (kind === 'barrier' || kind === 'case') this.playClip('clang', { gain: 0.06, rate: 1.2 * this.vary(0.05), delay: 0.07, length: 0.2, bus: 'dry' });
+    else this.playClip('thudWood', { gain: 0.15, rate: 1.15 * this.vary(0.06), delay: 0.07, length: 0.25, bus: 'dry' });
+  }
   /** Entity manifestation surge. */
   reveal(position?: AudioPosition): void { this.playCue('reveal', position); }
   /** Local entity marked by a flare. */
@@ -1054,7 +1077,7 @@ export class GameAudio {
 
   /** Existing-client-compatible short UI tick. */
   ui(): void {
-    if (this.canPlay()) this.playTone({ frequency: 740, duration: 0.055, gain: 0.045, attack: 0.004, endFrequency: 620, bus: 'dry' });
+    if (this.canPlay()) this.playClip('click', { gain: 0.07, rate: 0.85, bus: 'dry' });
   }
 
   /**
@@ -1506,6 +1529,14 @@ export class GameAudio {
     if (!this.canPlay()) return;
     this.playClip('cloth', { gain: 0.14, bus: 'dry' });
     this.playClip('click', { gain: 0.12, rate: 0.8, delay: 0.17, bus: 'dry' });
+  }
+
+  /** The Unseen's own cues around a stolen voice. Heard by the local player alone, never sent. */
+  mimicCue(phase: 'stolen' | 'start' | 'end'): void {
+    if (!this.canPlay()) return;
+    if (phase === 'end') { this.playClip('breath', { gain: 0.1, rate: 0.8, length: 0.6, bus: 'dry' }); return; }
+    this.playClip('gasp', { gain: phase === 'stolen' ? 0.14 : 0.1, rate: phase === 'stolen' ? 0.7 : 0.9, bus: 'dry' });
+    if (phase === 'stolen') this.playClip('whisper', { gain: 0.1, rate: 1.3, delay: 0.25, length: 0.8, bus: 'dry' });
   }
 
   /** Unseen pounce: a tearing screech at launch. */
@@ -2192,6 +2223,12 @@ export class GameAudio {
         const drone = filter('lowpass', 160, 0.8, output);
         osc('sine', 36.7, 0.42, drone);
         osc('sine', 55.4, 0.14, drone);
+      } else if (graph.mapId === 'sterling-house') {
+        // Two fluorescent ballasts not quite agreeing, and the wind working at a sash.
+        const hum = filter('lowpass', 260, 0.7, output);
+        osc('sine', 50, 0.3, hum); osc('sine', 100.3, 0.14, hum); osc('triangle', 99.6, 0.08, hum);
+        const sash = gainNode(0.2, output), draught = filter('bandpass', 310, 11, sash);
+        noiseLoop(draught); lfo(0.06, 70, draught.frequency); lfo(0.043, 0.16, sash.gain);
       } else if (graph.mapId === 'grand-aspen') {
         // Wind finding a note in a chimney, over a boiler far below.
         const flue = gainNode(0.3, output);
@@ -2221,6 +2258,16 @@ export class GameAudio {
         osc('sine', 41.2, 0.42, drone);
         osc('triangle', 61.9, 0.16, drone);
         lfo(0.03, 40, drone.frequency);
+      } else if (graph.mapId === 'halcyon-ferry') {
+        // Dead engines, one generator: a hum in the plates that leans as the ship does.
+        const plates = filter('lowpass', 170, 0.9, output);
+        osc('sine', 43.6, 0.36, plates);
+        osc('triangle', 58.3, 0.16, plates);
+        osc('sine', 87.6, 0.1, plates);
+        lfo(0.08, 55, plates.frequency);
+        const swell = gainNode(0.28, output);
+        noiseLoop(filter('lowpass', 210, 0.7, swell));
+        lfo(0.08, 0.2, swell.gain);
       } else if (graph.mapId === 'ashgrove-manor') {
         // A minor, beating organ-like drone.
         const drone = filter('lowpass', 300, 0.8, output);
@@ -2229,6 +2276,13 @@ export class GameAudio {
         osc('sine', 77.78, 0.16, drone);
         osc('triangle', 98, 0.06, drone);
         lfo(0.03, 110, drone.frequency);
+      } else if (graph.mapId === 'orpheum-theatre') {
+        // An organ with the wind left on: one low pipe and its octave, breathing.
+        const pipes = filter('lowpass', 240, 0.8, output);
+        osc('sine', 51.9, 0.34, pipes);
+        osc('sine', 52.3, 0.2, pipes);
+        osc('triangle', 103.8, 0.06, pipes);
+        lfo(0.045, 70, pipes.frequency);
       } else {
         // Two machines a few hertz apart, and a tired fluorescent tube.
         const hum = filter('lowpass', 150, 0.7, output);
