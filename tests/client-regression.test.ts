@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildInviteUrl, canHostStartRound, canOpenConnection, classifyRoundResult, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolveHudHotkey, resolvePrimaryClickAction } from '../src/clientInput';
 import { escapeHtml, getAbilityKeys, getDownMessage, renderInteractionPrompt, renderLightMarkup, renderResultMarkup, getControlEntries, getMapOptions, getObjectiveText, renderHudMarkup, renderIntroMarkup, renderRoomLobbyMarkup } from '../src/ui/markup';
 import type { PlayerState, RoomSnapshot, WardState } from '../shared/protocol';
+import { TIMER_WIN_LIT_WARDS } from '../shared/features';
 import { activeWardChannels, bearingArrow, channelProgress, cooldownFraction, directionToPoint, formatCooldown, hungerState, isRevivable, longDarkRemaining, parseMotionBearing, resolveContainment, resolveInteractionPrompt, resolveLightView, resolveMotionToast, resolvePhaseBanner, resolveRoundWinner, resolveVeilView, trackCooldown, wardDisplayState } from '../src/ui/hudState';
 import { calculateRenderPixelRatio, ClientResourceOwner, shouldReplaceCachedKind } from '../src/clientVisuals';
 import { shouldRenderFirstPersonAvatar } from '../src/world';
@@ -182,7 +183,7 @@ describe('UI markup',()=>{
     const html=renderHudMarkup({roomCode:'AB12CD',mode:'hunt',mapName:'Hollow Lane',role:'human',isHost:false,respawn:false,controlsCollapsed:false,pointerLocked:false});
     for(const id of ['chatInput','eventFeed','leaveRoom','interaction','pointerHint','roundTimer','healthFill','healthLabel','gameObjective','gameControls','gameInfo','controlsToggle','roleBanner','containment','wardList','channelBar','channelFill','motionToast','batteryMeter','batteryFill','flarePips','veilMeter','unveilAlert','phaseBanner','pingArrow','echoBar','gameObjectiveShort'])expect(html).toContain(`id="${id}"`);
     expect(html).toContain('data-ability="flare"');
-    expect(html).toContain('≥3 lit wards at time-out = humans win');
+    expect(html).toContain(`≥${TIMER_WIN_LIT_WARDS} lit wards at time-out = humans win`);
     expect(renderHudMarkup({roomCode:'AB12CD',mode:'hunt',mapName:'x',role:'entity',isHost:false,respawn:false,controlsCollapsed:false,pointerLocked:false})).toContain('id="hungerMeter"');
     expect(html).not.toContain('id="endRound"');
     expect(renderHudMarkup({roomCode:'AB12CD',mode:'hunt',mapName:'x',role:'entity',isHost:true,respawn:false,controlsCollapsed:true,pointerLocked:true})).toContain('id="endRound"');

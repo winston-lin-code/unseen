@@ -7,8 +7,11 @@ import { pointBlocked, pointInBounds } from './maps/mapRules.js';
 // Wards and containment
 export const WARD_RANGE = 2.2;
 // Carry the flame: lanterns taken from lit wards kindle unlit ones.
-export const WARD_FLAME_COOLDOWN_MS = 8000;
-export const KINDLE_CHANNEL_MS = 1000;
+/** One flame per ward this often (longer for big teams, see packFactor). */
+export const WARD_FLAME_COOLDOWN_MS = 24_000;
+export const KINDLE_CHANNEL_MS = 5000;
+/** In the Long Dark there is no flame left to carry: relight a ward by hand with this slower channel. */
+export const SPARK_CHANNEL_MS = 15_000;
 export const LANTERN_PICKUP_RANGE = 2;
 export const LANTERN_GUTTER_MS = 10_000;
 export const LANTERN_BURN_RANGE = 5;
@@ -17,18 +20,27 @@ export const LANTERN_SPEED = 0.9;
 export const CHANNEL_MOVE_LIMIT = 1.2;
 export const WARD_REGION_RADIUS = 14;
 export const WARDS_START_LIT = 2;
+/**
+ * Team size: the numbers in this file are tuned for PACK_SIZE humans. With more, each one's light
+ * burns the veil less, wards hand out flames less often and the Unseen snuffs faster; a pair gets
+ * the opposite help. One packFactor drives all three.
+ */
+export const PACK_SIZE = 3;
+export const PACK_EXPONENT = 1.75;
 // Snuffing (entity) and ward light
 export const SNUFF_RANGE = 2.2;
 export const SNUFF_CHANNEL_MS = 4000;
+/** However big the team, a snuff stays long enough to see and interrupt. */
+export const SNUFF_CHANNEL_MIN_MS = 1500;
 export const WARD_BURN_RANGE = 6;
-export const WARD_BURN_PER_SECOND = 0.12;
+export const WARD_BURN_PER_SECOND = 0.08;
 // Regional light
 export const LIT_REGION_BATTERY_GAIN_PER_SECOND = 0.004;
 export const DARK_BATTERY_DRAIN_MULTIPLIER = 1.25;
 export const LIT_REGION_REGEN_MULTIPLIER = 0.5;
 export const DARK_REGEN_MULTIPLIER = 1.5;
 // Objectives
-export const BINDING_HOUR_VEIL_CAP = 0.5;
+export const BINDING_HOUR_VEIL_CAP = 0.75;
 export const LONG_DARK_GRACE_MS = 60_000;
 export const LONG_DARK_MS = 45_000;
 export const TIMER_WIN_LIT_WARDS = 3;
@@ -52,8 +64,8 @@ export const EXPOSED_SPEED = 0.8;
 export const FOCUS_RANGE = 14;
 export const FOCUS_HALF_ANGLE = 10 * Math.PI / 180;
 export const FOCUS_DRAIN_MULTIPLIER = 4;
-export const VEIL_BURN_PER_BEAM = 0.22;
-export const FLARE_VEIL_DAMAGE = 0.45;
+export const VEIL_BURN_PER_BEAM = 0.16;
+export const FLARE_VEIL_DAMAGE = 0.3;
 export const VEIL_REGEN_DELAY_MS = 3000;
 export const VEIL_REGEN_PER_SECOND = 0.08;
 export const VEIL_BLACKOUT_REGEN_PER_SECOND = 0.15;
@@ -85,7 +97,7 @@ export const HUNGER_BURST_SPEED = 1.25;
 export const AMBUSH_STILL_MS = 2000;
 export const AMBUSH_WINDOW_MS = 1000;
 export const AMBUSH_MULTIPLIER = 1.5;
-export const BLACKOUT_COOLDOWN_MS = 20000;
+export const BLACKOUT_COOLDOWN_MS = 15000;
 export const BLACKOUT_RADIUS = 10;
 export const BLACKOUT_MS = 8000;
 export const DECOY_COOLDOWN_MS = 15000;
@@ -231,6 +243,24 @@ export function entitySpeedMultiplier(now: number, exposedUntil: number, burstUn
   return (now < exposedUntil ? EXPOSED_SPEED : 1) * (now < burstUntil ? HUNGER_BURST_SPEED : 1);
 }
 
+/** 2.0 for one or two humans, 1 at PACK_SIZE, then 0.60 at 4, 0.41 at 5, 0.30 at 6, 0.23 at 7. */
+export function packFactor(humans: number): number {
+  return (PACK_SIZE / Math.max(2, humans)) ** PACK_EXPONENT;
+}
+/** Snuff channel against this many humans: never longer than SNUFF_CHANNEL_MS. */
+export function snuffChannelMs(humans: number): number {
+  return Math.max(SNUFF_CHANNEL_MIN_MS, Math.round(SNUFF_CHANNEL_MS * Math.min(1, packFactor(humans))));
+}
+/** Time before a ward hands out its next flame with this many humans. */
+export function flameCooldownMs(humans: number): number {
+  return Math.round(WARD_FLAME_COOLDOWN_MS / packFactor(humans));
+}
+/** How a human at a dark ward can light it: with a carried flame, or by hand while the Long Dark runs. */
+export function kindleChannel(lantern: boolean, longDark: boolean): { kind: 'kindle' | 'ward'; ms: number } | undefined {
+  if (lantern) return { kind: 'kindle', ms: KINDLE_CHANNEL_MS };
+  return longDark ? { kind: 'ward', ms: SPARK_CHANNEL_MS } : undefined;
+}
+
 export interface VeilState { veil: number; lastBurnAt: number; immuneUntil: number }
 /**
  * Advance the veil one tick. `beams` is the number of focused beams on the entity (with LOS).
@@ -239,11 +269,11 @@ export interface VeilState { veil: number; lastBurnAt: number; immuneUntil: numb
  */
 /**
  * Veil burn per second: focused beams stack, lantern carriers within 5 m stack, plus lit-ward
- * light when close to an unblacked lit ward.
+ * light when close to an unblacked lit ward. `pack` (packFactor) scales the humans' light only.
  */
-export function veilBurnRate(focusedBeams: number, nearLitWard: boolean, lanternsNear = 0): number {
-  return Math.max(0, focusedBeams) * VEIL_BURN_PER_BEAM + (nearLitWard ? WARD_BURN_PER_SECOND : 0)
-    + Math.max(0, lanternsNear) * LANTERN_BURN_PER_SECOND;
+export function veilBurnRate(focusedBeams: number, nearLitWard: boolean, lanternsNear = 0, pack = 1): number {
+  return (Math.max(0, focusedBeams) * VEIL_BURN_PER_BEAM + Math.max(0, lanternsNear) * LANTERN_BURN_PER_SECOND) * pack
+    + (nearLitWard ? WARD_BURN_PER_SECOND : 0);
 }
 
 /** Veil regen per second: blackout boosts it; lit regions halve it; the dark adds 50%. */
@@ -254,7 +284,7 @@ export function veilRegenRate(inBlackout: boolean, region: LightRegion): number 
 
 /**
  * Advance the veil one tick with a burn rate (per second) and a regen rate (per second, applied
- * only VEIL_REGEN_DELAY_MS after the last burn). `cap` limits the veil (Binding Hour: 0.5).
+ * only VEIL_REGEN_DELAY_MS after the last burn). `cap` limits the veil (Binding Hour: BINDING_HOUR_VEIL_CAP).
  * Returns true when this step burns the veil to zero. Not called while unveiled.
  */
 export function stepVeil(state: VeilState, burnPerSecond: number, dtSeconds: number, now: number, regenPerSecond = VEIL_REGEN_PER_SECOND, cap = 1): boolean {
@@ -272,9 +302,9 @@ export function stepVeil(state: VeilState, burnPerSecond: number, dtSeconds: num
 }
 
 /** Apply a flare hit to the veil. Returns true when it unveils the entity. */
-export function flareVeil(state: VeilState, now: number): boolean {
+export function flareVeil(state: VeilState, now: number, pack = 1): boolean {
   if (now < state.immuneUntil) return false;
-  state.veil = Math.max(0, state.veil - FLARE_VEIL_DAMAGE);
+  state.veil = Math.max(0, state.veil - FLARE_VEIL_DAMAGE * pack);
   state.lastBurnAt = now;
   return state.veil <= 0;
 }

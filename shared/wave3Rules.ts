@@ -3,10 +3,10 @@
 // round-end reveal reel. The server composes these; tests exercise them without sockets.
 import type { RoundWinner, Vec3 } from './protocol.js';
 import type { GrayboxMap, MapCollision } from './maps/types.js';
-import { pointBlocked, pointInBounds } from './maps/mapRules.js';
+import { nearestWallFace, pointBlocked, pointInBounds, type WallFace } from './maps/mapRules.js';
 import { horizontalDistance, lineOfSightClear, yawForward } from './features.js';
 import {
-  CAMERA_CONE, CAMERA_RANGE, HIT_HEIGHT, HIT_RADIUS, MAX_REWIND_MS, OMEN_COPY, OMEN_DURATION_MS, OMEN_FIRST_MS,
+  CAMERA_CONE, CAMERA_RANGE, CLING_HEIGHT, CLING_REACH, HIT_HEIGHT, HIT_RADIUS, MAX_REWIND_MS, OMEN_COPY, OMEN_DURATION_MS, OMEN_FIRST_MS,
   OMEN_GAP_MS, OMEN_KINDS, POUNCE_RANGE, PRIMARY_WEAPONS, REEL_SAMPLE_MS, SCANNER_BANDS, TOOL_KINDS, WEAPONS,
   type OmenKind, type OmenState, type PrimaryWeapon, type ReelMoment, type ReelMomentKind, type ReelTrack, type RoundReel,
   type ScanBand, type ToolKind, type WeaponKind, type WeaponSpec, type WeaponState,
@@ -78,6 +78,17 @@ export function scanBand(distance: number): ScanBand {
   if (distance <= SCANNER_BANDS.near) return 'near';
   if (distance <= SCANNER_BANDS.mid) return 'mid';
   return 'far';
+}
+
+// ---- Wall-cling ----
+/**
+ * The wall face the Unseen would cling to from (x, z): the nearest one within CLING_REACH that is
+ * tall enough to hang on. Crates, cars and fences lower than CLING_HEIGHT do not count.
+ */
+export function clingFace(map: ShotMap, x: number, z: number, reach = CLING_REACH): WallFace | undefined {
+  const spans = collisionSpans(map);
+  // Footprints without a visual box are full height, as for shots.
+  return nearestWallFace({ collisions: map.collisions.filter(c => (spans.get(c.id)?.[1] ?? Infinity) >= CLING_HEIGHT) }, x, z, reach);
 }
 
 // ---- Pounce ----

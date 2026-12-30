@@ -3,12 +3,12 @@ import { getMap } from '../shared/maps/registry.js';
 import { nearestWallFace } from '../shared/maps/mapRules.js';
 import type { GrayboxMap } from '../shared/maps/types.js';
 import {
-  CAMERA_RANGE, HIT_HEIGHT, MAX_REWIND_MS, OMEN_DURATION_MS, OMEN_FIRST_MS, OMEN_GAP_MS, POUNCE_RANGE, WEAPONS,
+  CAMERA_RANGE, CLING_HEIGHT, CLING_REACH, HIT_HEIGHT, MAX_REWIND_MS, OMEN_DURATION_MS, OMEN_FIRST_MS, OMEN_GAP_MS, POUNCE_RANGE, WEAPONS,
   type ReelMoment, type ReelMomentKind,
 } from '../shared/wave3.js';
 import {
   FIRE_JITTER_MS, NEAR_MISS_COOLDOWN_MS, PositionHistory, REEL_MAX_BYTES, REEL_MAX_MOMENTS, REEL_PRIORITY, ReelRecorder,
-  cameraCatches, clampPitch, clampRewind, createWeaponState, decimateSamples, finishReload, firstTouched, mulberry32, omenActive,
+  cameraCatches, clampPitch, clampRewind, clingFace, createWeaponState, decimateSamples, finishReload, firstTouched, mulberry32, omenActive,
   omenText, parseLoadout, pelletDirections, pounceEnd, rayCylinderHit, rayWallDistance, scanBand, selectMoments, startOmenSchedule,
   startReload, stepOmens, swapWeapon, tracePellet, tryFire, viewDirection,
 } from '../shared/wave3Rules.js';
@@ -66,6 +66,25 @@ describe('wall-cling faces', () => {
     expect(face.collisionId).toBe('breakroom-east');
     expect(face.normal).toEqual({ x: 0, z: -1 });
     expect(nearestWallFace(facility, 16, 10, 0.8)).toBeUndefined();
+  });
+  it('reaches a wall from a step away but not from mid-corridor', () => {
+    // tiny's face is at x 0.25. Touching is about 0.4 m, and 0.84 m used to be refused.
+    for (const gap of [0.43, 0.84, CLING_REACH - 0.01]) expect(clingFace(tiny, 0.25 + gap, 0)?.normal).toEqual({ x: 1, z: 0 });
+    expect(clingFace(tiny, 0.25 + CLING_REACH + 0.01, 0)).toBeUndefined();
+    // A 3 m corridor keeps an unclingable middle.
+    expect(CLING_REACH).toBeLessThan(1.5);
+  });
+  it('only clings to things tall enough to hang on', () => {
+    const block = (height: number) => ({
+      collisions: [box(-0.25, 0.25, -5, 5)],
+      geometry: [{ id: 'g', kind: 'cover' as const, position: { x: 0, y: height / 2, z: 0 }, size: { x: 0.5, y: height, z: 10 }, color: 0, collisionId: 'w' }],
+    });
+    expect(clingFace(block(1), 0.8, 0)).toBeUndefined();
+    expect(clingFace(block(CLING_HEIGHT), 0.8, 0)?.collisionId).toBe('w');
+    // A low crate in front does not hide the wall behind it.
+    const crate = { ...box(0.6, 0.7, -5, 5), id: 'crate' };
+    const both = { collisions: [box(-0.25, 0.25, -5, 5), crate], geometry: [...block(3).geometry, { ...block(1).geometry[0], id: 'c', collisionId: 'crate' }] };
+    expect(clingFace(both, 1.1, 0)?.collisionId).toBe('w');
   });
 });
 

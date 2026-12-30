@@ -4,33 +4,33 @@ import { createServer } from 'node:http';
 import { existsSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { WebSocketServer, WebSocket } from 'ws';
-import type { WebSocket as WsType } from 'ws';
+import type { RawData, WebSocket as WsType } from 'ws';
 import type { BlackoutState, ChannelState, ClientMessage, DroppedLanternState, PlayerState, PropState, RoomSnapshot, NoiseState, Mode, RoomPhase, RoundWinner, ServerMessage, Vec3, WardState } from '../shared/protocol.js';
 import {
   BATTERY_LANTERN_BONUS_MS, CAMERA_MARK_MS, CAMERA_RECHARGE_MS, CAMERA_VEIL_BURN, CLING_COOLDOWN_MS, CLING_HEIGHT, CLING_MAX_MS,
-  CLING_REACH, CLING_VEIL_REGEN_MULT, DEFAULT_TOOL, FEED_HEAL_FRACTION, FEED_MS, GUNFIRE_REVEAL_MS, MEDKIT_HEAL, MEDKIT_REACH,
+  CLING_VEIL_REGEN_MULT, DEFAULT_TOOL, FEED_HEAL_FRACTION, FEED_MS, GUNFIRE_REVEAL_MS, MEDKIT_HEAL, MEDKIT_REACH,
   OMEN_DURATION_MS, POUNCE_COOLDOWN_MS, POUNCE_DAMAGE, POUNCE_HIT_RADIUS, POUNCE_KNOCKDOWN_MS, POUNCE_SPEED,
-  PURGE_ENTITY_HEALTH_BASE, PURGE_ENTITY_HEALTH_PER_SOLDIER, PURGE_ROUND_MS, TOOL_CHARGES, TOOL_COOLDOWN_MS, WEAPONS,
+  purgeEntityHealth, PURGE_ROUND_MS, TOOL_CHARGES, TOOL_COOLDOWN_MS, WEAPONS,
   type PhotoEvent, type ToolKind,
 } from '../shared/wave3.js';
 import {
   CROUCH_EYE_HEIGHT, EYE_HEIGHT, FEED_RANGE, HISTORY_MS, PositionHistory, ReelRecorder, cameraCatches, clampPitch, clampRewind,
   createWeaponState, finishReload, firstTouched, hashSeed, isWeaponKind, mulberry32, omenActive, omenText, parseLoadout,
-  damageAt, pelletDirections, pounceEnd, scanBand, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
+  clingFace, damageAt, pelletDirections, pounceEnd, scanBand, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
   type OmenSchedule, type ShotTarget,
 } from '../shared/wave3Rules.js';
 import { calculateMovementDelta, ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName } from '../shared/gameRules.js';
 import {
   ATTACK_COOLDOWN_MS, ATTACK_RANGE, BLACKOUT_COOLDOWN_MS, BLACKOUT_MS, BLACKOUT_RADIUS, CHANNEL_MOVE_LIMIT,
   BIND_CANCEL_RANGE, BIND_CHANNEL_MS, BIND_IMMUNITY_MS, BIND_PUSHBACK, BIND_RANGE, BIND_STAGGER_MS, BINDING_HOUR_VEIL_CAP,
-  ECHO_SPEED, FOCUS_HALF_ANGLE, FOCUS_RANGE, PING_COOLDOWN_MS, PING_RANGE, SNUFF_CHANNEL_MS, SNUFF_RANGE,
+  ECHO_SPEED, FOCUS_HALF_ANGLE, FOCUS_RANGE, PING_COOLDOWN_MS, PING_RANGE, SNUFF_RANGE,
   UNVEIL_MS, VEIL_AFTER_UNVEIL, WARD_REGION_RADIUS,
   flareVeil, initialLitWardIds, lightRegionAt, nearBurningWard, roundedPosition, stepVeil, timerWinner, updateObjectives,
   veilBurnRate, veilRegenRate, walkableAlong, type ObjectiveState, type VeilState,
   DECOY_COOLDOWN_MS, DECOY_MS, EXPOSE_MS, FLARE_COOLDOWN_MS, FLARE_RANGE, HUNGER_BURST_MS, HUNGER_RANGE, MAX_FLARES,
   MOTION_COOLDOWN_MS, MOTION_RANGE, MOTION_RECENT_MS, REVIVE_CHANNEL_MS, REVIVE_HEALTH_FRACTION, REVIVE_RANGE,
-  WARD_RANGE, KINDLE_CHANNEL_MS, LANTERN_BURN_RANGE, LANTERN_GUTTER_MS, LANTERN_PICKUP_RANGE, LANTERN_SPEED,
-  WARD_FLAME_COOLDOWN_MS, pickHumanUse,
+  WARD_RANGE, LANTERN_BURN_RANGE, LANTERN_GUTTER_MS, LANTERN_PICKUP_RANGE, LANTERN_SPEED,
+  flameCooldownMs, kindleChannel, packFactor, pickHumanUse, snuffChannelMs,
   ambushReady, attackDamage, consumeAmbush, consumeFlare, containmentScore, decoyPosition, entitySpeedMultiplier,
   FLASHLIGHT_RANGE, horizontalDistance, inFlashlightCone, insideBlackout, isAbilityName, isInteractAction, lineOfSightClear, motionBearing,
   nearest, stepFlashlight, stepHunger, toggleFlashlight, updateAmbush,
@@ -39,7 +39,7 @@ import {
 import { getMap, isMapId } from '../shared/maps/registry.js';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { propLayout } from '../shared/maps/props.js';
-import { nearestWallFace, planRoundSpawns, pointBlocked, spawnForArrival } from '../shared/maps/mapRules.js';
+import { planRoundSpawns, pointBlocked, spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId } from '../shared/protocol.js';
 import { clampPhysicsDt, requestJump, stepVertical, stepFreeProp, throwVelocity, carriedPropOffset, type VerticalState } from '../shared/physics.js';
 
@@ -72,6 +72,8 @@ interface Room {
   /** Lag-compensation position history per player. */
   history: Map<string, PositionHistory>;
   shotSeq: number;
+  /** Humans who left while down this round. The next joiners take their place, still down. */
+  fallen: number;
 }
 
 /** Server-only per-player feature state. Never serialized. */
@@ -180,7 +182,7 @@ function makeProps(mapId: MapId = 'research-facility'): PropState[] {
 const HUNT_ROUND_MS = 900000;
 function newRoom(code: string, hostId: string): Room {
   return { code, hostId, mode:'hunt', mapId:'research-facility', phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), noises:[], settings:{roundLength:HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
-    roundLengthCustom:false, history:new Map(), shotSeq:0 };
+    roundLengthCustom:false, history:new Map(), shotSeq:0, fallen:0 };
 }
 
 function code(): string { return Math.random().toString(36).slice(2,8).toUpperCase().padEnd(6,'X'); }
@@ -194,10 +196,8 @@ function sendToPlayer(playerId: string, message: ServerMessage) {
 }
 
 function broadcast(room: Room, message: unknown) {
-  for (const player of room.players.values()) {
-    const session = [...sessions.entries()].find(([, s]) => s.id === player.id)?.[0];
-    if (session) send(session, message);
-  }
+  const text=JSON.stringify(message);
+  for (const [ws, session] of sessions) if (room.players.has(session.id) && ws.readyState === WebSocket.OPEN) ws.send(text);
 }
 
 const round2 = (key: string, value: unknown) => typeof value === 'number' && !Number.isInteger(value) ? Math.round(value * 100) / 100 : value;
@@ -212,7 +212,7 @@ function sendRoomSnapshot(room: Room) {
   const pack = (text: string) => { let b = packed.get(text); if (!b) { b = deflateRawSync(text, { level: 6 }); packed.set(text, b); } return b; };
   for (const [ws, session] of sessions) {
     const member = room.players.get(session.id);
-    if (!member || ws.readyState !== WebSocket.OPEN) continue;
+    if (!member || ws.readyState !== WebSocket.OPEN || ws.bufferedAmount > MAX_BACKLOG_BYTES) continue;
     const payload = member.role === 'entity' ? entityPayload : masked;
     if (compressedSockets.has(ws)) ws.send(pack(payload), { binary: true, compress: false });
     else ws.send(payload);
@@ -256,14 +256,17 @@ function resetRoom(room: Room, mapId = room.mapId): boolean {
   const entityStart = plan.find(({ player }) => player.role === 'entity')?.spawn.position;
   room.wards = makeWards(room.mapId, entityStart, room.mode); room.blackouts=[]; room.lanterns=[];
   room.objective = { bindingHour: false }; room.roundStartedAt = 0;
-  room.omens = undefined; room.reel = undefined; room.history.clear();
+  room.omens = undefined; room.reel = undefined; room.history.clear(); room.fallen = 0;
   if (room.mode === 'purge') {
     const soldiers = [...room.players.values()].filter(p => p.role === 'human').length;
     const entity = entityFor(room);
-    if (entity) { entity.maxHealth = PURGE_ENTITY_HEALTH_BASE + PURGE_ENTITY_HEALTH_PER_SOLDIER * soldiers; entity.health = entity.maxHealth; }
+    if (entity) { entity.maxHealth = purgeEntityHealth(soldiers); entity.health = entity.maxHealth; }
   }
   return true;
 }
+
+/** Humans in the round, downed ones included (packFactor input). */
+function humanCount(room: Room) { let n=0; for (const p of room.players.values()) if (p.role==='human') n++; return n; }
 
 function entityFor(room: Room) { return [...room.players.values()].find(p => p.role==='entity'); }
 
@@ -327,7 +330,7 @@ function reelSubjects(room: Room) {
 const OBJECTIVE_TEXT = {
   bindingHourStart: 'The Binding Hour! Every ward burns. Bind the Unseen to win',
   bindingHourEnd: 'A ward was snuffed. The Binding Hour ends',
-  longDarkStart: 'The Long Dark: relight a ward within 45 s',
+  longDarkStart: 'The Long Dark: relight any ward by hand (E) within 45 s',
   longDarkCancel: 'A ward is relit. The Long Dark lifts',
 } as const;
 
@@ -373,7 +376,8 @@ function wardNoise(room: Room, ward: WardState, now: number) {
 
 /**
  * 'use'. Humans: bind > revive > place lantern (kindle) > take flame > pick up dropped lantern > grab.
- * Entity: snuff a dropped lantern (instant) > snuff a lit ward (4 s) > grab.
+ * In the Long Dark humans can also light a dark ward by hand (slower, no flame needed).
+ * Entity: snuff a dropped lantern (instant) > snuff a lit ward (channel) > grab.
  * Returns false if nothing applies (caller falls back to grab).
  */
 function handleUse(room: Room, player: PlayerState, now: number): boolean {
@@ -392,21 +396,22 @@ function handleUse(room: Room, player: PlayerState, now: number): boolean {
     }
     const ward=nearest(player.position,room.wards.filter(w=>w.lit),w=>w.position,SNUFF_RANGE);
     if (!ward) return false;
-    beginChannel(player,'snuff',ward.id,now,SNUFF_CHANNEL_MS);
+    beginChannel(player,'snuff',ward.id,now,snuffChannelMs(humanCount(room)));
     return true;
   }
   const entity=entityFor(room);
   const bindable=entity && entity.alive && (entity.unveiledUntil??0)>now && horizontalDistance(player.position,entity.position)<=BIND_RANGE ? entity : undefined;
   const echo=nearest(player.position,[...room.players.values()].filter(p=>p.id!==player.id && revivable(room,p)),p=>p.position,REVIVE_RANGE);
-  const unlit=player.lantern ? nearest(player.position,room.wards.filter(w=>!w.lit),w=>w.position,WARD_RANGE) : undefined;
+  const kindling=kindleChannel(!!player.lantern,room.objective.longDarkEndsAt!==undefined);
+  const unlit=kindling ? nearest(player.position,room.wards.filter(w=>!w.lit),w=>w.position,WARD_RANGE) : undefined;
   const source=!player.lantern ? nearest(player.position,room.wards.filter(w=>w.lit && now>=(w.flameReadyAt??0)),w=>w.position,WARD_RANGE) : undefined;
   const dropped=!player.lantern ? nearest(player.position,room.lanterns,l=>l.position,LANTERN_PICKUP_RANGE) : undefined;
   switch (pickHumanUse({ bind:!!bindable, revive:!!echo, kindle:!!unlit, takeFlame:!!source, pickUp:!!dropped })) {
     case 'bind': beginChannel(player,'bind',bindable!.id,now,BIND_CHANNEL_MS); return true;
     case 'revive': beginChannel(player,'revive',echo!.id,now,REVIVE_CHANNEL_MS); return true;
-    case 'kindle': beginChannel(player,'kindle',unlit!.id,now,KINDLE_CHANNEL_MS); return true;
+    case 'kindle': beginChannel(player,kindling!.kind,unlit!.id,now,kindling!.ms); return true;
     case 'takeFlame':
-      player.lantern=true; source!.flameReadyAt=now+WARD_FLAME_COOLDOWN_MS; player.focusing=false;
+      player.lantern=true; source!.flameReadyAt=now+flameCooldownMs(humanCount(room)); player.focusing=false;
       return true;
     case 'pickUp':
       room.lanterns=room.lanterns.filter(l=>l!==dropped); player.lantern=true; player.focusing=false;
@@ -445,7 +450,7 @@ function channelStillValid(room: Room, player: PlayerState, now: number): boolea
     const ward=room.wards.find(w=>w.id===channel.targetId);
     return !!player.lantern && !!ward && !ward.lit;
   }
-  if (channel.kind==='ward') return false;
+  if (channel.kind==='ward') return room.objective.longDarkEndsAt!==undefined && room.wards.some(w=>w.id===channel.targetId && !w.lit);
   const target=room.players.get(channel.targetId);
   return !!target && revivable(room,target);
 }
@@ -469,7 +474,7 @@ function updateVeil(room: Room, entity: PlayerState, beams: number, dt: number, 
   if (beams>0 && now>=state.immuneUntil) extra.lastHumanBurnAt=now;
   const carriers=[...room.players.values()].filter(p=>p.role==='human' && p.alive && p.lantern
     && horizontalDistance(p.position,entity.position)<=LANTERN_BURN_RANGE && !insideBlackout(p.position,room.blackouts,now)).length;
-  const burn=veilBurnRate(beams,nearBurningWard(entity.position,room.wards,room.blackouts,now),carriers)*(omenActive(room.omens,'bloodMoon',now)?2:1);
+  const burn=veilBurnRate(beams,nearBurningWard(entity.position,room.wards,room.blackouts,now),carriers,packFactor(humanCount(room)))*(omenActive(room.omens,'bloodMoon',now)?2:1);
   const regen=veilRegenRate(insideBlackout(entity.position,room.blackouts,now),lightRegionAt(entity.position,room.wards))*(entity.cling?CLING_VEIL_REGEN_MULT:1);
   const cap=room.objective.bindingHour ? BINDING_HOUR_VEIL_CAP : 1;
   if (stepVeil(state,burn,dt,now,regen,cap)) unveil(room,entity,now);
@@ -542,7 +547,7 @@ function updateFeatures(room: Room, now: number, dt: number) {
   if (entity?.channel?.kind==='snuff') {
     const channel=entity.channel;
     const ward=room.wards.find(w=>w.id===channel.targetId)!;
-    ward.progress=Math.max(0,Math.min(1,(channel.endsAt-now)/SNUFF_CHANNEL_MS));
+    ward.progress=Math.max(0,Math.min(1,(channel.endsAt-now)/Math.max(1,channel.endsAt-channel.startedAt)));
     if (now>=channel.endsAt) {
       ward.lit=false; ward.progress=0; entity.channel=undefined;
       ward.flameReadyAt=undefined;
@@ -553,11 +558,12 @@ function updateFeatures(room: Room, now: number, dt: number) {
   }
   for (const human of humans) {
     const channel=human.channel;
-    if (channel?.kind!=='kindle' || now<channel.endsAt) continue;
+    if ((channel?.kind!=='kindle' && channel?.kind!=='ward') || now<channel.endsAt) continue;
     const ward=room.wards.find(w=>w.id===channel.targetId)!;
     ward.lit=true; ward.progress=1; ward.flameReadyAt=now;
     human.lantern=false; human.channel=undefined;
-    for (const h of humans) h.flares=Math.min(MAX_FLARES,(h.flares??0)+1);
+    // The one who lit it earns a flare (paying the whole team kept everyone topped up).
+    human.flares=Math.min(MAX_FLARES,(human.flares??0)+1);
     wardNoise(room,ward,now);
     broadcast(room,{type:'event',kind:'ward',text:`${human.name} lit the ${ward.label} ward`,position:{...ward.position},playerId:human.id});
     room.reel?.moment(now,'ward',`${human.name} lit the ${ward.label} ward`,ward.position,human.id);
@@ -712,7 +718,7 @@ function toggleCling(room: Room, entity: PlayerState, now: number) {
   }
   if ((entity.unveiledUntil??0)>now || isStaggered(entity,now) || entity.channel || entity.carrying) return;
   if (!cooldownReady(entity.id,'cling',now)) return;
-  const face=nearestWallFace(getMap(room.mapId),entity.position.x,entity.position.z,CLING_REACH);
+  const face=clingFace(getMap(room.mapId),entity.position.x,entity.position.z);
   if (!face) { sendToPlayer(entity.id,{type:'event',kind:'cling',text:'No wall close enough to cling to',playerId:entity.id}); return; }
   entity.cling={normal:face.normal,since:now,until:now+CLING_MAX_MS};
   entity.position.y=CLING_HEIGHT;
@@ -790,7 +796,7 @@ function useCamera(room: Room, player: PlayerState, now: number): boolean {
     const veil=extraFor(entity.id).veil;
     if ((entity.unveiledUntil??0)<=now && now>=veil.immuneUntil && room.mode!=='purge') {
       extraFor(entity.id).lastHumanBurnAt=now;
-      veil.veil=Math.max(0,veil.veil-CAMERA_VEIL_BURN*(omenActive(room.omens,'bloodMoon',now)?2:1));
+      veil.veil=Math.max(0,veil.veil-CAMERA_VEIL_BURN*packFactor(humanCount(room))*(omenActive(room.omens,'bloodMoon',now)?2:1));
       veil.lastBurnAt=now;
       entity.veil=veil.veil;
       if (veil.veil<=0) unveil(room,entity,now);
@@ -844,8 +850,9 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
   if (!isWeaponKind(msg.weapon) || typeof msg.yaw!=='number' || !Number.isFinite(msg.yaw)) return;
   const extra=extraFor(shooter.id);
   if (tryFire(state,msg.weapon,now,extra.lastShotAt)) return;
-  extra.lastShotAt=now;
   const spec=WEAPONS[msg.weapon];
+  // Early (jittered) shots are allowed, but the time is owed: the average rate never beats the interval.
+  extra.lastShotAt=Math.max(now,extra.lastShotAt+spec.interval);
   const pitch=clampPitch(msg.pitch);
   const origin: Vec3={x:shooter.position.x,y:shooter.position.y+(shooter.crouching?CROUCH_EYE_HEIGHT:EYE_HEIGHT),z:shooter.position.z};
   const at=clampRewind(msg.viewTime,now);
@@ -928,9 +935,21 @@ function updateWave3(room: Room, now: number) {
 }
 
 const compressedSockets = new WeakSet<WsType>();
+const MESSAGE_BURST = 150, MESSAGES_PER_SECOND = 100;
+const HEARTBEAT_MS = 15_000, MAX_BACKLOG_BYTES = 256 * 1024;
+const alive = new WeakSet<WsType>();
+setInterval(() => { for (const ws of wss.clients) { if (!alive.has(ws)) { ws.terminate(); continue; } alive.delete(ws); ws.ping(); } }, HEARTBEAT_MS);
 wss.on('connection', (ws, req) => {
   if (new URL(req.url ?? '/', 'http://local').searchParams.get(SNAPSHOT_COMPRESSION_PARAM) === '1') compressedSockets.add(ws);
-  ws.on('message', (data) => {
+  ws.on('error', () => ws.terminate());
+  alive.add(ws); ws.on('pong', () => alive.add(ws));
+  const bucket = { tokens: MESSAGE_BURST, at: Date.now() };
+  ws.on('message', (data) => { try { onMessage(data); } catch (error) { console.error('Message handler failed', error); } });
+  const onMessage = (data: RawData) => {
+    const at=Date.now();
+    bucket.tokens=Math.min(MESSAGE_BURST,bucket.tokens+(at-bucket.at)/1000*MESSAGES_PER_SECOND); bucket.at=at;
+    if (bucket.tokens<1) return;
+    bucket.tokens-=1;
     let msg: ClientMessage;
     try {
       const parsed: unknown=JSON.parse(String(data));
@@ -942,7 +961,7 @@ wss.on('connection', (ws, req) => {
     if (msg.type==='create' || msg.type==='join') {
       if (session) { send(ws,{type:'error',text:'Already joined'}); return; }
       const name=sanitizeName(msg.name);
-      let roomCode = msg.type==='create' ? code() : String(msg.roomCode||'').trim().toUpperCase();
+      let roomCode = msg.type==='create' ? code() : (typeof msg.roomCode==='string'?msg.roomCode:'').trim().toUpperCase();
       if(msg.type==='join' && !/^[A-Z0-9]{6}$/.test(roomCode)){send(ws,{type:'error',text:'Invalid room code'});return;}
       if(msg.type==='create') while(rooms.has(roomCode)) roomCode=code();
       let room=rooms.get(roomCode);
@@ -956,6 +975,7 @@ wss.on('connection', (ws, req) => {
       if (msg.type==='create') rooms.set(roomCode,room);
       const player: PlayerState={id,name,role,position:{...spawn.position},rotation:spawn.facing,health:room.settings.humanHealth,alive:true,crouching:false,revealUntil:0,markedUntil:0,stunHits:0,ready:false,lastInputAt:0};
       initFeatures(player, room.mode);
+      if (room.phase==='playing' && role==='human' && room.fallen>0) { room.fallen-=1; player.alive=false; player.health=0; player.flashlightOn=false; player.downedAt=Date.now(); player.echo=room.mode==='hunt'; }
       room.players.set(id,player); resetVerticalState(id); sessions.set(ws,{id,ws});
       if (!room.hostId || !room.players.has(room.hostId)) room.hostId=id;
       send(ws,{type:'welcome',id});
@@ -982,7 +1002,7 @@ wss.on('connection', (ws, req) => {
     if (msg.type==='setLoadout') { handleLoadout(room, player, msg); return; }
 
     if (session.id===room.hostId) {
-      if (msg.type==='setRole') {
+      if (msg.type==='setRole' && (room.phase==='lobby' || room.mode==='sandbox')) {
         const target=room.players.get(msg.targetId);
         if(target && (msg.role==='human' || msg.role==='entity')){
           target.role=msg.role;
@@ -1124,7 +1144,7 @@ wss.on('connection', (ws, req) => {
             if ((entity.unveiledUntil??0)<=now) {
               const veil=extraFor(entity.id).veil;
               if (now>=veil.immuneUntil) extraFor(entity.id).lastHumanBurnAt=now;
-              const unveiled=flareVeil(veil,now);
+              const unveiled=flareVeil(veil,now,packFactor(humanCount(room)));
               entity.veil=veil.veil;
               if (unveiled) unveil(room,entity,now);
             }
@@ -1180,7 +1200,7 @@ wss.on('connection', (ws, req) => {
     }
 
     if (msg.type==='fire') handleFire(room,player,msg,Date.now());
-  });
+  };
 
   ws.on('close', () => {
     const session=sessions.get(ws);
@@ -1189,6 +1209,7 @@ wss.on('connection', (ws, req) => {
     for (const room of rooms.values()) {
       const departing=room.players.get(session.id);
       if (departing) {
+        if (room.phase==='playing' && departing.role==='human' && !departing.alive && (room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn))) room.fallen+=1;
         releaseCarriedProp(room, departing);
         dropLantern(room, departing, Date.now());
         recoveryAt.delete(departing);
@@ -1196,6 +1217,7 @@ wss.on('connection', (ws, req) => {
         voice.onLeave(session.id);
         verticalStates.delete(session.id);
         extras.delete(session.id);
+        for (const ability of [...COOLDOWN_ABILITIES,'swap']) cooldowns.delete(`${session.id}:${ability}`);
         // Revives aimed at the departing player end; their own channel leaves with them.
         for (const other of room.players.values()) if (other.channel?.targetId===session.id) other.channel=undefined;
         if(room.hostId===session.id) room.hostId=nextHost(room.players,session.id);
@@ -1204,6 +1226,7 @@ wss.on('connection', (ws, req) => {
         ensureOneEntity([...room.players.values()].map(p=>p));
         room.history.delete(session.id);
         if(room.phase==='playing' && (room.mode==='hunt' || room.mode==='purge') && departing.role==='entity') endRound(room,'The Unseen left the facility');
+        else if(room.phase==='playing' && (room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn)) && humanCount(room)===0) endRound(room,'Every human left the facility');
       }
     }
   });

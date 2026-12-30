@@ -15,6 +15,7 @@ import { EVENT_THRESHOLDS, SnapshotEventDetector, bindingHourActive, lanternFiel
 import { evaluateProximity, type ProximityStep } from './proximity';
 import { INTERPOLATION_TUNING, LocalMotionPredictor, ServerClock, SnapshotInterpolator, type CollideFn } from './interpolation';
 import type { AudioListenerPose, AudioPosition, AudioRole, FootstepOptions, ImpactKind, RoundTransition, AudioCue, AmbienceMap, ChannelKind, FireSource } from '../audio';
+import { FIRE_JITTER_MS } from '../../shared/wave3Rules';
 import { CLING_HEIGHT, OMEN_COPY, OMEN_KINDS, WEAPONS, type OmenKind, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
 import { inferShotWeapon, omenEnvelope, pounceArc, pounceProgress, WEAPON_FEEL } from '../visual/wave3Math';
 
@@ -135,7 +136,7 @@ export const FEEL_TUNING = {
   /** Cosmetic throttles used only when the server has not reported a cooldown for that ability. */
   localAttackThrottleMs: 1200,
   localFlareThrottleMs: 8000,
-  localMirrorMs: { attack: 1200, flare: 8000, blackout: 20000, decoy: 9000, flashlight: 250, ping: 6000 } as Partial<Record<LocalAbility, number>>,
+  localMirrorMs: { attack: 1200, flare: 8000, blackout: 15000, decoy: 9000, flashlight: 250, ping: 6000 } as Partial<Record<LocalAbility, number>>,
   /** With server cooldowns: minimum gap covering the round trip before the snapshot echoes the new ready-at. */
   serverCooldownEchoMs: 400,
   /** Accept a local cue this early (ms) before the server ready-at (clock jitter). */
@@ -169,8 +170,8 @@ export const FEEL_TUNING = {
   /** Pounce FOV kick (deg) at launch; knockdown eye drop (m), roll (rad) and pitch-up (rad). */
   pounceFov: 14,
   knockDrop: 1.15,
-  knockRoll: 0.42,
-  knockPitch: 0.28,
+  knockRoll: 0.3,
+  knockPitch: 0.22,
   /** Pounce landings within this distance shake the local camera. */
   pounceShakeRange: 5,
   /** The Unseen's own pounding pulse while unveiled (not a proximity signal). */
@@ -523,12 +524,17 @@ export class FeelController {
       if (this.dedup.claim('dryFire', localNow, 250)) this.audio.dryFire?.();
       return false;
     }
-    if (localNow - this.lastLocalFireAt < WEAPONS[kind].interval * 0.9) return false;
+    if (localNow - this.lastLocalFireAt < WEAPONS[kind].interval - FIRE_JITTER_MS) return false;
     this.lastLocalFireAt = localNow;
     this.world.fireLocal?.(kind);
     this.audio.shot?.(kind);
-    this.camera.addTrauma(this.reducedMotion ? WEAPON_FEEL[kind].trauma * 0.3 : WEAPON_FEEL[kind].trauma);
+    this.kickCamera(kind);
     return true;
+  }
+
+  private kickCamera(kind: WeaponKind): void {
+    this.camera.addTrauma(WEAPON_FEEL[kind].trauma * (this.reducedMotion ? 0.3 : 1));
+    this.camera.addKick(WEAPON_FEEL[kind].climb);
   }
 
   /** Immediate foley when the local soldier asks to reload or swap (the snapshot confirms it). */
@@ -657,12 +663,15 @@ export class FeelController {
     if (pounce) {
       const t = pounceProgress(pounce, serverNow);
       fovOffset += (this.reducedMotion ? 0.4 : 1) * FEEL_TUNING.pounceFov * (1 - t) * Math.min(1, t * 8 + 0.3);
-      pitchOffset -= 0.12 * Math.sin(Math.PI * t);
+      if (!this.reducedMotion) pitchOffset -= 0.12 * Math.sin(Math.PI * t);
     }
     if (this.knock > 0.001) {
-      bobY -= FEEL_TUNING.knockDrop * this.knock;
-      roll += (this.reducedMotion ? 0.3 : 1) * FEEL_TUNING.knockRoll * this.knock;
-      pitchOffset += FEEL_TUNING.knockPitch * this.knock;
+      // Reduced motion keeps a short drop (it says "you are down") without the tilt.
+      bobY -= (this.reducedMotion ? 0.5 : 1) * FEEL_TUNING.knockDrop * this.knock;
+      if (!this.reducedMotion) {
+        roll += FEEL_TUNING.knockRoll * this.knock;
+        pitchOffset += FEEL_TUNING.knockPitch * this.knock;
+      }
     }
     const pose: FeelCameraPose = {
       position, yaw: input.yaw, pitch: Math.max(-1.5, Math.min(1.5, input.pitch + pitchOffset)),
@@ -803,7 +812,7 @@ export class FeelController {
       // Already heard and felt when the trigger was pulled (onLocalFire), unless that was missed.
       if (localNow - this.lastLocalFireAt > FEEL_TUNING.localShotEchoMs) {
         this.audio.shot?.(kind);
-        this.camera.addTrauma(WEAPON_FEEL[kind].trauma);
+        this.kickCamera(kind);
       }
     } else if (shot.from) this.audio.shot?.(kind, shot.from);
   }

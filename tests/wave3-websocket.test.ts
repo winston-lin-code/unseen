@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import type { ClientMessage, MapId, Mode, RoomSnapshot, ServerMessage } from '../shared/protocol.js';
 import type { PhotoEvent, RoundReel } from '../shared/wave3.js';
 import {
-  CAMERA_VEIL_BURN, CLING_HEIGHT, FEED_HEAL_FRACTION, POUNCE_DAMAGE, PURGE_ENTITY_HEALTH_BASE, PURGE_ENTITY_HEALTH_PER_SOLDIER,
+  CAMERA_VEIL_BURN, CLING_HEIGHT, FEED_HEAL_FRACTION, POUNCE_DAMAGE, purgeEntityHealth,
   PURGE_ROUND_MS, TOOL_CHARGES, WEAPONS,
 } from '../shared/wave3.js';
 import { getMap } from '../shared/maps/registry.js';
@@ -255,7 +255,7 @@ describe('wave 3 over real WebSockets', () => {
     let state = await host.next('purge lobby', s => s.mode === 'purge' && player(s, b).primary === 'shotgun');
     expect(state.settings.roundLength).toBe(PURGE_ROUND_MS);
     state = await startRound(host, 'purge', 2, 25);
-    const max = PURGE_ENTITY_HEALTH_BASE + PURGE_ENTITY_HEALTH_PER_SOLDIER * 2;
+    const max = purgeEntityHealth(2);
     expect(player(state, host)).toMatchObject({ maxHealth: max, health: max });
     expect(player(state, a).weapon).toMatchObject({ primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: null } } });
     expect(player(state, b).weapon).toMatchObject({ primary: 'shotgun', equipped: 'shotgun', ammo: { shotgun: { mag: 6, reserve: 24 } } });

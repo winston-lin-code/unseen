@@ -1,25 +1,11 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { inflateRawSync } from 'node:zlib';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
+import { HANG_GUARD_MS, startServer, type LiveServer } from './support/live-server.js';
 
-let server: ChildProcess;
-let base: string;
-
-beforeAll(async () => {
-  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-    cwd: fileURLToPath(new URL('..', import.meta.url)),
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  await new Promise<void>((resolve, reject) => {
-    let out = '';
-    server.once('exit', code => reject(new Error(`server exited ${code}: ${out}`)));
-    server.stdout!.on('data', c => { out += c; const m = out.match(/Listening on http:\/\/127\.0\.0\.1:(\d+)\r?\n/); if (m) { base = `ws://127.0.0.1:${m[1]}/ws`; resolve(); } });
-  });
-}, 15_000);
-afterAll(() => { server?.kill(); });
+let server: LiveServer | undefined;
+beforeAll(async () => { server = await startServer('Compression server'); }, HANG_GUARD_MS);
+afterAll(() => server?.stop());
 
 // The join reply may be plain text; the 20 Hz tick snapshots are the ones that matter for bandwidth.
 function tickSnapshot(url: string, wantBinary: boolean) {
@@ -40,11 +26,11 @@ function tickSnapshot(url: string, wantBinary: boolean) {
 
 describe('snapshot compression (?z=1)', () => {
   it('sends raw-DEFLATE binary snapshots only to clients that ask, with identical JSON inside', async () => {
-    const plain = await tickSnapshot(base, false);
-    const packed = await tickSnapshot(`${base}?z=1`, true);
+    const plain = await tickSnapshot(server!.url, false);
+    const packed = await tickSnapshot(`${server!.url}?z=1`, true);
     expect(plain.binary).toBe(false);
     expect(packed.binary).toBe(true);
     expect(JSON.parse(packed.text).snapshot.mapId).toBe(JSON.parse(plain.text).snapshot.mapId);
     expect(packed.size).toBeLessThan(packed.text.length / 2);
-  });
+  }, HANG_GUARD_MS);
 });

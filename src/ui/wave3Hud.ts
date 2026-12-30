@@ -68,9 +68,9 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
     if (squad) {
       const show = playing && snapshot.mode === 'purge';
       const count = soldiersStanding(snapshot);
-      setText(squad, show ? `${count.standing}/${count.total} soldiers standing` : '');
+      setText(squad, show ? `${count.standing} of ${count.total} soldiers standing` : '');
       setHidden(squad, !show || count.total === 0);
-      setClass(squad, 'last', show && count.standing === 1);
+      setClass(squad, 'last', show && count.standing === 1 && count.total > 1);
     }
 
     // Omen: a big banner for its first ~3.5 s, then a chip with the time left while it lasts.
@@ -135,12 +135,13 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
     const clingChip = q('#clingChip');
     setText(clingChip, cling.text);
     setHidden(clingChip, !cling.clinging || !playing);
-    const clingKey = q('.ability[data-ability="cling"]');
-    if (clingKey) {
-      setClass(clingKey, 'clinging', cling.clinging);
-      setText(clingKey.querySelector<HTMLElement>('small'), cling.clinging ? 'Let go' : 'Cling');
+    setClass(q('.ability[data-slot="space"]'), 'clinging', cling.clinging);
+    // One Click cap: its cooldown ring follows whichever move Click makes right now.
+    const click = q('.ability[data-slot="click"]');
+    if (click && local?.role === 'entity') {
+      const ability = cling.clinging ? 'pounce' : 'attack';
+      if (click.dataset.ability !== ability) click.dataset.ability = ability;
     }
-    setClass(q('.ability[data-ability="pounce"]'), 'standby', !cling.clinging);
 
     // Pounced human: knocked down.
     const knocked = playing ? knockedRemaining(local, now) : 0;

@@ -79,6 +79,23 @@ describe('CameraFeel', () => {
     expect(downed.at(-1)!.roll).toBeLessThanOrEqual(CAMERA_LIMITS.maxRollDowned);
   });
 
+  it('kicks up on a shot and settles; full-auto holds within the limit; reduced motion ignores it', () => {
+    const one = new CameraFeel();
+    run(one, 5, () => ({}));
+    one.addKick(0.034);
+    const shot = run(one, 40, () => ({}));
+    const peak = Math.max(...shot.map(o => o.pitchOffset));
+    expect(peak).toBeGreaterThan(0.025);
+    expect(peak).toBeLessThan(0.036);
+    expect(shot.at(-1)!.pitchOffset).toBeLessThan(0.001);
+    const auto = new CameraFeel();
+    const burst = run(auto, 180, i => { if (i % 7 === 0) auto.addKick(0.005); return {}; });
+    expect(Math.max(...burst.map(o => o.pitchOffset))).toBeLessThan(0.02);
+    const still = new CameraFeel();
+    still.addKick(0.034);
+    expect(run(still, 20, () => ({ reducedMotion: true })).every(o => o.pitchOffset === 0)).toBe(true);
+  });
+
   it('respects reduced motion: no roll, sway or shake and a damped fov', () => {
     const feel = new CameraFeel();
     const outputs = run(feel, 240, i => ({ reducedMotion: true, speed: 6.7, sprint: true, role: 'entity', health: 100 - i, marked: i % 30 === 0, threat: 1, alive: i < 200 }));

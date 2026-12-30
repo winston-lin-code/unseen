@@ -30,8 +30,8 @@ export const MEDKIT_REACH = 2.2;
 export const BATTERY_LANTERN_BONUS_MS = 20_000;
 
 // ---- Wall-cling + pounce (the Unseen, Hunt and Purge) ----
-/** Space within this distance of a wall face attaches; Space again (or Ctrl/C) drops. */
-export const CLING_REACH = 0.8;
+/** Space within this distance of a wall face attaches; Space again (or Ctrl/C) drops. Touching a wall is about 0.4 m. */
+export const CLING_REACH = 1.2;
 export const CLING_HEIGHT = 2.4;
 export const CLING_MAX_MS = 15_000;
 export const CLING_COOLDOWN_MS = 4_000;
@@ -76,12 +76,20 @@ export const WEAPONS: Record<WeaponKind, WeaponSpec> = {
   shotgun: { damage: 9, pellets: 8, spread: 0.085, interval: 800, magazine: 6, reserve: 24, reloadMs: 2600, range: 22 },
   pistol: { damage: 22, pellets: 1, spread: 0.02, interval: 260, magazine: 12, reserve: Infinity, reloadMs: 1500, range: 40 },
 };
-/** Unseen health in Purge = base + per soldier at round start. */
-export const PURGE_ENTITY_HEALTH_BASE = 250;
-export const PURGE_ENTITY_HEALTH_PER_SOLDIER = 160;
+/**
+ * Unseen health in Purge = base + per soldier at round start. Mostly per soldier: every extra gun adds
+ * damage and a reviver, so big squads need more than a flat base gives. Tuned with tools/balance/purge-sim.ts.
+ */
+export const PURGE_ENTITY_HEALTH_BASE = 100;
+export const PURGE_ENTITY_HEALTH_PER_SOLDIER = 320;
+/** One or two soldiers: they cannot cover each other, so the Unseen is softer. */
+export const PURGE_ENTITY_HEALTH_DUO = 500;
+export const purgeEntityHealth = (soldiers: number) =>
+  soldiers <= 2 ? PURGE_ENTITY_HEALTH_DUO : PURGE_ENTITY_HEALTH_BASE + PURGE_ENTITY_HEALTH_PER_SOLDIER * soldiers;
 /** Feeding: hold E on a downed soldier; on completion the Unseen heals and the soldier is out for good. */
 export const FEED_MS = 3000;
-export const FEED_HEAL_FRACTION = 0.22;
+/** Large enough that a meal pays for the shots taken while feeding, so an unguarded body is a real loss. */
+export const FEED_HEAL_FRACTION = 0.35;
 /** Every shot is heard: a 'gunfire' noise at the shooter, and the shooter is marked for the Unseen this long. */
 export const GUNFIRE_REVEAL_MS = 1200;
 /** Lag compensation: the server rewinds the target to the client's view time, at most this far back. */

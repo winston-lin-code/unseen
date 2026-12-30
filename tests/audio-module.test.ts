@@ -710,6 +710,15 @@ describe('GameAudio wave 3 (Purge, omens, tools)', () => {
     expect(audio.activeLayerCount).toBe(layers);
   });
 
+  it('reaches full silence when the Hush ramps in tiny steps', async () => {
+    const audio = new GameAudio();
+    expect(await audio.unlock()).toBe(true);
+    for (let level = 0; level < 1; level += 0.009) audio.setOmen('hush', level);
+    audio.setOmen('hush', 1);
+    expect(audio.hushAmount).toBe(1);
+    audio.dispose();
+  });
+
   it('sounds the bell, wail, pounce, cling, camera, scanner, med kit, feed, reload and omen cues', async () => {
     const audio = new GameAudio();
     expect(await audio.unlock()).toBe(true);

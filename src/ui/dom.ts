@@ -14,6 +14,14 @@ function writeStorage(key:string,value:string) {
 export function loadDisplayName():string { return readStorage(NAME_KEY)??'Guest'; }
 export function saveDisplayName(name:string) { writeStorage(NAME_KEY,name); }
 
+/** A remembered slider value, or `fallback` when nothing usable is stored. */
+export function loadNumber(key:'volume'|'look',fallback:number,min:number,max:number):number {
+  const raw=readStorage(`the-unseen:${key}`);
+  const value=raw===null||raw.trim()===''?NaN:Number(raw);
+  return Number.isFinite(value)?Math.max(min,Math.min(max,value)):fallback;
+}
+export function saveNumber(key:'volume'|'look',value:number) { writeStorage(`the-unseen:${key}`,String(value)); }
+
 const ROUND_SEEN_KEY='the-unseen:played-round';
 let controlsCollapsed:boolean|undefined;
 let roundDefault:boolean|undefined;

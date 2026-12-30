@@ -3,6 +3,15 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Tuning swarm (2026-12-29)
+Balance figures come from simulations (`tools/balance/`), not playtests.
+- Hunt: slower flame supply and kindling, weaker flares and beams, light and snuff speed scaled by team size. Mid-skill humans went from about 100% wins to 39-79%. In the Long Dark a ward can now be relit by hand (E, 15 s); before, it was impossible to escape.
+- Purge: Unseen health 500 for up to 2 soldiers, otherwise 100 + 320 each; feeding heals 35%; cling reach 1.2 m and only on walls tall enough. Squads of 3-7 win 46-65%, pairs about 52% (one seed).
+- Server hardening: malformed messages no longer crash the process; per-socket rate limit; dead sockets dropped; roles locked mid-round; downed players cannot rejoin alive.
+- Look and sound: custom tone mapping fixes crushed darks, taller rooms, weapon kick, smooth gunfire falloff. HUD: one-row keys, one prompt at a time, lobby picker above the fold, sensitivity slider.
+- Tests: live-server waits count server ticks; the two known flakes are fixed.
+- Open: an Unseen that only hides wins Purge on time; slashes pass through walls within 2.6 m; snapshots contain the Unseen's position (modified clients could cheat); every shot is sent separately, so a full Purge room may be too heavy for the free host; door headers do not stop bullets; no key puts a lantern down; audio not listened to.
+
 ## Wave 3 polish (2026-12-29)
 - Hand-tested in the browser with bots: wall-cling (Space at a wall, 2.4 m up, 15 s), pounce off the wall (100 -> 66 and a knockdown), feeding in Purge (3 s channel, healed 472 -> 570, soldier out for good, round continues with soldiers left; with one soldier the round ends at once, by design).
 - Shots now respect height: a collision only stops a bullet if the bullet is inside the height of its visual boxes, so you can shoot over sofas, counters, pews and low stacks (about 30 pieces each on Hollow Lane and Ashgrove Manor). Downward shots stop on the cover's top.

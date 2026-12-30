@@ -57,12 +57,12 @@ export function calculateMovementDelta(intent: MovementIntent, role: 'human'|'en
 }
 
 export function sanitizeName(value: unknown): string {
-  const name = String(value ?? '').replace(/[\u0000-\u001F\u007F<>]/g,'').trim().slice(0,16);
+  const name = (typeof value === 'string' ? value : '').replace(/[\u0000-\u001F\u007F<>]/g,'').trim().slice(0,16);
   return name || 'Guest';
 }
 
 export function sanitizeChat(value: unknown): string {
-  return String(value ?? '').replace(/[\u0000-\u001F\u007F<>]/g,' ').trim().slice(0,120);
+  return (typeof value === 'string' ? value : '').replace(/[\u0000-\u001F\u007F<>]/g,' ').trim().slice(0,120);
 }
 
 export function selectStartRole(roleCounts: Array<'human'|'entity'>): 'human'|'entity' {

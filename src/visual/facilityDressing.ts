@@ -13,24 +13,35 @@ function detail(x: number, y: number, z: number, w: number, h: number, d: number
   return { id: `facility-dressing-${detailCount++}`, kind: 'detail', position: { x, y, z }, size: { x: w, y: h, z: d }, color, material };
 }
 
-export function facilityDressingBoxes(map: GrayboxMap): MapBox[] {
+export function facilityDressingBoxes(map: GrayboxMap, ceiling = 4): MapBox[] {
   detailCount = 0;
   const boxes: MapBox[] = [];
   const s = map.layoutScale ?? 1;
   const free = (box: MapBox) => boxes.push(scaleBox(box, s));
   const onWall = (box: MapBox) => { const p = layoutPoint(map, box.position.x, box.position.z); boxes.push({ ...box, position: { ...box.position, ...p } }); };
   // Ceiling cable runs and vents.
-  free(detail(-16, 3.72, -7, 0.07, 0.07, 11, 0x2d3839, 'metal'));
-  free(detail(12, 3.72, -7, 0.07, 0.07, 13, 0x2d3839, 'metal'));
-  free(detail(2, 3.72, 15, 24, 0.07, 0.07, 0x2d3839, 'metal'));
-  for (const [x, z] of [[-20, -10], [0, -20], [16, -10], [24, 10]] as const) free(detail(x, 3.92, z, 1.4, 0.08, 0.85, 0x596266, 'metal'));
+  free(detail(-16, ceiling - 0.28, -7, 0.07, 0.07, 11, 0x2d3839, 'metal'));
+  free(detail(12, ceiling - 0.28, -7, 0.07, 0.07, 13, 0x2d3839, 'metal'));
+  free(detail(2, ceiling - 0.28, 15, 24, 0.07, 0.07, 0x2d3839, 'metal'));
+  for (const [x, z] of [[-20, -10], [0, -20], [16, -10], [24, 10]] as const) free(detail(x, ceiling - 0.08, z, 1.4, 0.08, 0.85, 0x596266, 'metal'));
+  // Structural beams: they give the tall ceiling a scale the eye can read down a long hall.
+  const { minX, maxX, minZ, maxZ } = map.bounds;
+  for (let z = minZ + 5.5 * s; z < maxZ - 2; z += 5.5 * s) {
+    boxes.push(detail((minX + maxX) / 2, ceiling - 0.17, z, maxX - minX - 1.6, 0.34, 0.3, 0x6b7472, 'metal'));
+  }
   // Warning plates and conduits mounted on existing walls.
   onWall(detail(17.96, 2.65, -10, 0.035, 0.16, 2.2, 0x8d4e43, 'brick'));
   onWall(detail(17.96, 2.65, 12, 0.035, 0.16, 2.2, 0x8d4e43, 'brick'));
-  for (const x of [-10, -2, 6]) onWall(detail(x, 3.45, -12.735, 0.07, 0.62, 0.035, 0x465357, 'metal'));
+  for (const x of [-10, -2, 6]) onWall(detail(x, (2.54 + ceiling) / 2, -12.735, 0.07, ceiling - 2.54, 0.035, 0x465357, 'metal'));
   // Balconies (visual vertical spaces).
-  free(detail(-17, 3, -8, 7, 0.18, 5, 0x343a3c, 'metal'));
-  free(detail(17, 3, -15, 8, 0.18, 5, 0x343a3c, 'metal'));
+  for (const [x, z, w] of [[-17, -8, 7], [17, -15, 8]] as const) {
+    const slab = scaleBox(detail(x, 3.4, z, w, 0.18, 5, 0x343a3c, 'metal'), s);
+    boxes.push(slab);
+    // Hung from the ceiling, not floating.
+    for (const sx of [-1, 1]) for (const sz of [-1, 1]) {
+      boxes.push(detail(slab.position.x + sx * (slab.size.x / 2 - 0.2), (3.4 + ceiling) / 2, slab.position.z + sz * (slab.size.z / 2 - 0.2), 0.08, ceiling - 3.4, 0.08, 0x343a3c, 'metal'));
+    }
+  }
   // Lab benches, cases and a table: environmental storytelling.
   for (let i = 0; i < 5; i++) free(detail(-12 + i * 2.2, 0.6, -16, 1.5, 1.2, 0.7, 0x66716d, 'metal'));
   for (let i = 0; i < 3; i++) free(detail(22 + i * 1.5, 0.8, 8, 1.2, 1.6, 0.9, 0x353d42, 'metal'));
@@ -54,8 +65,9 @@ export function facilityDressingLights(map: GrayboxMap, ceiling: number, practic
     id: `facility-${id}`,
     position: { x: x * s, y: ceiling - 0.06, z: z * s },
     color,
-    intensity: intensity * practicalScale,
-    distance: 13,
+    // Rooms grew with the layout and the fixtures hang higher: reach and output follow.
+    intensity: intensity * practicalScale * (ceiling / 4) ** 2,
+    distance: 13 * s,
     style: 'ceiling',
     faulty,
     seed: index * 0.173 + 0.05,

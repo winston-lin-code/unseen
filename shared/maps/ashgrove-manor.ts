@@ -27,6 +27,9 @@ import type {
  * inner shortcuts. Every room has at least two doors.
  */
 
+/** Wall height of the whole house: old, high-ceilinged rooms (was 3.6, a crawlspace once spread 1.6x). */
+const WALL_HEIGHT = 4.8;
+
 type Solid = { box: MapBox; collision: MapCollision };
 type Material = NonNullable<MapBox['material']>;
 
@@ -56,7 +59,7 @@ function deco(id: string, kind: MapBox['kind'], x: number, y: number, z: number,
  */
 function wallWithDoors(
   id: string, axis: 'x' | 'z', fixed: number, start: number, end: number, doors: Array<[number, number]>,
-  color = WALL, material: Material = 'plaster', height = 3.6, thickness = 0.35,
+  color = WALL, material: Material = 'plaster', height = WALL_HEIGHT, thickness = 0.35,
 ): Solid[] {
   const pieces: Solid[] = [];
   let cursor = start;
@@ -181,9 +184,9 @@ const details: MapBox[] = [
   deco('chapel-candle-stand-b', 'detail', -23.6, 1.4, -8.8, 0.12, 0.6, 0.12, 0xd8c08a, 'plaster'),
 
   // Ballroom: holed ceiling slabs and a sagging timber overhead.
-  deco('ballroom-ceiling-west', 'building', -3.5, 4.2, -1.5, 7, 0.3, 15, 0x3a332c, 'plaster'),
-  deco('ballroom-ceiling-east', 'building', 7, 4.2, -5, 4, 0.3, 8, 0x3a332c, 'plaster'),
-  deco('ballroom-sagging-timber', 'detail', 2, 3.3, 1, 0.3, 0.3, 9, 0x3a2d22, 'wood'),
+  deco('ballroom-ceiling-west', 'building', -3.5, 4.5, -1.5, 7, 0.3, 15, 0x3a332c, 'plaster'),
+  deco('ballroom-ceiling-east', 'building', 7, 4.5, -5, 4, 0.3, 8, 0x3a332c, 'plaster'),
+  deco('ballroom-sagging-timber', 'detail', 2, 4.05, 1, 0.3, 0.3, 9, 0x3a2d22, 'wood'),
 
   // Music room: piano lid and music stands.
   deco('music-piano-lid', 'detail', -18.6, 1.5, 1, 1.6, 0.06, 1.5, 0x1d1714, 'wood'),
@@ -191,9 +194,9 @@ const details: MapBox[] = [
   deco('music-stand-b', 'detail', -21, 0.7, -3, 0.5, 1.4, 0.06, 0x3a3a3a, 'metal'),
 
   // Conservatory: glass roof mullions and a fountain spout.
-  ...[-15, -9, -3, 3, 9, 15].map((z, i) => deco(`conservatory-mullion-${i}`, 'detail', 22.5, 3.7, z, 11, 0.12, 0.12, 0x2e3b38, 'metal')),
+  ...[-15, -9, -3, 3, 9, 15].map((z, i) => deco(`conservatory-mullion-${i}`, 'detail', 22.5, 4.55, z, 11, 0.12, 0.12, 0x2e3b38, 'metal')),
   deco('conservatory-fountain-spout', 'landmark', 22.5, 1.3, 1, 0.5, 1.2, 0.5, 0x7d7b73, 'concrete'),
-  deco('conservatory-roof-glass', 'detail', 22.5, 3.8, 0, 10.8, 0.04, 39.6, 0x2a3a3c, 'glass'),
+  deco('conservatory-roof-glass', 'detail', 22.5, 4.7, 0, 10.8, 0.04, 39.6, 0x2a3a3c, 'glass'),
 
   // Entrance: barred front door on the south shell, visible from the long gallery.
   deco('front-door-barred', 'landmark', 0, 1.4, 19.78, 2.4, 2.8, 0.1, 0x3a2b1f, 'wood'),
@@ -249,7 +252,7 @@ const labels: MapLabel[] = [
   { id: 'label-nursery', text: 'NURSERY', position: { x: -20, y: 3, z: 16.4 }, facing: 'south' },
   { id: 'label-cellar-stair', text: 'CELLAR STAIR', position: { x: 0, y: 1.9, z: -11.45 }, facing: 'north' },
   { id: 'label-study', text: 'STUDY', position: { x: 9.5, y: 3, z: -9.2 }, facing: 'south' },
-  { id: 'label-ballroom', text: 'BALLROOM', position: { x: 0, y: 3.1, z: 5.8 }, facing: 'south' },
+  { id: 'label-ballroom', text: 'BALLROOM', position: { x: 0, y: 3.6, z: 5.8 }, facing: 'south' },
   { id: 'label-billiard-room', text: 'BILLIARD ROOM', position: { x: 11, y: 3, z: 5.8 }, facing: 'south' },
   { id: 'label-entrance-hall', text: 'ENTRANCE HALL', position: { x: -2.5, y: 3, z: 16.4 }, facing: 'south' },
   { id: 'label-kitchen', text: 'KITCHEN', position: { x: 7.5, y: 3, z: 6.2 }, facing: 'north' },

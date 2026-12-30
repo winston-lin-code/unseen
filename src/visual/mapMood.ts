@@ -35,8 +35,8 @@ export interface MapMood {
 const MOODS: Record<MapTheme, MapMood> = {
   facility: {
     theme: 'facility', indoor: true,
-    background: 0x0b0f11, fogColor: 0x121a1d, fogDensity: 0.011,
-    hemiSky: 0x9fb6bf, hemiGround: 0x3a342c, hemiIntensity: 0.95,
+    background: 0x10171a, fogColor: 0x182227, fogDensity: 0.0135,
+    hemiSky: 0x9fb6bf, hemiGround: 0x5c6260, hemiIntensity: 0.85,
     moonColor: 0xa9c0ca, moonIntensity: 0.32, moonDirection: { x: -0.4, y: 1, z: 0.5 },
     exposure: 1.45, practicalScale: 16, practicalColor: 0xbfe3e0,
     flashlightColor: 0xdfe8ff, dustColor: 0xdfe6e2,
@@ -45,7 +45,7 @@ const MOODS: Record<MapTheme, MapMood> = {
   suburb: {
     theme: 'suburb', indoor: false,
     background: 0x0e1626, fogColor: 0x16213a, fogDensity: 0.009,
-    hemiSky: 0x6f86b4, hemiGround: 0x2a3024, hemiIntensity: 0.9,
+    hemiSky: 0x7f93bb, hemiGround: 0x39413a, hemiIntensity: 1.0,
     moonColor: 0xb0c2ee, moonIntensity: 0.55, moonDirection: { x: 0.45, y: 1, z: -0.35 },
     exposure: 1.4, practicalScale: 18, practicalColor: 0xffa24c,
     flashlightColor: 0xe8eeff, dustColor: 0xc9d3e6,
@@ -53,8 +53,8 @@ const MOODS: Record<MapTheme, MapMood> = {
   },
   manor: {
     theme: 'manor', indoor: true,
-    background: 0x110d0b, fogColor: 0x1d1714, fogDensity: 0.01,
-    hemiSky: 0xa8957c, hemiGround: 0x3a2d22, hemiIntensity: 1.0,
+    background: 0x110d0b, fogColor: 0x241b16, fogDensity: 0.0125,
+    hemiSky: 0xb39f86, hemiGround: 0x6e5a46, hemiIntensity: 1.15,
     moonColor: 0x9aaccc, moonIntensity: 0.38, moonDirection: { x: 0.3, y: 1, z: 0.6 },
     exposure: 1.5, practicalScale: 22, practicalColor: 0xffc07a,
     flashlightColor: 0xfff1dc, dustColor: 0xe6d8c2,
@@ -107,8 +107,9 @@ export function hash01(text: string) {
 }
 
 /** Broad "sun/key/fill" cues are folded into the mood's ambient; they are not practicals. */
-export function isBroadFillCue(cue: AtmosphereCue) {
-  return cue.radius >= 20 || cue.position.y >= 8;
+export function isBroadFillCue(cue: AtmosphereCue, layoutScale = 1) {
+  // Radii grow with the layout, so compare the authored one (the ballroom chandelier vanished at 1.6x).
+  return cue.radius / layoutScale >= 20 || cue.position.y >= 8;
 }
 
 /** Thin, tall, render-only verticals are treated as lamp posts (street lights) in outdoor maps. */
@@ -129,8 +130,9 @@ function styleForCue(theme: MapTheme, cue: AtmosphereCue): LightStyle {
  */
 export function planMapLights(map: GrayboxMap, theme: MapTheme, mood: MapMood = MOODS[theme]): PlannedLight[] {
   const planned: PlannedLight[] = [];
+  const spread = map.layoutScale ?? 1;
   for (const cue of map.atmosphere.cues) {
-    if (cue.kind !== 'light' || isBroadFillCue(cue)) continue;
+    if (cue.kind !== 'light' || isBroadFillCue(cue, spread)) continue;
     const seed = hash01(cue.id);
     planned.push({
       id: cue.id,
@@ -152,7 +154,7 @@ export function planMapLights(map: GrayboxMap, theme: MapTheme, mood: MapMood = 
       const duplicate = planned.some((light) => Math.hypot(light.position.x - position.x, light.position.z - position.z) < 2.5);
       if (duplicate) continue;
       const seed = hash01(label.id);
-      planned.push({ id: `${label.id}-candle`, position, color: mood.practicalColor, intensity: 0.5 * mood.practicalScale, distance: 10, style: 'sconce', faulty: seed < 0.2, seed, coneHeight: 0 });
+      planned.push({ id: `${label.id}-candle`, position, color: mood.practicalColor, intensity: 0.5 * mood.practicalScale, distance: 10 * spread, style: 'sconce', faulty: seed < 0.2, seed, coneHeight: 0 });
     }
   }
   if (theme === 'suburb') {
@@ -188,6 +190,49 @@ export function ceilingHeight(map: GrayboxMap, fallback = 4) {
     top = Math.max(top, box.position.y + box.size.y / 2);
   }
   return top > 1.5 ? top : fallback;
+}
+
+/** Clear height of a doorway under a header, and the gap widths that count as a doorway. */
+const DOOR_CLEAR = 3;
+const DOOR_MIN = 1.4;
+const DOOR_MAX = 5.6;
+
+/**
+ * Render-only headers over doorways: wherever two pieces of the same straight wall leave a door-sized
+ * gap, fill it from the header height to the wall top and trim its lower edge. A room then ends at its
+ * door instead of bleeding through a full-height slot. Kept above every body, so shots are unaffected.
+ */
+export function doorHeaders(map: Pick<GrayboxMap, 'geometry'>): MapBox[] {
+  const headers: MapBox[] = [];
+  const walls = map.geometry.filter((b) => (b.kind === 'wall' || b.kind === 'building') && b.collisionId && b.position.y - b.size.y / 2 < 0.1 && b.size.y > 2.8);
+  for (const along of ['x', 'z'] as const) {
+    const across = along === 'x' ? 'z' : 'x';
+    const runs = new Map<string, MapBox[]>();
+    for (const b of walls) {
+      if (b.size[along] <= b.size[across]) continue;
+      const key = `${b.position[across].toFixed(2)}|${b.size[across].toFixed(2)}|${b.size.y.toFixed(2)}`;
+      runs.set(key, [...(runs.get(key) ?? []), b]);
+    }
+    for (const run of runs.values()) {
+      run.sort((a, b) => a.position[along] - b.position[along]);
+      for (let i = 1; i < run.length; i++) {
+        const a = run[i - 1], b = run[i];
+        const from = a.position[along] + a.size[along] / 2, to = b.position[along] - b.size[along] / 2;
+        const gap = to - from;
+        if (gap < DOOR_MIN || gap > DOOR_MAX) continue;
+        const top = a.size.y, clear = Math.min(DOOR_CLEAR, top * 0.74), thick = a.size[across];
+        const piece = (id: string, y0: number, y1: number, length: number, depth: number, color: number, material: MapBox['material']) => {
+          const position = { x: 0, y: (y0 + y1) / 2, z: 0 }, size = { x: 0, y: y1 - y0, z: 0 };
+          position[along] = (from + to) / 2; position[across] = a.position[across];
+          size[along] = length; size[across] = depth;
+          headers.push({ id: `${a.id}:${id}`, kind: 'detail', position, size, color, material });
+        };
+        piece('header', clear, top, gap, thick, a.color, a.material === 'glass' ? 'wood' : a.material);
+        piece('trim', clear - 0.14, clear + 0.04, gap, thick + 0.1, 0x2c2119, 'wood');
+      }
+    }
+  }
+  return headers;
 }
 
 export interface CeilingPlane { x: number; z: number; width: number; depth: number; height: number }

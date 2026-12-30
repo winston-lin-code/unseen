@@ -77,6 +77,19 @@ describe('FeelController wave 3', () => {
     expect(pose!.bobY).toBeGreaterThan(-0.05);
   });
 
+  it('keeps knockdowns and pounces level with reduced motion, but still lowers the eye', () => {
+    const { world, audio } = fakes();
+    const feel = createFeelController(world, audio);
+    feel.setReducedMotion(true);
+    feel.onSnapshot(snapshot(1000, [player('me', { knockedUntil: 2400 })]), 'me', 0);
+    let pose;
+    for (let t = 16; t < 700; t += 16) pose = feel.frame(t, idle);
+    expect(pose!.roll).toBe(0);
+    expect(pose!.pitch).toBe(0);
+    expect(pose!.bobY).toBeLessThan(-0.4);
+    expect(pose!.bobY).toBeGreaterThan(-0.8);
+  });
+
   it('predicts a local shot once and does not double it on the server echo', () => {
     const { world, audio } = fakes();
     const feel = createFeelController(world, audio);

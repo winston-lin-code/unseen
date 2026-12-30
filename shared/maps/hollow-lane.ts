@@ -24,6 +24,10 @@ import type {
  * every house has at least two doors, so no room is a dead end.
  */
 
+/** House walls (was 3.2); roofs, ridge and chimney sit on this. */
+const HOUSE_HEIGHT = 4.4;
+const SHED_HEIGHT = 3.4;
+
 type Solid = { box: MapBox; collision: MapCollision };
 type Material = NonNullable<MapBox['material']>;
 
@@ -38,12 +42,12 @@ function block(
 }
 
 /** Wall running along x at fixed z. */
-function wallX(id: string, z: number, x0: number, x1: number, color: number, material: Material, purpose: string, height = 3.2, thickness = 0.35): Solid {
+function wallX(id: string, z: number, x0: number, x1: number, color: number, material: Material, purpose: string, height = HOUSE_HEIGHT, thickness = 0.35): Solid {
   return block(id, 'building', (x0 + x1) / 2, z, x1 - x0, thickness, height, color, material, purpose);
 }
 
 /** Wall running along z at fixed x. */
-function wallZ(id: string, x: number, z0: number, z1: number, color: number, material: Material, purpose: string, height = 3.2, thickness = 0.35): Solid {
+function wallZ(id: string, x: number, z0: number, z1: number, color: number, material: Material, purpose: string, height = HOUSE_HEIGHT, thickness = 0.35): Solid {
   return block(id, 'building', x, (z0 + z1) / 2, thickness, z1 - z0, height, color, material, purpose);
 }
 
@@ -118,7 +122,7 @@ const solids: Solid[] = [
   wallZ('no7-west', -26.5, -16, -8, NO7, 'plaster', 'No. 7 west wall'),
   wallZ('no7-east-north', -15, -16, -13.2, NO7, 'plaster', 'No. 7 east wall'),
   wallZ('no7-east-south', -15, -10.8, -8, NO7, 'plaster', 'No. 7 east wall'),
-  wallX('no7-hall-partition', -12, -26.5, -20.5, 0x56634f, 'plaster', 'No. 7 kitchen partition', 3),
+  wallX('no7-hall-partition', -12, -26.5, -20.5, 0x56634f, 'plaster', 'No. 7 kitchen partition'),
   block('no7-sofa', 'cover', -24.5, -10.3, 1, 2.8, 0.9, 0x3e3a36, 'wood', 'No. 7 sofa'),
   block('no7-fridge', 'cover', -25.6, -14.9, 1.2, 1.4, 2, 0x9a9890, 'metal', 'No. 7 refrigerator'),
   block('no7-counter', 'cover', -18.5, -15.2, 4, 1, 1, 0x4a4038, 'wood', 'No. 7 kitchen counter'),
@@ -135,17 +139,17 @@ const solids: Solid[] = [
   wallZ('no9-west', 9, -17, -11, NO9, 'plaster', 'No. 9 west wall'),
   wallZ('no9-east-north', 21, -17, -15.2, NO9, 'plaster', 'No. 9 east wall'),
   wallZ('no9-east-south', 21, -12.8, -11, NO9, 'plaster', 'No. 9 east wall'),
-  wallZ('no9-partition', 15, -17, -14, 0x7a6d45, 'plaster', 'No. 9 room partition', 3),
+  wallZ('no9-partition', 15, -17, -14, 0x7a6d45, 'plaster', 'No. 9 room partition'),
   block('no9-bed', 'cover', 18.5, -15.6, 2.2, 1.6, 0.7, 0x5d5148, 'wood', 'No. 9 stripped bed'),
   block('no9-boxes', 'cover', 10.4, -15.8, 1.6, 1.4, 1.2, 0x8a7356, 'wood', 'No. 9 moving boxes'),
 
   // ---- Tool shed in the north-east woods: two openings so it is never a sealed trap.
-  wallX('shed-north', -21.8, 24, 29.8, 0x4b4033, 'wood', 'tool shed north wall', 2.6),
-  wallZ('shed-east', 29.8, -21.8, -16.5, 0x4b4033, 'wood', 'tool shed east wall', 2.6),
-  wallZ('shed-west-north', 24, -21.8, -20.2, 0x4b4033, 'wood', 'tool shed west wall', 2.6),
-  wallZ('shed-west-south', 24, -17.8, -16.5, 0x4b4033, 'wood', 'tool shed west wall', 2.6),
-  wallX('shed-south-west', -16.5, 24, 26, 0x4b4033, 'wood', 'tool shed south wall', 2.6),
-  wallX('shed-south-east', -16.5, 28.4, 29.8, 0x4b4033, 'wood', 'tool shed south wall', 2.6),
+  wallX('shed-north', -21.8, 24, 29.8, 0x4b4033, 'wood', 'tool shed north wall', SHED_HEIGHT),
+  wallZ('shed-east', 29.8, -21.8, -16.5, 0x4b4033, 'wood', 'tool shed east wall', SHED_HEIGHT),
+  wallZ('shed-west-north', 24, -21.8, -20.2, 0x4b4033, 'wood', 'tool shed west wall', SHED_HEIGHT),
+  wallZ('shed-west-south', 24, -17.8, -16.5, 0x4b4033, 'wood', 'tool shed west wall', SHED_HEIGHT),
+  wallX('shed-south-west', -16.5, 24, 26, 0x4b4033, 'wood', 'tool shed south wall', SHED_HEIGHT),
+  wallX('shed-south-east', -16.5, 28.4, 29.8, 0x4b4033, 'wood', 'tool shed south wall', SHED_HEIGHT),
   block('shed-workbench', 'cover', 29, -19.6, 1, 2.6, 1, 0x5a4a38, 'wood', 'shed workbench'),
 
   // ---- Backyard fences: each has a broken gate in the backyard band, so the band is a loop.
@@ -187,7 +191,7 @@ const solids: Solid[] = [
   wallZ('no4-west-north', -11, 9, 12, NO4, 'brick', 'No. 4 west wall'),
   wallZ('no4-west-south', -11, 14.4, 18, NO4, 'brick', 'No. 4 west wall'),
   wallZ('no4-east', 1, 9, 18, NO4, 'brick', 'No. 4 east wall'),
-  wallZ('no4-partition', -5, 13, 18, 0x4d3c38, 'plaster', 'No. 4 back-room partition', 3),
+  wallZ('no4-partition', -5, 13, 18, 0x4d3c38, 'plaster', 'No. 4 back-room partition'),
   block('no4-piano', 'cover', -9.6, 16.6, 2.2, 1.2, 1.2, 0x2b211d, 'wood', 'No. 4 upright piano'),
   block('no4-armchair', 'cover', -1.2, 11.4, 1.2, 1.2, 1, 0x4a3530, 'wood', 'No. 4 armchair'),
 
@@ -213,19 +217,19 @@ const solids: Solid[] = [
 
 const details: MapBox[] = [
   // Roofs and windows are visual only: no collision above head height.
-  deco('no7-roof', 'building', -20.75, 3.4, -12, 12.4, 0.3, 8.6, 0x2c2e2f, 'concrete'),
-  deco('no7-roof-ridge', 'building', -20.75, 4.1, -12, 12.4, 1.1, 3.2, 0x2a2c2d, 'concrete'),
+  deco('no7-roof', 'building', -20.75, HOUSE_HEIGHT + 0.15, -12, 12.4, 0.3, 8.6, 0x2c2e2f, 'concrete'),
+  deco('no7-roof-ridge', 'building', -20.75, HOUSE_HEIGHT + 0.85, -12, 12.4, 1.1, 3.2, 0x2a2c2d, 'concrete'),
   deco('no7-window-front', 'detail', -17.3, 1.8, -7.8, 2, 1.1, 0.06, 0x24323a, 'glass'),
   deco('no7-window-west', 'detail', -24.4, 1.8, -7.8, 1.6, 1.1, 0.06, 0x2c3c44, 'glass'),
-  deco('no9-roof', 'building', 15, 3.4, -14, 12.4, 0.3, 6.4, 0x2f2b25, 'concrete'),
+  deco('no9-roof', 'building', 15, HOUSE_HEIGHT + 0.15, -14, 12.4, 0.3, 6.4, 0x2f2b25, 'concrete'),
   deco('no9-window-front', 'detail', 17.6, 1.8, -10.8, 2.4, 1.1, 0.06, 0x3a3420, 'glass'),
   deco('no9-for-sale-post', 'detail', 11, 0.7, -9.6, 0.08, 1.4, 0.08, 0x6b5a40, 'wood'),
   deco('no9-for-sale-board', 'detail', 11, 1.25, -9.6, 0.9, 0.6, 0.05, 0x8c3b2f, 'wood'),
-  deco('no4-roof', 'building', -5, 3.4, 13.5, 12.4, 0.3, 9.4, 0x2b2422, 'concrete'),
-  deco('no4-chimney', 'building', -9.5, 4.3, 16, 1, 2, 1, 0x4a3733, 'brick'),
+  deco('no4-roof', 'building', -5, HOUSE_HEIGHT + 0.15, 13.5, 12.4, 0.3, 9.4, 0x2b2422, 'concrete'),
+  deco('no4-chimney', 'building', -9.5, HOUSE_HEIGHT + 1, 16, 1, 2, 1, 0x4a3733, 'brick'),
   deco('no4-window-front', 'detail', -8.4, 1.8, 8.8, 2, 1.1, 0.06, 0x3d3018, 'glass'),
   deco('no4-porch-lantern-post', 'detail', 0, 1.2, 7.98, 0.1, 2.4, 0.1, 0x3d3d3d, 'metal'),
-  deco('shed-roof', 'building', 26.9, 2.75, -19.15, 6.2, 0.25, 5.7, 0x2f2a24, 'wood'),
+  deco('shed-roof', 'building', 26.9, SHED_HEIGHT + 0.125, -19.15, 6.2, 0.25, 5.7, 0x2f2a24, 'wood'),
   ...frameStuds,
   ...frameTrusses,
   deco('frame-tarp', 'detail', 0.6, 2.1, -14.6, 1.6, 0.05, 2.8, 0x2d4a6a, 'plaster'),
@@ -308,14 +312,14 @@ const spawns: MapSpawn[] = [
 // Facing names the side readers stand on: north = +z, south = -z, east = +x, west = -x.
 const labels: MapLabel[] = [
   { id: 'label-road-closed', text: 'ROAD CLOSED', position: { x: -29.3, y: 1.9, z: 0 }, facing: 'east' },
-  { id: 'label-no7', text: 'NO. 7', position: { x: -21, y: 2.9, z: -7.78 }, facing: 'north' },
+  { id: 'label-no7', text: 'NO. 7', position: { x: -21, y: 3.55, z: -7.78 }, facing: 'north' },
   { id: 'label-frame', text: 'THE FRAME', position: { x: -4, y: 3.3, z: -7.8 }, facing: 'north' },
-  { id: 'label-no9', text: 'NO. 9', position: { x: 13.2, y: 2.9, z: -10.78 }, facing: 'north' },
-  { id: 'label-shed', text: 'TOOL SHED', position: { x: 27.2, y: 2.3, z: -16.28 }, facing: 'north' },
+  { id: 'label-no9', text: 'NO. 9', position: { x: 13.2, y: 3.55, z: -10.78 }, facing: 'north' },
+  { id: 'label-shed', text: 'TOOL SHED', position: { x: 27.2, y: 2.98, z: -16.28 }, facing: 'north' },
   { id: 'label-backyards', text: 'BACKYARDS', position: { x: -4, y: 2.1, z: -21.85 }, facing: 'north' },
   { id: 'label-streetlight', text: 'STREETLIGHT', position: { x: 17.5, y: 2.1, z: 0 }, facing: 'west' },
   { id: 'label-playground', text: 'PLAYGROUND', position: { x: -22, y: 2.1, z: 7.5 }, facing: 'south' },
-  { id: 'label-no4', text: 'NO. 4', position: { x: -4.8, y: 2.9, z: 8.78 }, facing: 'south' },
+  { id: 'label-no4', text: 'NO. 4', position: { x: -4.8, y: 3.55, z: 8.78 }, facing: 'south' },
   { id: 'label-culvert', text: 'CULVERT', position: { x: 21, y: 3.05, z: 10.4 }, facing: 'south' },
   { id: 'label-ravine', text: 'RAVINE', position: { x: 16, y: 1.6, z: 21.6 }, facing: 'south' },
 ];

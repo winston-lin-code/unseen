@@ -8,7 +8,7 @@
  */
 import * as THREE from 'three';
 import { WEAPONS, type WeaponKind } from '../../shared/wave3';
-import { reloadPhase, reloadPose, WEAPON_FEEL } from './wave3Math';
+import { reloadPhase, reloadPose, springStep, WEAPON_FEEL } from './wave3Math';
 import type { TextureLibrary } from './textures';
 
 const geometries = new Map<string, THREE.BufferGeometry>();
@@ -244,12 +244,9 @@ export class Viewmodel {
     const hold = HOLD[kind];
     const feel = WEAPON_FEEL[kind];
 
-    // Recoil springs (critically damped-ish).
-    const k = feel.recover * feel.recover, c = 2 * feel.recover;
-    this.kickVel += (-k * this.kick - c * this.kickVel) * dt;
-    this.kick += this.kickVel * dt;
-    this.pitchVel += (-k * this.pitchKick - c * this.pitchVel) * dt;
-    this.pitchKick += this.pitchVel * dt;
+    // Recoil springs.
+    [this.kick, this.kickVel] = springStep(this.kick, this.kickVel, feel.recover, dt);
+    [this.pitchKick, this.pitchVel] = springStep(this.pitchKick, this.pitchVel, feel.recover, dt);
 
     // Sway lags behind look motion.
     if (!this.hasLast) { this.lastYaw = yaw; this.lastPitch = pitch; this.hasLast = true; }
@@ -282,8 +279,7 @@ export class Viewmodel {
     else model.mag.position.set(rest.x, rest.y - 0.16 * pose.magOut, rest.z + 0.03 * pose.magOut);
     model.mag.visible = pose.magOut < 0.98;
 
-    // Muzzle flash sprite at the tip.
-    this.flashT = Math.max(0, this.flashT - dt * 22);
+    // Muzzle flash sprite at the tip. Decays after it is posed, so a slow frame still shows it once.
     this.flash.visible = this.flashT > 0.01;
     if (this.flash.visible) {
       this.scratch.copy(model.muzzle).multiplyScalar(hold.scale);
@@ -291,6 +287,7 @@ export class Viewmodel {
       this.flash.scale.setScalar(feel.flashSize * 0.45 * (0.7 + 0.3 * this.flashT));
       this.flashMaterial.opacity = this.flashT;
     }
+    this.flashT = Math.max(0, this.flashT - dt * 22);
   }
 
   dispose(): void {

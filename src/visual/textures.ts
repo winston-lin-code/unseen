@@ -367,12 +367,12 @@ export class TextureLibrary {
       const c = size / 2;
       const g = ctx.createRadialGradient(c, c, 0, c, c, c);
       g.addColorStop(0, 'rgb(255,255,255)');
-      g.addColorStop(0.16, 'rgb(240,240,240)');
-      g.addColorStop(0.34, 'rgb(150,150,150)');
-      g.addColorStop(0.52, 'rgb(118,118,118)');
-      g.addColorStop(0.6, 'rgb(150,150,150)');
-      g.addColorStop(0.68, 'rgb(70,70,70)');
-      g.addColorStop(0.92, 'rgb(14,14,14)');
+      // Hot core into a broad soft spill. (A bright outer ring read as a soap bubble on far walls.)
+      g.addColorStop(0.14, 'rgb(240,240,240)');
+      g.addColorStop(0.34, 'rgb(176,176,176)');
+      g.addColorStop(0.55, 'rgb(122,122,122)');
+      g.addColorStop(0.74, 'rgb(66,66,66)');
+      g.addColorStop(0.92, 'rgb(16,16,16)');
       g.addColorStop(1, 'rgb(0,0,0)');
       ctx.fillStyle = g; ctx.fillRect(0, 0, size, size);
       const rand = seeded(91);

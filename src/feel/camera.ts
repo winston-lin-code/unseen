@@ -5,6 +5,7 @@
  * be unit tested and never drifts.
  */
 import type { Role } from '../../shared/protocol';
+import { springStep } from '../visual/wave3Math';
 
 export interface CameraFeelInput {
   /** Frame delta in seconds (clamped internally to 0–0.1). */
@@ -89,6 +90,9 @@ export const CAMERA_PROFILES: Record<Role, CameraProfile> = {
   },
 };
 
+/** Settling rate (1/s) of the weapon kick: back on target within ~0.3 s. */
+const KICK_RATE = 16;
+
 /** Tuning for state-driven feel (blackout dread, exposure, hunger, channeling). */
 export const CAMERA_STATE_FEEL = {
   dreadFov: -2.5,
@@ -116,6 +120,8 @@ export const CAMERA_LIMITS = {
   maxSway: 0.08,
   maxPitch: 0.06,
   crouchDrop: 0.6,
+  /** Ceiling for stacked weapon kick, so full-auto climbs a little and holds. */
+  maxKick: 0.045,
   downedDrop: 1.05,
 };
 
@@ -148,15 +154,20 @@ export class CameraFeel {
   private lastExposed = false;
   private empoweredBlend = 0;
   private channelBlend = 0;
+  private kick = 0;
+  private kickVelocity = 0;
 
   /** Directly add shake (e.g. from a nearby attack effect). */
   addTrauma(amount: number): void { this.trauma = clamp(this.trauma + Math.max(0, amount), 0, 1); }
+
+  /** Weapon recoil: nod up by about `peak` radians and settle straight back (no effect with reduced motion). */
+  addKick(peak: number): void { this.kickVelocity += Math.max(0, peak) * Math.E * KICK_RATE; }
 
   reset(): void {
     this.phase = 0; this.intensity = 0; this.crouchBlend = 0; this.downedBlend = 0; this.landOffset = 0; this.landVelocity = 0;
     this.trauma = 0; this.markPulse = 0; this.fovSprint = 0; this.threatSmoothed = 0; this.lastHealth = undefined; this.lastMarked = false;
     this.lastHeight = 0; this.verticalVelocity = 0; this.airborne = false; this.peakFallSpeed = 0; this.lastRole = undefined;
-    this.dread = 0; this.exposedBlend = 0; this.recoil = 0; this.lastExposed = false; this.empoweredBlend = 0; this.channelBlend = 0;
+    this.dread = 0; this.exposedBlend = 0; this.recoil = 0; this.lastExposed = false; this.empoweredBlend = 0; this.channelBlend = 0; this.kick = 0; this.kickVelocity = 0;
   }
 
   update(input: CameraFeelInput): CameraFeelOutput {
@@ -212,6 +223,8 @@ export class CameraFeel {
     this.exposedBlend = approach(this.exposedBlend, exposed ? 1 : 0, dt, exposed ? 0.12 : 0.6);
     this.empoweredBlend = approach(this.empoweredBlend, input.empowered && input.alive ? 1 : 0, dt, 0.8);
     this.channelBlend = approach(this.channelBlend, input.channeling && input.alive ? 1 : 0, dt, 0.7);
+    [this.kick, this.kickVelocity] = springStep(this.kick, this.kickVelocity, KICK_RATE, dt);
+    this.kick = Math.min(CAMERA_LIMITS.maxKick, this.kick);
     const motionScale = 1 - (1 - CAMERA_STATE_FEEL.exposedMotionScale) * this.exposedBlend;
 
     const amplitude = input.crouch ? profile.crouchBobAmplitude : input.sprint ? profile.sprintBobAmplitude : profile.bobAmplitude;
@@ -246,7 +259,7 @@ export class CameraFeel {
     let bobY = (bob + breath + this.landOffset + shake * 0.05 * n2) * motion
       + (input.reducedMotion ? this.landOffset * 0.25 : 0);
     const swayX = clamp((sway + shake * 0.04 * n3) * motion, -CAMERA_LIMITS.maxSway, CAMERA_LIMITS.maxSway);
-    const pitchOffset = clamp((this.landOffset * 0.25 + shake * 0.03 * n3 + CAMERA_STATE_FEEL.exposedRecoilPitch * this.recoil * this.recoil) * motion, -CAMERA_LIMITS.maxPitch, CAMERA_LIMITS.maxPitch);
+    const pitchOffset = clamp((this.landOffset * 0.25 + shake * 0.03 * n3 + CAMERA_STATE_FEEL.exposedRecoilPitch * this.recoil * this.recoil + this.kick) * motion, -CAMERA_LIMITS.maxPitch, CAMERA_LIMITS.maxPitch);
 
     roll = clamp(roll, -CAMERA_LIMITS.maxRollAlive, CAMERA_LIMITS.maxRollAlive);
     if (!input.reducedMotion) roll += this.downedBlend * 0.24;

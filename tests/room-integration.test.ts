@@ -1,27 +1,23 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { createServer } from 'node:net';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { ClientMessage, RoomSnapshot, ServerMessage } from '../shared/protocol.js';
+import { HANG_GUARD_MS, startServer, ticksFor } from './support/live-server.js';
 
-const projectRoot = fileURLToPath(new URL('..', import.meta.url));
-const STARTUP_TIMEOUT_MS = 8_000;
-const MESSAGE_TIMEOUT_MS = 5_000;
-const SNAPSHOT_INTERVAL_MS = 50;
+/** Waits are bounded in server ticks (snapshots), so a slow machine cannot use up the budget. */
+const MESSAGE_TICKS = ticksFor(5_000);
 
 type MessageWaiter = {
   predicate: (message: ServerMessage) => boolean;
   resolve: (message: ServerMessage) => void;
   reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
+  /** Give up once this snapshot version arrives without a match. */
+  lastVersion: number;
+  onExpired: () => void;
 };
 
 type SnapshotWaiter = {
   targetVersion: number;
   resolve: () => void;
-  reject: (error: Error) => void;
-  timer: ReturnType<typeof setTimeout>;
 };
 
 interface TestClient {
@@ -78,7 +74,6 @@ function makeClient(socket: WebSocket): TestClient {
       client.snapshotVersion += 1;
       for (const waiter of [...client.snapshotWaiters]) {
         if (client.snapshotVersion >= waiter.targetVersion) {
-          clearTimeout(waiter.timer);
           client.snapshotWaiters.splice(client.snapshotWaiters.indexOf(waiter), 1);
           waiter.resolve();
         }
@@ -88,11 +83,14 @@ function makeClient(socket: WebSocket): TestClient {
     const waiterIndex = client.messageWaiters.findIndex(waiter => waiter.predicate(message));
     if (waiterIndex >= 0) {
       const [waiter] = client.messageWaiters.splice(waiterIndex, 1);
-      clearTimeout(waiter.timer);
       waiter.resolve(message);
     } else {
       client.messages.push(message);
       if (client.messages.length > 100) client.messages.splice(0, client.messages.length - 100);
+    }
+    for (const waiter of [...client.messageWaiters]) if (client.snapshotVersion >= waiter.lastVersion) {
+      client.messageWaiters.splice(client.messageWaiters.indexOf(waiter), 1);
+      waiter.onExpired();
     }
   });
 
@@ -102,7 +100,7 @@ function makeClient(socket: WebSocket): TestClient {
 function waitForMessage(
   client: TestClient,
   predicate: (message: ServerMessage) => boolean,
-  timeoutMs = MESSAGE_TIMEOUT_MS,
+  ticks = MESSAGE_TICKS,
   context = 'matching WebSocket message',
 ): Promise<ServerMessage> {
   const messageIndex = client.messages.findIndex(predicate);
@@ -113,11 +111,11 @@ function waitForMessage(
       predicate,
       resolve,
       reject,
-      timer: setTimeout(() => {
-        client.messageWaiters.splice(client.messageWaiters.indexOf(waiter), 1);
+      lastVersion: client.snapshotVersion + ticks,
+      onExpired: () => {
         const state=client.lastSnapshot?JSON.stringify({phase:client.lastSnapshot.phase,players:client.lastSnapshot.players.map(player=>({id:player.id,role:player.role,alive:player.alive,position:player.position,carrying:player.carrying})),props:client.lastSnapshot.props.filter(prop=>prop.carrierId)}):'no room snapshot received';
-        reject(new Error(`Timed out waiting for ${context} after ${timeoutMs} ms; latest state: ${state}`));
-      }, timeoutMs),
+        reject(new Error(`Timed out waiting for ${context} after ${ticks} server ticks; latest state: ${state}`));
+      },
     };
     client.messageWaiters.push(waiter);
   });
@@ -126,150 +124,49 @@ function waitForMessage(
 async function waitForSnapshot(
   client: TestClient,
   predicate: (snapshot: RoomSnapshot) => boolean,
-  timeoutMs = MESSAGE_TIMEOUT_MS,
+  ticks = MESSAGE_TICKS,
   context = 'matching room snapshot',
 ): Promise<RoomSnapshot> {
   const message = await waitForMessage(
     client,
     candidate => candidate.type === 'snapshot' && predicate(candidate.snapshot),
-    timeoutMs,
+    ticks,
     context,
   );
   if (message.type !== 'snapshot') throw new Error('Expected a room snapshot');
   return message.snapshot;
 }
 
-function waitForSnapshotVersion(client: TestClient, targetVersion: number, timeoutMs = MESSAGE_TIMEOUT_MS): Promise<void> {
+function waitForSnapshotVersion(client: TestClient, targetVersion: number): Promise<void> {
   if (client.snapshotVersion >= targetVersion) return Promise.resolve();
-
-  return new Promise((resolve, reject) => {
-    const waiter: SnapshotWaiter = {
-      targetVersion,
-      resolve,
-      reject,
-      timer: setTimeout(() => {
-        client.snapshotWaiters.splice(client.snapshotWaiters.indexOf(waiter), 1);
-        reject(new Error(`Timed out waiting for snapshot ${targetVersion}`));
-      }, timeoutMs),
-    };
-    client.snapshotWaiters.push(waiter);
-  });
+  return new Promise(resolve => { client.snapshotWaiters.push({ targetVersion, resolve }); });
 }
 
-function waitForOpen(url: string, timeoutMs: number): Promise<TestClient> {
+/** The server is already listening (startServer resolves on its ready line), so one attempt is enough. */
+function connect(url: string): Promise<TestClient> {
   return new Promise((resolve, reject) => {
     const socket = new WebSocket(url);
-    const timer = setTimeout(() => {
-      socket.terminate();
-      reject(new Error(`WebSocket connection did not open within ${timeoutMs} ms`));
-    }, timeoutMs);
-    socket.once('open', () => {
-      clearTimeout(timer);
-      resolve(makeClient(socket));
-    });
-    socket.once('error', error => {
-      clearTimeout(timer);
-      socket.terminate();
-      reject(error);
-    });
+    socket.once('open', () => resolve(makeClient(socket)));
+    socket.once('error', reject);
   });
-}
-
-async function connectWithRetry(url: string, server: ChildProcess, output: () => string): Promise<TestClient> {
-  const deadline = Date.now() + STARTUP_TIMEOUT_MS;
-  let lastError: unknown;
-  while (Date.now() < deadline) {
-    if (server.exitCode !== null || server.signalCode !== null) {
-      throw new Error(`Local server exited before accepting WebSocket clients.\n${output()}`);
-    }
-    try {
-      return await waitForOpen(url, 300);
-    } catch (error) {
-      lastError = error;
-      await new Promise(resolve => setTimeout(resolve, 50));
-    }
-  }
-  throw new Error(`Local server did not become ready: ${String(lastError)}\n${output()}`);
-}
-
-async function availableLoopbackPort(): Promise<number> {
-  const probe = createServer();
-  await new Promise<void>((resolve, reject) => {
-    probe.once('error', reject);
-    probe.listen(0, '127.0.0.1', resolve);
-  });
-  const address = probe.address();
-  if (!address || typeof address === 'string') throw new Error('Could not reserve a local TCP port');
-  await new Promise<void>((resolve, reject) => {
-    probe.close(error => error ? reject(error) : resolve());
-  });
-  return address.port;
-}
-
-function appendOutput(current: string, chunk: Buffer): string {
-  return `${current}${chunk.toString()}`.slice(-8_000);
-}
-
-async function waitForOutput(output: () => string, expected: string, timeoutMs = 2_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!output().includes(expected)) {
-    if (Date.now() >= deadline) throw new Error(`Server did not report ${expected}.\n${output()}`);
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-}
-
-async function stopServer(server: ChildProcess | undefined): Promise<void> {
-  if (!server || !server.pid || server.exitCode !== null || server.signalCode !== null) return;
-  server.kill();
-  const exited = await new Promise<boolean>(resolve => {
-    const timer = setTimeout(() => resolve(false), 2_000);
-    server.once('exit', () => {
-      clearTimeout(timer);
-      resolve(true);
-    });
-  });
-  if (!exited && server.exitCode === null && server.signalCode === null) {
-    server.kill('SIGKILL');
-    await new Promise<void>(resolve => {
-      if (server.exitCode !== null || server.signalCode !== null) {
-        resolve();
-        return;
-      }
-      const timer = setTimeout(resolve, 1_000);
-      server.once('exit', () => {
-        clearTimeout(timer);
-        resolve();
-      });
-    });
-  }
 }
 
 describe('real WebSocket room integration', () => {
   it('synchronizes room state, enforces host authority, moves players, and cleans up disconnects', async () => {
-    const port = await availableLoopbackPort();
-    let output = '';
-    const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-      cwd: projectRoot,
-      env: { ...process.env, HOST: '127.0.0.1', PORT: String(port) },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    server.on('error', error => { output = `${output}\n${error.message}`.slice(-8_000); });
-    server.stdout?.on('data', (chunk: Buffer) => { output = appendOutput(output, chunk); });
-    server.stderr?.on('data', (chunk: Buffer) => { output = appendOutput(output, chunk); });
+    const server = await startServer('Integration server');
     const clients: TestClient[] = [];
 
     try {
-      const url = `ws://127.0.0.1:${port}/ws`;
-      const host = await connectWithRetry(url, server, () => output);
+      const { url } = server;
+      const host = await connect(url);
       clients.push(host);
-      await waitForOutput(() => output, `127.0.0.1:${port}`);
       await host.send({ type: 'create', name: 'Host' });
       const hostWelcome = await waitForMessage(host, message => message.type === 'welcome');
       if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
       const hostId = hostWelcome.id;
       const createdRoom = await waitForSnapshot(host, snapshot => snapshot.hostId === hostId && snapshot.players.length === 1);
 
-      const guest = await connectWithRetry(url, server, () => output);
+      const guest = await connect(url);
       clients.push(guest);
       await guest.send({ type: 'join', name: 'Guest', roomCode: createdRoom.roomCode });
       const guestWelcome = await waitForMessage(guest, message => message.type === 'welcome');
@@ -369,7 +266,7 @@ describe('real WebSocket room integration', () => {
       const hostStart = hostRound.players.find(player => player.id === hostId)!.position;
       for (let index = 0; index < 4; index += 1) {
         await host.send({ type: 'input', forward: 1, strafe: 0, sprint: false, crouch: false, jump: false, yaw: 0 });
-        await new Promise(resolve => setTimeout(resolve, SNAPSHOT_INTERVAL_MS));
+        await waitForSnapshotVersion(host, host.snapshotVersion + 1);
       }
       const movedSnapshot = await waitForSnapshot(host, snapshot => {
         const player = snapshot.players.find(candidate => candidate.id === hostId);
@@ -391,40 +288,30 @@ describe('real WebSocket room integration', () => {
       expect(afterDisconnect.players[0].role).toBe('entity');
     } finally {
       await Promise.all(clients.map(client => client.close().catch(() => undefined)));
-      await stopServer(server);
+      await server.stop();
     }
-  }, 30_000);
+  }, HANG_GUARD_MS);
 
   it('gates lobby and incapacitated gameplay intents while preserving active play', async () => {
-    const port = await availableLoopbackPort();
-    let output = '';
-    const server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-      cwd: projectRoot,
-      env: { ...process.env, HOST: '127.0.0.1', PORT: String(port) },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    server.on('error', error => { output = `${output}\n${error.message}`.slice(-8_000); });
-    server.stdout?.on('data', (chunk: Buffer) => { output = appendOutput(output, chunk); });
-    server.stderr?.on('data', (chunk: Buffer) => { output = appendOutput(output, chunk); });
+    const server = await startServer('Integration server');
     const clients: TestClient[] = [];
 
     try {
-      const url = `ws://127.0.0.1:${port}/ws`;
-      const host = await connectWithRetry(url, server, () => output);
+      const { url } = server;
+      const host = await connect(url);
       clients.push(host);
-      await waitForOutput(() => output, `127.0.0.1:${port}`);
       await host.send({ type: 'create', name: 'Entity' });
       const hostWelcome = await waitForMessage(host, message => message.type === 'welcome');
       if (hostWelcome.type !== 'welcome') throw new Error('Expected host welcome');
       const room = await waitForSnapshot(host, snapshot => snapshot.players.length === 1);
 
-      const human = await connectWithRetry(url, server, () => output);
+      const human = await connect(url);
       clients.push(human);
       await human.send({ type: 'join', name: 'Human', roomCode: room.roomCode });
       const humanWelcome = await waitForMessage(human, message => message.type === 'welcome');
       if (humanWelcome.type !== 'welcome') throw new Error('Expected human welcome');
 
-      const observer = await connectWithRetry(url, server, () => output);
+      const observer = await connect(url);
       clients.push(observer);
       await observer.send({ type: 'join', name: 'Observer', roomCode: room.roomCode });
       const observerWelcome = await waitForMessage(observer, message => message.type === 'welcome');
@@ -435,16 +322,16 @@ describe('real WebSocket room integration', () => {
         for(const intent of intents) await sender.send(intent);
         const marker=`intent-barrier-${label}-${++intentBarrierSequence}`;
         await sender.send({type:'chat',text:marker});
-        const markerMessage=await waitForMessage(receiver,message=>message.type==='chat'&&message.id===senderId&&message.text===marker,MESSAGE_TIMEOUT_MS,`${label} intent barrier chat`);
+        const markerMessage=await waitForMessage(receiver,message=>message.type==='chat'&&message.id===senderId&&message.text===marker,MESSAGE_TICKS,`${label} intent barrier chat`);
         expect(markerMessage.type).toBe('chat');
         await waitForSnapshotVersion(receiver,receiver.snapshotVersion+1);
       }
 
       await host.send({ type: 'setMap', mapId: 'ashgrove-manor' });
       await Promise.all([
-        waitForSnapshot(host, snapshot => snapshot.phase === 'lobby' && snapshot.mapId === 'ashgrove-manor' && snapshot.players.length === 3, MESSAGE_TIMEOUT_MS, 'host lobby snapshot after map change'),
-        waitForSnapshot(human, snapshot => snapshot.phase === 'lobby' && snapshot.players.length === 3, MESSAGE_TIMEOUT_MS, 'human lobby snapshot after map change'),
-        waitForSnapshot(observer, snapshot => snapshot.phase === 'lobby' && snapshot.players.length === 3, MESSAGE_TIMEOUT_MS, 'observer lobby snapshot after map change'),
+        waitForSnapshot(host, snapshot => snapshot.phase === 'lobby' && snapshot.mapId === 'ashgrove-manor' && snapshot.players.length === 3, MESSAGE_TICKS, 'host lobby snapshot after map change'),
+        waitForSnapshot(human, snapshot => snapshot.phase === 'lobby' && snapshot.players.length === 3, MESSAGE_TICKS, 'human lobby snapshot after map change'),
+        waitForSnapshot(observer, snapshot => snapshot.phase === 'lobby' && snapshot.players.length === 3, MESSAGE_TICKS, 'observer lobby snapshot after map change'),
       ]);
 
       const lobbyStart = host.lastSnapshot!;
@@ -464,36 +351,36 @@ describe('real WebSocket room integration', () => {
       expect(afterLobbyIntents.props.find(prop => prop.id === 'prop-11')?.carrierId).toBeUndefined();
 
       await observer.send({ type: 'chat', text: 'lobby chat remains available' });
-      const lobbyChat = await waitForMessage(host, message => message.type === 'chat' && message.text === 'lobby chat remains available', MESSAGE_TIMEOUT_MS, 'lobby chat broadcast');
+      const lobbyChat = await waitForMessage(host, message => message.type === 'chat' && message.text === 'lobby chat remains available', MESSAGE_TICKS, 'lobby chat broadcast');
       expect(lobbyChat.type).toBe('chat');
       await host.send({ type: 'setSetting', key: 'humanHealth', value: 25 });
-      await waitForSnapshot(host, snapshot => snapshot.phase === 'lobby' && snapshot.settings.humanHealth === 25, MESSAGE_TIMEOUT_MS, 'host setting update in lobby');
+      await waitForSnapshot(host, snapshot => snapshot.phase === 'lobby' && snapshot.settings.humanHealth === 25, MESSAGE_TICKS, 'host setting update in lobby');
 
       await host.send({ type: 'startRound' });
-      const activeRound = await waitForSnapshot(host, snapshot => snapshot.phase === 'playing' && snapshot.players.length === 3, MESSAGE_TIMEOUT_MS, 'round start');
+      const activeRound = await waitForSnapshot(host, snapshot => snapshot.phase === 'playing' && snapshot.players.length === 3, MESSAGE_TICKS, 'round start');
       expect(activeRound.players.find(player => player.id === hostWelcome.id)?.role).toBe('entity');
       expect(activeRound.players.find(player => player.id === humanWelcome.id)?.role).toBe('human');
       expect(activeRound.players.find(player => player.id === observerWelcome.id)?.role).toBe('human');
 
       await host.send({ type: 'ability', ability: 'reveal' });
-      const revealed = await waitForSnapshot(host, snapshot => (snapshot.players.find(player => player.id === hostWelcome.id)?.revealUntil ?? 0) > snapshot.serverTime, MESSAGE_TIMEOUT_MS, 'active entity reveal');
+      const revealed = await waitForSnapshot(host, snapshot => (snapshot.players.find(player => player.id === hostWelcome.id)?.revealUntil ?? 0) > snapshot.serverTime, MESSAGE_TICKS, 'active entity reveal');
       expect(revealed.players.find(player => player.id === hostWelcome.id)?.revealUntil).toBeGreaterThan(revealed.serverTime);
 
       await observer.send({ type: 'interact', action: 'grab' });
-      const activeGrab = await waitForSnapshot(host, snapshot => snapshot.players.find(player => player.id === observerWelcome.id)?.carrying === 'prop-11', MESSAGE_TIMEOUT_MS, 'active observer grab');
+      const activeGrab = await waitForSnapshot(host, snapshot => snapshot.players.find(player => player.id === observerWelcome.id)?.carrying === 'prop-11', MESSAGE_TICKS, 'active observer grab');
       expect(activeGrab.props.find(prop => prop.id === 'prop-11')?.carrierId).toBe(observerWelcome.id);
 
       const humanStartX = activeRound.players.find(player => player.id === humanWelcome.id)!.position.x;
       for (let index = 0; index < 3; index += 1) {
         await human.send({ type: 'input', forward: 1, strafe: 0, sprint: false, crouch: false, jump: false, yaw: Math.PI / 2 });
-        await new Promise(resolve => setTimeout(resolve, SNAPSHOT_INTERVAL_MS));
+        await waitForSnapshotVersion(host, host.snapshotVersion + 1);
       }
-      const movedHuman = await waitForSnapshot(host, snapshot => (snapshot.players.find(player => player.id === humanWelcome.id)?.position.x ?? humanStartX) < humanStartX - 0.1, MESSAGE_TIMEOUT_MS, 'active human movement');
+      const movedHuman = await waitForSnapshot(host, snapshot => (snapshot.players.find(player => player.id === humanWelcome.id)?.position.x ?? humanStartX) < humanStartX - 0.1, MESSAGE_TICKS, 'active human movement');
       expect(movedHuman.players.find(player => player.id === humanWelcome.id)?.position.x).toBeLessThan(humanStartX - 0.1);
 
       await human.send({ type: 'ability', ability: 'motion' });
       // Motion feedback is private to the detector's owner and never carries a position.
-      const motionFeedback = await waitForMessage(human, message => message.type === 'event' && message.kind === 'motion', MESSAGE_TIMEOUT_MS, 'active motion-detector feedback');
+      const motionFeedback = await waitForMessage(human, message => message.type === 'event' && message.kind === 'motion', MESSAGE_TICKS, 'active motion-detector feedback');
       expect(motionFeedback.type).toBe('event');
       if (motionFeedback.type === 'event') expect(motionFeedback.position).toBeUndefined();
 
@@ -506,16 +393,16 @@ describe('real WebSocket room integration', () => {
         const dz=observerPosition.z-entityPosition.z;
         if(Math.hypot(dx,observerPosition.y-entityPosition.y,dz)<=2.1)break;
         await host.send({ type: 'input', forward: 1, strafe: 0, sprint: false, crouch: false, jump: false, yaw: Math.atan2(-dx,-dz) });
-        await new Promise(resolve => setTimeout(resolve, SNAPSHOT_INTERVAL_MS));
+        await waitForSnapshotVersion(host, host.snapshotVersion + 1);
       }
       await host.send({ type: 'ability', ability: 'attack' });
-      const incapacitated = await waitForMessage(host, message => message.type === 'event' && message.kind === 'incapacitated' && message.text.includes('Observer'), MESSAGE_TIMEOUT_MS, 'entity attack to incapacitate the prop-carrying observer');
+      const incapacitated = await waitForMessage(host, message => message.type === 'event' && message.kind === 'incapacitated' && message.text.includes('Observer'), MESSAGE_TICKS, 'entity attack to incapacitate the prop-carrying observer');
       expect(incapacitated.type).toBe('event');
       const downSnapshot = await waitForSnapshot(host, snapshot => {
         const downed = snapshot.players.find(player => player.id === observerWelcome.id);
         const heldProp = snapshot.props.find(prop => prop.id === 'prop-11');
         return snapshot.phase === 'playing' && downed?.alive === false && downed.carrying === undefined && heldProp?.carrierId === undefined && heldProp?.position.y === 0;
-      }, MESSAGE_TIMEOUT_MS, 'incapacitation and carried-prop release state');
+      }, MESSAGE_TICKS, 'incapacitation and carried-prop release state');
       const downed = downSnapshot.players.find(player => player.id === observerWelcome.id)!;
       const downedPosition = { ...downed.position };
       expect(downSnapshot.players.find(player => player.id === humanWelcome.id)?.alive).toBe(true);
@@ -541,7 +428,7 @@ describe('real WebSocket room integration', () => {
       expect(afterDownedIntents.props.find(prop => prop.id === 'prop-11')?.carrierId).toBeUndefined();
     } finally {
       await Promise.all(clients.map(client => client.close().catch(() => undefined)));
-      await stopServer(server);
+      await server.stop();
     }
-  }, 30_000);
+  }, HANG_GUARD_MS);
 });

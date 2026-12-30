@@ -1,7 +1,7 @@
 /* The Unseen — UI / HUD styles. System fonts only, procedural CSS texture, no external assets. */
 :root{
   --bg:#07080a;--panel:rgba(9,11,12,.92);--panel-solid:#0b0e0f;--line:rgba(160,190,186,.16);--line-strong:#34413f;
-  --ink:#dfe8e6;--muted:#93a6a3;--dim:#62716f;
+  --ink:#dfe8e6;--muted:#93a6a3;--dim:#82938f;
   --blood:#b3263c;--blood-hi:#e0475d;--blood-glow:rgba(224,71,93,.35);
   --human:#9fd8cf;--entity:#ff5f7a;--warn:#e9b55c;--good:#8fe0b0;--focus:#ffd27d;
   --mono:ui-monospace,"Cascadia Mono",Consolas,"SFMono-Regular",Menlo,monospace;
@@ -72,6 +72,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .intro-card h2{margin:0;font-size:14px;letter-spacing:.16em;text-transform:uppercase}
 .intro-card p{margin:0 0 auto;color:var(--muted);font-size:13px;line-height:1.45}
 .intro-card .primary{width:100%;margin-top:6px}
+.code-row .primary{min-height:50px;margin-top:0}.code-input{min-height:50px}
 .invited .join-card{order:-1;border-color:rgba(224,71,93,.6);box-shadow:0 0 0 1px rgba(224,71,93,.25),0 0 34px rgba(179,38,60,.18)}
 .code-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px}
 .code-input{width:100%;font:600 20px/1 var(--mono);letter-spacing:.28em;text-transform:uppercase}
@@ -100,16 +101,17 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 /* ---------- Room lobby ---------- */
 .room-head{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:16px;align-items:start;margin-bottom:8px}
 .room-head .tagline{margin-bottom:8px}
-.room-code-card{border:1px solid var(--line);background:rgba(13,17,18,.9);border-radius:6px;padding:12px 14px;min-width:260px}
-.room-code{font:700 clamp(30px,5vw,42px)/1.1 var(--mono);letter-spacing:.22em;color:#fff;text-shadow:0 0 18px var(--blood-glow);user-select:all;margin-bottom:10px}
+.room-code-card{display:grid;grid-template-columns:auto auto;align-items:center;gap:2px 18px;border:1px solid var(--line);background:rgba(13,17,18,.9);border-radius:6px;padding:10px 14px}
+.room-code-label{grid-column:1/-1;display:flex;justify-content:space-between;gap:12px;min-height:18px}.room-code-label .section-title{margin:0}
+.room-code{font:700 clamp(28px,4vw,36px)/1.1 var(--mono);letter-spacing:.22em;color:#fff;text-shadow:0 0 18px var(--blood-glow);user-select:all}
 .copy-row{display:flex;gap:8px;flex-wrap:wrap}
 .copy-row button{min-height:38px;padding:0 12px;font-size:11px}
-.copy-status{min-height:16px;margin-top:6px;font-size:12px;color:var(--good);overflow-wrap:anywhere}
-.result-card{margin:6px 0 16px;padding:14px 16px;border:1px solid var(--line);border-left:4px solid var(--muted);background:rgba(14,18,19,.9);border-radius:4px}
+.copy-status{font-size:12px;color:var(--good);overflow-wrap:anywhere}
+.result-card{display:flex;align-items:baseline;flex-wrap:wrap;gap:2px 16px;margin:6px 0 10px;padding:8px 16px;border:1px solid var(--line);border-left:4px solid var(--muted);background:rgba(14,18,19,.9);border-radius:4px}
 .result-human{border-left-color:var(--human);background:linear-gradient(90deg,rgba(159,216,207,.1),rgba(14,18,19,.9) 60%)}
 .result-entity{border-left-color:var(--entity);background:linear-gradient(90deg,rgba(255,95,122,.13),rgba(14,18,19,.9) 60%)}
-.result-kicker{font:600 10px var(--mono);letter-spacing:.24em;text-transform:uppercase;color:var(--muted)}
-.result-headline{font-family:var(--serif);font-size:clamp(24px,4vw,34px);letter-spacing:.12em;margin:4px 0}
+.result-kicker{display:none}
+.result-headline{font-family:var(--serif);font-size:clamp(20px,3vw,26px);letter-spacing:.1em}
 .result-human .result-headline{color:var(--human)}.result-entity .result-headline{color:var(--entity)}
 .result-text{color:#c3cfcc}
 .lobby-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,.85fr);gap:14px}
@@ -129,7 +131,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .role-button.active{background:#e9ede9;color:#0b0e0f;border-color:#e9ede9}
 .setting{display:grid;grid-template-columns:minmax(0,1fr) 150px;align-items:center;gap:10px;margin:8px 0 2px;color:#b4c3c0;font-size:14px}
 .setting select,.setting input{width:150px;min-height:38px;height:38px}
-.setting-check .checkbox{justify-self:end;width:22px!important;min-height:22px;height:22px!important;accent-color:var(--blood);margin:0}
+.setting-check .checkbox{justify-self:end;width:22px!important;min-height:22px;height:22px!important;accent-color:var(--blood-hi);margin:0;color-scheme:dark}
 .setting-hint{margin:0 0 8px;color:var(--dim);font-size:12px;line-height:1.4}
 .lobby-actions{position:sticky;bottom:calc(-1*clamp(16px,3vw,30px));margin:16px calc(-1*clamp(16px,3vw,30px)) calc(-1*clamp(16px,3vw,30px));padding:12px clamp(16px,3vw,30px);display:flex;align-items:center;justify-content:flex-end;gap:10px;flex-wrap:wrap;background:linear-gradient(180deg,rgba(9,11,12,.85),var(--panel-solid) 30%);border-top:1px solid var(--line);z-index:2}
 .start-reason{flex:1 1 200px;color:#aebdbb;font-size:13px}
@@ -138,23 +140,21 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 /* ---------- HUD layout (grid regions keep elements from overlapping) ---------- */
 .hud{position:fixed;inset:0;z-index:10;pointer-events:none;display:grid;gap:10px;
   padding:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-right)) max(12px,env(safe-area-inset-bottom)) max(12px,env(safe-area-inset-left));
-  grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) minmax(0,1fr);
+  grid-template-columns:minmax(0,1fr) minmax(0,.85fr) minmax(0,1fr);
   grid-template-rows:auto minmax(0,1fr) auto;
-  grid-template-areas:"tl tc tr" "tl . feed" "bl bc br";
+  grid-template-areas:"tl tc tr" "tl tc feed" "bl . br";
   font-size:13px;text-shadow:0 1px 3px #000}
 .hud-area{position:relative;z-index:2;min-width:0;min-height:0}
 .hud-tl{grid-area:tl;display:flex;flex-direction:column;align-items:flex-start;gap:8px;overflow:hidden;padding:3px}
 .hud-tr{grid-area:tr;display:flex;flex-direction:column;align-items:flex-end;gap:8px;padding:3px}
 .hud-feed{grid-area:feed;display:flex;justify-content:flex-end;overflow:hidden}
-.hud-bc{grid-area:bc;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:8px}
 .hud-bl{grid-area:bl;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:10px;padding:3px}
 .hud-br{grid-area:br;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-end}
-.tray-spacer{height:38px}
+.tray-spacer{height:72px;width:190px}
 .room-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 
 .topbar{display:flex;flex-wrap:wrap;gap:6px}
 .status-pill{display:inline-block;border:1px solid #3d4b49;background:rgba(8,11,12,.78);padding:5px 9px;border-radius:3px;font:600 11px/1.3 var(--mono);letter-spacing:.14em;text-transform:uppercase;white-space:nowrap}
-.pill-map{max-width:22ch;overflow:hidden;text-overflow:ellipsis}
 .role-pill.role-human{color:#07100f;background:var(--human);border-color:var(--human);text-shadow:none}
 .role-pill.role-entity{color:#fff;background:var(--blood);border-color:var(--entity)}
 .timer{font-variant-numeric:tabular-nums}
@@ -198,11 +198,17 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .event.important{color:#ffb1bc;border-right:2px solid var(--blood-hi)}
 @keyframes fade{0%{opacity:0;transform:translateX(8px)}4%{opacity:1;transform:none}75%{opacity:1}100%{opacity:0}}
 
-.interaction{padding:7px 12px;background:rgba(7,9,9,.85);border:1px solid #4a5957;border-radius:4px;font-size:13px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* What E (or Space) does here: right under the crosshair, where the eyes already are. One at a time. */
+.interaction{position:absolute;left:50%;top:calc(50% + 52px);z-index:2;transform:translateX(-50%);padding:7px 14px;background:rgba(7,9,9,.85);border:1px solid #4a5957;border-radius:4px;font-size:14px;white-space:nowrap;max-width:calc(100% - 24px);overflow:hidden;text-overflow:ellipsis}
+.hud:not(.locked) .interaction{display:none}
 .interaction .sep{color:var(--dim);margin:0 4px}
 .interaction .held{color:var(--muted);text-transform:capitalize}
-.pointer-hint{max-width:100%;padding:6px 10px;background:rgba(8,11,12,.85);border-left:2px solid var(--warn);color:#e6ecea;font-size:12px;text-align:center;transition:opacity .3s}
-.locked .pointer-hint{opacity:.45;border-left-color:#5b6866;font-size:11px}
+/* Cursor free: the game waits behind this card. */
+.pointer-hint{position:absolute;left:50%;top:50%;z-index:3;transform:translate(-50%,-50%);width:min(340px,28vw);display:grid;gap:10px;justify-items:center;padding:16px 14px;background:rgba(8,11,12,.92);border:1px solid var(--warn);border-radius:6px;color:#c9d4d2;font-size:12px;text-align:center}
+.play-goal{font-size:15px;font-weight:650;color:#e8efed}
+.play-cta{font-size:20px;color:var(--focus)}
+.pointer-hint .brief-actions{margin:0;font-size:13px}
+.hud:not(.locked) :is(.crosshair,.role-banner,.omen-banner,.cling-chip){display:none}
 
 .chatbox{pointer-events:auto;width:min(340px,100%)}
 .chatbox label,.volume label{display:block;color:#c8d3d1;font:600 10px var(--mono);letter-spacing:.18em;text-transform:uppercase;margin-bottom:4px}
@@ -221,11 +227,14 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .role-entity .healthbar div{background:linear-gradient(90deg,#5d1424,var(--entity),#5d1424);background-size:200% 100%;animation:shimmer 2.4s linear infinite}
 @keyframes shimmer{to{background-position:-200% 0}}
 
-.abilities{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
-.ability{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:62px;height:60px;border:1px solid rgba(155,178,175,.3);background:rgba(8,11,11,.78);border-radius:8px}
+/* Two groups: a narrow HUD breaks between them, never leaving one key alone on a row. */
+.abilities,.ability-group{display:flex;flex-wrap:wrap;justify-content:flex-end;align-items:flex-end;gap:4px}
+.ability-group{flex-wrap:nowrap}
+.ability{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:56px;height:56px;border:1px solid rgba(155,178,175,.3);background:rgba(8,11,11,.78);border-radius:8px;transition:opacity .15s}
+.ability.minor{width:46px;height:46px;gap:2px;background:rgba(8,11,11,.6)}
 .ability kbd{font-size:14px;min-width:2em;padding:1px 6px}
-.ability small{font:600 9px var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#a6b8b5}
-.ability .alt{position:absolute;top:-7px;right:-4px;padding:0 4px;border-radius:3px;background:#2a3332;font:600 8px/1.6 var(--mono);letter-spacing:.06em;text-transform:uppercase;color:#d6e0de}
+.ability small{font-size:11px;line-height:1;font-weight:600;color:#bccbc8;white-space:nowrap}
+.ability.minor kbd{font-size:12px;padding:0 4px}.ability.minor small{font-size:10px;color:#a6b8b5}
 .role-entity .ability{border-color:rgba(255,95,122,.3)}
 
 /* Full-screen feedback layers */
@@ -246,20 +255,24 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .marked .crosshair{animation:mark .25s infinite alternate}
 @keyframes mark{from{box-shadow:0 0 4px #fff}to{box-shadow:0 0 18px #ff315c}}
 
-.role-banner{position:absolute;left:50%;top:22%;z-index:3;transform:translateX(-50%);width:min(560px,calc(100% - 24px));text-align:center;padding:16px 18px;background:radial-gradient(ellipse at center,rgba(5,6,7,.85),rgba(5,6,7,0) 75%);opacity:0}
-.role-banner.show{animation:banner 4.8s ease forwards}
+.role-banner{order:9;width:min(560px,calc(100vw - 24px));margin-top:clamp(8px,5vh,56px);text-align:center;padding:14px 18px;background:radial-gradient(closest-side,rgba(5,6,7,.88),rgba(5,6,7,.7) 55%,transparent);opacity:0}
+.role-banner.show{animation:banner 7s ease forwards}
 .role-banner-kicker{font:600 11px var(--mono);letter-spacing:.4em;text-transform:uppercase;color:var(--muted)}
 .role-banner-name{font-family:var(--serif);font-size:clamp(32px,6vw,58px);letter-spacing:.16em;margin:4px 0 8px;color:var(--human);text-shadow:0 0 24px rgba(159,216,207,.45),0 2px 0 #000}
 .role-banner.role-entity .role-banner-name{color:var(--entity);text-shadow:0 0 28px var(--blood-glow),0 2px 0 #000}
-.role-banner-line{font-size:15px;color:#e1e8e6}
-@keyframes banner{0%{opacity:0;letter-spacing:.3em}10%{opacity:1;letter-spacing:normal}80%{opacity:1}100%{opacity:0}}
+.role-banner-line{font-size:18px;font-weight:650;color:#fff}
+.brief-actions{list-style:none;display:grid;gap:6px;justify-content:center;margin:12px 0 0;padding:0;text-align:left;font-size:14px;color:#d6e0de}
+.brief-actions li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center}
+.role-banner .brief-actions li{grid-template-columns:92px auto}
+.role-banner kbd{justify-self:end}
+@keyframes banner{0%{opacity:0}6%{opacity:1}90%{opacity:1}100%{opacity:0}}
 .down-overlay{position:absolute;left:50%;top:50%;z-index:3;transform:translate(-50%,-50%);width:min(440px,calc(100% - 24px));padding:18px;text-align:center;border:1px solid rgba(224,71,93,.45);background:rgba(8,6,7,.86);border-radius:6px}
 .down-title{font-family:var(--serif);font-size:30px;letter-spacing:.16em;text-transform:uppercase;color:var(--entity)}
 .down-text{margin-top:6px;color:#d4dcda}
 
-.volume{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:30;display:flex;align-items:center;gap:8px;height:38px;padding:0 10px;border:1px solid #3d4b49;border-radius:4px;background:rgba(8,11,12,.85);pointer-events:auto}
+.volume{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:30;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 10px;width:190px;height:66px;padding:6px 10px;border:1px solid #3d4b49;border-radius:4px;background:rgba(8,11,12,.85);pointer-events:auto}
 .volume label{margin:0}
-.volume input{width:96px;min-height:0;height:auto;padding:0;border:0;background:transparent;accent-color:var(--blood-hi)}
+.volume input{width:100%;min-width:0;min-height:0;height:20px;padding:0;border:0;background:transparent;accent-color:var(--blood-hi)}
 
 /* ---------- Wards, light, veil, channels, gear ---------- */
 .game-objective-short{display:none;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -305,27 +318,28 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .channel-bar.kind-revive .channel-label{color:#c8f2de}.channel-bar.kind-revive .channel-fill{background:linear-gradient(90deg,#3f9a78,#9fe8c6)}
 .channel-bar.kind-bind .channel-label{color:#fff}.channel-bar.kind-bind .channel-fill{background:linear-gradient(90deg,#d9e6ff,#fff)}
 
-.motion-toast{position:absolute;left:50%;top:calc(50% - 120px);z-index:3;transform:translateX(-50%);display:flex;align-items:center;gap:10px;padding:8px 14px;border:1px solid rgba(159,216,207,.55);background:rgba(6,10,10,.86);border-radius:6px;font-weight:700;white-space:nowrap}
+.motion-toast{order:3;display:flex;align-items:center;gap:10px;padding:8px 14px;border:1px solid rgba(159,216,207,.55);background:rgba(6,10,10,.86);border-radius:6px;font-weight:700;white-space:nowrap}
 .motion-toast.show{animation:toast 2.8s ease forwards}
 .motion-toast.clear{border-color:#4a5957;color:var(--muted)}
 .motion-arrow{font:700 24px/1 var(--mono);color:var(--human);text-shadow:0 0 10px rgba(159,216,207,.8)}
-@keyframes toast{0%{opacity:0;transform:translate(-50%,6px)}8%{opacity:1;transform:translate(-50%,0)}80%{opacity:1}100%{opacity:0}}
+@keyframes toast{0%{opacity:0;transform:translateY(6px)}8%{opacity:1;transform:none}80%{opacity:1}100%{opacity:0}}
 
-.unveil-alert{position:absolute;left:50%;top:30%;z-index:3;transform:translateX(-50%);max-width:calc(100% - 24px);padding:10px 18px;text-align:center;font:700 clamp(18px,3.4vw,30px)/1.2 var(--serif);letter-spacing:.12em;color:#fff;background:rgba(40,18,6,.72);border:1px solid #ffb07a;border-radius:6px;text-shadow:0 0 18px #ff8a3a,0 2px 0 #000}
+.unveil-alert{max-width:min(620px,calc(100vw - 24px));padding:10px 18px;text-align:center;font:700 clamp(16px,2.2vw,24px)/1.25 var(--serif);letter-spacing:.08em;color:#fff;background:rgba(40,18,6,.72);border:1px solid #ffb07a;border-radius:6px;text-shadow:0 0 18px #ff8a3a,0 2px 0 #000}
 .unveil-alert.show{animation:alertin .4s ease-out}
-.unveil-alert.for-entity{background:rgba(50,4,12,.78);border-color:var(--entity);text-shadow:0 0 18px var(--blood-glow),0 2px 0 #000;font-size:clamp(15px,2.6vw,22px)}
-@keyframes alertin{from{opacity:0;transform:translate(-50%,-6px) scale(1.08)}to{opacity:1;transform:translateX(-50%)}}
-.phase-banner{position:absolute;left:50%;top:14%;z-index:3;transform:translateX(-50%);width:min(620px,calc(100% - 24px));padding:10px 16px;text-align:center;border-radius:6px}
+.unveil-alert.for-entity{background:rgba(50,4,12,.78);border-color:var(--entity);text-shadow:0 0 18px var(--blood-glow),0 2px 0 #000}
+@keyframes alertin{from{opacity:0;transform:translateY(-6px) scale(1.05)}to{opacity:1;transform:none}}
+.phase-banner{width:max-content;max-width:min(520px,calc(100vw - 24px));padding:10px 16px;text-align:center;border-radius:6px}
 .phase-banner.show{animation:alertin .5s ease-out}
-.phase-title{font-family:var(--serif);font-size:clamp(20px,4vw,36px);letter-spacing:.14em;font-variant-numeric:tabular-nums}
-.phase-detail{margin-top:4px;font-size:13px;color:#e1e8e6}
+.phase-title{font-family:var(--serif);font-size:clamp(20px,3vw,30px);letter-spacing:.1em;font-variant-numeric:tabular-nums}
+.phase-detail{margin-top:4px;font-size:14px;color:#e1e8e6}
+.phase-banner.settled{padding:5px 14px}.phase-banner.settled .phase-title{font-size:clamp(15px,1.8vw,19px)}.phase-banner.settled .phase-detail{display:none}
 .phase-binding{background:radial-gradient(ellipse at center,rgba(60,40,10,.8),rgba(20,14,6,.4));border:1px solid var(--warn)}
 .phase-binding .phase-title{color:#ffe2b0;text-shadow:0 0 22px rgba(255,190,100,.8),0 2px 0 #000}
 .phase-longdark{background:radial-gradient(ellipse at center,rgba(40,0,8,.88),rgba(10,0,3,.5));border:1px solid var(--blood-hi);box-shadow:0 0 40px rgba(179,38,60,.35)}
 .phase-longdark .phase-title{color:#ff4a62;text-shadow:0 0 24px var(--blood-glow),0 2px 0 #000;animation:heartbeat 1.2s infinite}
-.ping-arrow{position:absolute;left:50%;top:calc(50% + 70px);z-index:2;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:5px 12px;background:rgba(6,10,14,.82);border:1px solid #8fb8d8;border-radius:4px;color:#d8ecff;font-size:12px;white-space:nowrap}
+.ping-arrow{position:absolute;left:50%;top:calc(50% + 98px);z-index:2;transform:translateX(-50%);display:flex;align-items:center;gap:8px;padding:5px 12px;background:rgba(6,10,14,.82);border:1px solid #8fb8d8;border-radius:4px;color:#d8ecff;font-size:12px;white-space:nowrap}
 .ping-glyph{display:inline-block;font:700 20px/1 var(--mono);color:#bfe4ff;text-shadow:0 0 10px #8fc8ff}
-.echo-bar{position:absolute;left:50%;top:18%;z-index:3;transform:translateX(-50%);max-width:calc(100% - 24px);padding:8px 14px;text-align:center;background:rgba(10,14,20,.8);border:1px solid #8fa8c0;border-radius:4px;color:#dbe8f4;font-weight:650}
+.echo-bar{max-width:min(560px,calc(100vw - 24px));padding:8px 14px;text-align:center;background:rgba(10,14,20,.8);border:1px solid #8fa8c0;border-radius:4px;color:#dbe8f4;font-weight:650}
 .down-progress{height:6px;margin-top:10px;border:1px solid #9fe8c6;border-radius:3px;overflow:hidden}
 .down-progress div{height:100%;width:0;background:#9fe8c6;transition:width .1s linear}
 
@@ -334,9 +348,6 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
   background:conic-gradient(rgba(0,0,0,.72) calc(var(--cd,0)*360deg),transparent 0)}
 .ability.cooling .cd{opacity:1}
 .ability.cooling kbd,.ability.cooling small{opacity:.45}
-.ability .badge{position:absolute;bottom:2px;right:3px;font:700 9px var(--mono);color:#ffd2bd}
-.ability .alt{z-index:1;top:3px;right:3px;font-size:7px;line-height:1.5}
-.ability .badge{top:3px;left:4px;right:auto;bottom:auto}
 .ability.empty{border-color:rgba(224,71,93,.55)}.ability.empty kbd,.ability.empty small{opacity:.4}
 .ability.active{border-color:rgba(223,232,255,.75);box-shadow:inset 0 0 12px rgba(223,232,255,.18)}
 .ability.empowered{border-color:var(--entity);box-shadow:0 0 12px var(--blood-glow)}
@@ -346,20 +357,23 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 
 /* ---------- Responsive ---------- */
 @media (max-width:820px){
-  .hud{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto minmax(0,1fr) auto auto auto;
-    grid-template-areas:"tl tr" "feed feed" ". ." "bc bc" "br br" "bl bl";gap:8px}
+  .hud{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto auto minmax(0,1fr) auto auto;
+    grid-template-areas:"tl tr" "tc tc" "feed feed" ". ." "br br" "bl bl";gap:6px 8px}
   .event-feed{width:min(320px,100%)}
   .hud-bl{flex-direction:row;align-items:flex-end;flex-wrap:wrap}
   .chatbox{flex:1 1 180px}
   .vitals{flex:1 1 150px}
   .room-actions{flex-direction:column;align-items:flex-end}
   /* Spanning rows must not inflate the auto column (that squeezed the objective to one word per line). */
-  .hud-feed,.hud-bc,.hud-br,.hud-bl{contain:inline-size}
+  .hud-feed,.hud-tc,.hud-br,.hud-bl{contain:inline-size}
   .game-objective{display:none}
   .game-objective-short{display:block}
-  .game-objective-short::before{content:"Objective · ";font:600 10px var(--mono);letter-spacing:.18em;text-transform:uppercase;color:var(--muted)}
-  .role-banner{top:auto;bottom:34%}
-  .ward-list{font-size:10px;gap:3px 8px}
+  .game-objective-short::before{content:none}
+  .ward-list{font-size:11px;gap:3px 8px}
+  /* Cursor free on a small screen: the card and the controls list replace the in-play furniture. */
+  .hud:not(.locked) :is(.hud-feed,.hud-br,.vitals,.game-info,.hud-tc){display:none}
+  .hud:not(.locked) .game-controls{max-height:26vh;overflow:auto;pointer-events:auto;scrollbar-color:#34413f transparent}
+  .pointer-hint{position:relative;grid-area:4/1/5/-1;align-self:center;justify-self:center;left:auto;top:auto;transform:none;width:min(360px,100%);gap:7px;padding:10px 12px}
 }
 @media (max-width:640px){
   .intro-actions,.role-cards,.lobby-grid,.room-head{grid-template-columns:1fr}
@@ -370,25 +384,27 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
   .lobby-actions button{flex:1 1 120px}
   .start-reason{flex-basis:100%}
   .game-controls{grid-template-columns:1fr 1fr;gap:2px 8px;font-size:11px}
-  .ability{width:50px;height:48px}
+  .ability{width:52px;height:48px}.ability.minor{width:43px;height:42px}
   .ability kbd{font-size:12px}
+  .room-code-card{gap:6px 12px}
+  .role-banner{padding:8px 10px}.role-banner-line{font-size:16px}.brief-actions{font-size:13px;margin-top:8px}
+  .role-banner .brief-actions li{grid-template-columns:86px auto}
   .pill-map{display:none}
   .hud-button{min-height:34px;padding:0 9px;font-size:10px}
-  .role-banner-line{font-size:13px}
 }
 @media (max-width:400px){
   .code-row{grid-template-columns:1fr}
   .game-controls{grid-template-columns:1fr}
-  .volume input{width:70px}
+  .volume,.tray-spacer{width:140px}
 }
 @media (max-height:620px){
   .hud{gap:6px}
   .game-info{padding:6px 10px}
   .game-controls{grid-template-columns:repeat(3,minmax(0,1fr));font-size:11px}
   .event-feed .event:nth-child(n+4){display:none}
-  .ability{width:50px;height:46px}
-  .tray-spacer{height:38px}
-  .role-banner{top:12%}
+  .ability{width:52px;height:46px}.ability.minor{width:44px;height:40px}
+  .role-banner{margin-top:4px}.role-banner-kicker{display:none}.role-banner-name{font-size:26px;margin:0 0 4px}
+  .brief-actions{margin-top:6px;gap:3px;font-size:13px}
   .panel{padding:16px}
   .title{font-size:clamp(34px,7vh,56px);margin:6px 0}
   .tagline{margin-bottom:12px}
@@ -397,23 +413,16 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 @media (max-height:440px){
   .chatbox label,.game-objective::before{display:none}
   .ward-list,.meter-track{margin-top:2px}
-  .phase-banner{top:6%;padding:6px 12px}.phase-detail{display:none}
-  .motion-toast{top:calc(50% - 80px)}
+  .phase-banner{padding:6px 12px}.phase-detail{display:none}
   .game-controls{grid-template-columns:repeat(4,minmax(0,1fr))}
-  .pointer-hint{display:none}
   .vitals .healthbar{margin-top:2px}
-}
-@media (max-height:620px) and (max-width:820px){
-  .hud{grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;grid-template-rows:auto minmax(0,1fr) auto auto;
-    grid-template-areas:"tl tc tr" "tl feed ." "bc bc bc" "bl bl br"}
-  .hud-bl{flex-wrap:nowrap}
 }
 @media (min-width:2000px){
   .hud{font-size:15px}
   .game-info,.controls-panel{max-width:520px}
   .game-controls{font-size:13px}
   .event-feed{width:440px}
-  .ability{width:72px;height:68px}
+  .ability{width:68px;height:64px}.ability.minor{width:56px;height:54px}.ability small{font-size:13px}.ability.minor small{font-size:12px}
 }
 @media (prefers-reduced-motion:reduce){
   .containment.bump .pips,.ward-channeling .ward-dot,.ward-snuffing .ward-dot,.hunger-meter.empowered .meter-fill,.phase-longdark .phase-title,.unveil-alert.show,.phase-banner.show{animation:none}
@@ -423,9 +432,9 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
   .title::before,.title::after{display:none}
   .marked .crosshair{animation:none;box-shadow:0 0 8px #ff315c}
   .health-critical .vignette,.role-entity.marked .vignette{animation:none}
-  .healthbar div,.vignette,.pointer-hint{transition:none}
+  .healthbar div,.vignette,.ability{transition:none}
   .event{animation:fade-still 8s forwards}
-  .role-banner.show{animation:banner-still 4.8s forwards}
+  .role-banner.show{animation:banner-still 7s forwards}
   .damage-flash{background:radial-gradient(ellipse at center,transparent 50%,rgba(200,0,30,.3))}
   .damage-flash.hit{animation:hit 1s linear}
 }
@@ -449,9 +458,9 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 /* Only the wards that need you: dark ones for humans (bring the flame), lit ones for the Unseen. */
 .hud.locked.role-human .ward-list .ward-lit,.hud.locked.role-entity .ward-list .ward-dark{display:none}
 .hud.locked .chip-calm{display:none}
-.hud.locked .controls-panel,.hud.locked .hud-tr,.hud.locked .pointer-hint{display:none}
+.hud.locked .controls-panel,.hud.locked .room-actions,.hud.locked .tray-spacer,.hud.locked .pointer-hint{display:none}
 .hud.locked ~ #volume{opacity:0;pointer-events:none}
-.hud.locked .chatbox:not(:focus-within){opacity:0;pointer-events:none;height:0;overflow:hidden;margin:0}
+.hud.locked .chatbox:not(:focus-within){position:absolute;opacity:0;pointer-events:none;height:0;overflow:hidden;margin:0}
 .hud.locked .chatbox label{display:none}
 .hud .vitals{width:min(240px,100%)}
 /* Paused (cursor free): a soft scrim tells you the game is not taking input. */
@@ -464,16 +473,12 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 /* ---- Wave 3: Purge, tools, omens, cling, photos ----------------------------------------------
  * Top centre (tc) holds what changes the rules or decides the round: the omen chip, the Purge
  * boss bar and the squad count. It stays visible while the mouse is captured. */
-.hud-tc{grid-area:tc;display:flex;flex-direction:column;align-items:center;gap:5px;min-width:0;padding-top:2px}
-@media (max-width:820px){
-  .hud:has(.hud-tc>:not(.hidden)){grid-template-rows:auto auto auto minmax(0,1fr) auto auto auto;grid-template-areas:"tl tr" "tc tc" "feed feed" ". ." "bc bc" "br br" "bl bl"}
-  .hud:not(:has(.hud-tc>:not(.hidden))) .hud-tc{display:none}
-}
-@media (max-height:620px) and (max-width:820px){
-  .hud:has(.hud-tc>:not(.hidden)){grid-template-rows:auto minmax(0,1fr) auto auto;grid-template-areas:"tl tc tr" "tl feed ." "bc bc bc" "bl bl br"}
-  .hud:not(:has(.hud-tc>:not(.hidden))) .hud-tc{display:flex}
-}
-.boss-bar{width:min(460px,100%)}
+.hud-tc{grid-area:tc;display:flex;flex-direction:column;align-items:center;gap:6px;min-width:0;padding-top:2px;z-index:3}
+.hud-tc>*{flex:none}
+/* One loud thing at a time: a win / lose moment outranks the omen, which outranks the round-start card. */
+.hud-tc:has(>.phase-banner:not(.hidden),>.unveil-alert:not(.hidden)) :is(.omen-banner,.role-banner),.hud-tc:has(>.omen-banner:not(.hidden)) .role-banner,.hud-tc:has(>.phase-binding:not(.hidden)) .unveil-alert{display:none}
+.boss-bar{width:min(460px,36vw)}
+@media (max-width:820px){.boss-bar{width:min(460px,100%)}}
 .boss-row{display:flex;justify-content:space-between;align-items:baseline;gap:10px;margin-bottom:3px}
 .boss-label{font:700 11px var(--mono);letter-spacing:.26em;text-transform:uppercase;color:#ffc2cb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .boss-value{font:700 12px var(--mono);font-variant-numeric:tabular-nums;color:#ffe3e7;flex:none}
@@ -493,15 +498,15 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .omen-chip[data-kind="bloodMoon"]{border-color:var(--blood-hi);background:rgba(50,6,14,.88);color:#ffb1bc}
 .omen-chip[data-kind="coldWind"]{border-color:#8fb8d8;background:rgba(8,18,28,.86);color:#d8ecff}
 .omen-chip[data-kind="hush"]{border-color:#9d93b8;background:rgba(16,13,26,.86);color:#ddd6f2}
-.omen-banner{position:absolute;left:50%;top:max(24%,170px);z-index:4;transform:translateX(-50%);width:min(660px,calc(100% - 24px));padding:14px 18px;text-align:center;pointer-events:none;background:radial-gradient(ellipse at center,rgba(10,7,3,.86),rgba(10,7,3,0) 72%)}
+.omen-banner{order:8;width:min(600px,calc(100vw - 24px));margin-top:clamp(0px,4vh,44px);padding:14px 18px;text-align:center;pointer-events:none;background:radial-gradient(ellipse at center,rgba(10,7,3,.86),rgba(10,7,3,0) 72%)}
 .omen-banner.show{animation:omen 3.5s ease forwards}
 .omen-kicker{font:600 11px var(--mono);letter-spacing:.42em;text-transform:uppercase;color:#b79a64}
-.omen-title{font-family:var(--serif);font-size:clamp(28px,5.6vw,56px);letter-spacing:.14em;margin:4px 0 6px;color:#ffe2b0;text-shadow:0 0 26px rgba(255,190,100,.55),0 2px 0 #000}
+.omen-title{font-family:var(--serif);font-size:clamp(26px,4vw,46px);letter-spacing:.1em;margin:4px 0 6px;color:#ffe2b0;text-shadow:0 0 26px rgba(255,190,100,.55),0 2px 0 #000}
 .omen-line{font-size:15px;color:#ece6da}
 .omen-banner[data-kind="bloodMoon"] .omen-title{color:#ff4a62;text-shadow:0 0 28px var(--blood-glow),0 2px 0 #000}
 .omen-banner[data-kind="coldWind"] .omen-title{color:#cfe8ff;text-shadow:0 0 26px rgba(143,200,255,.6),0 2px 0 #000}
 .omen-banner[data-kind="hush"] .omen-title{color:#ddd6f2;text-shadow:0 0 26px rgba(170,150,230,.5),0 2px 0 #000}
-@keyframes omen{0%{opacity:0;letter-spacing:.3em}10%{opacity:1;letter-spacing:normal}82%{opacity:1}100%{opacity:0}}
+@keyframes omen{0%{opacity:0}10%{opacity:1}82%{opacity:1}100%{opacity:0}}
 
 /* Soldier crosshair, hit marker, weapon panel */
 .crosshair.soldier{width:24px;height:24px;border:0;border-radius:0;box-shadow:none;filter:drop-shadow(0 0 1.5px #000) drop-shadow(0 0 1px #000);
@@ -527,7 +532,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .weapon-panel.ammo-empty .ammo-mag,.weapon-panel.ammo-dry .ammo-mag{color:var(--blood-hi)}
 .reload-track{height:4px;margin-top:6px;background:rgba(255,255,255,.12);border-radius:2px;overflow:hidden}
 .reload-fill{height:100%;width:0;background:linear-gradient(90deg,#c98a3a,#ffd79a)}
-.weapon-foot{display:flex;justify-content:space-between;gap:10px;margin-top:4px;font:600 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;white-space:nowrap}
+.weapon-foot{display:flex;justify-content:space-between;gap:10px;margin-top:4px;font:600 11px var(--mono);letter-spacing:.04em;white-space:nowrap}
 .ammo-hint{color:var(--warn)}
 .ammo-empty .ammo-hint,.ammo-dry .ammo-hint{color:#ffb1bc;animation:blink .7s infinite alternate}
 @keyframes blink{to{opacity:.45}}
@@ -536,11 +541,12 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 
 /* Keycaps: tool charges, cling / pounce */
 .ability.wide-key kbd{font-size:11px;padding:1px 4px}
-.ability .charges{position:absolute;right:4px;bottom:2px;font:700 9px var(--mono);color:#bfe4ff}
+.ability .charges{position:absolute;right:3px;top:2px;font:700 10px var(--mono);color:#bfe4ff}
 .ability.depleted{border-color:rgba(224,71,93,.55)}.ability.depleted kbd,.ability.depleted small{opacity:.4}
 .ability.clinging{border-color:var(--entity);box-shadow:inset 0 0 14px rgba(255,95,122,.3)}
-.ability.standby{opacity:.5}
-.ability[data-ability="pounce"]:not(.standby):not(.cooling){border-color:var(--entity);box-shadow:0 0 12px var(--blood-glow)}
+/* Would do nothing this second: still readable, clearly not the key to press. */
+.ability.standby{opacity:.42}
+.ability[data-ability="pounce"]:not(.standby):not(.cooling),.ability[data-slot="use"]:not(.standby){border-color:var(--focus);box-shadow:0 0 12px rgba(255,210,125,.3)}
 
 /* Centre callouts (each owns its own slot around the crosshair) */
 .cling-chip,.knock-overlay{position:absolute;left:50%;top:calc(50% + 42px);z-index:3;transform:translateX(-50%);max-width:calc(100% - 24px);text-align:center}
@@ -548,7 +554,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .knock-overlay{padding:10px 18px;border:1px solid rgba(224,71,93,.6);border-radius:6px;background:rgba(14,4,7,.86)}
 .knock-title{font-family:var(--serif);font-size:clamp(20px,3.6vw,28px);letter-spacing:.16em;text-transform:uppercase;color:var(--entity)}
 .knock-text{margin-top:2px;font:600 12px var(--mono);font-variant-numeric:tabular-nums;color:#e3d6d8}
-.scan-toast{top:calc(50% - 172px);border-color:rgba(143,184,216,.7)}
+.scan-toast{border-color:rgba(143,184,216,.7)}
 .scan-toast .motion-arrow{color:#bfe4ff;text-shadow:0 0 10px #8fc8ff}
 .scan-toast[data-band="near"]{border-color:var(--blood-hi)}
 .scan-toast[data-band="near"] .motion-text{color:#ffb1bc}
@@ -571,24 +577,31 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 /* Lobby: mode + loadout */
 .setting-mode{grid-template-columns:auto minmax(0,1fr)}
 .setting-mode select{width:100%}
-.loadout{margin:14px 0 0;border:1px solid #232d2c;background:rgba(12,16,17,.85);padding:14px 16px;border-radius:4px}
+.loadout{margin:0 0 12px;border:1px solid #232d2c;background:rgba(12,16,17,.85);padding:12px 16px;border-radius:4px}
 .loadout .section-title kbd{font-size:10px;padding:0 4px;margin-left:2px}
 .loadout-note{margin:-4px 0 8px;font-size:12px;color:var(--muted)}
-.loadout-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(190px,100%),1fr));gap:8px}
-.loadout-card{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"icon name" "icon meta" "line line";align-items:center;gap:1px 10px;min-height:44px;padding:10px 12px;text-align:left;border:1px solid var(--line-strong);border-radius:6px;background:#0f1415;cursor:pointer;transition:border-color .12s,background-color .12s}
+.loadout-cards{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.loadout-weapons .loadout-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
+.loadout-picked{display:none;margin:8px 0 0;font-size:13px;color:#a9b8b5}
+.loadout-card{display:grid;grid-template-columns:auto minmax(0,1fr);grid-template-areas:"icon name" "icon meta" "line line";align-items:center;gap:1px 10px;min-height:44px;padding:8px 10px;text-align:left;align-content:start;border:1px solid var(--line-strong);border-radius:6px;background:#0f1415;cursor:pointer;transition:border-color .12s,background-color .12s}
 .loadout-card:hover{border-color:#56706d}
 .loadout-card[aria-pressed="true"]{border-color:var(--human);background:#122022;box-shadow:inset 0 0 0 1px var(--human),0 0 18px rgba(159,216,207,.12)}
-.loadout-card[aria-pressed="true"] .loadout-name::after{content:"Picked";margin-left:8px;padding:0 5px;border-radius:3px;background:var(--human);color:#07100f;font:700 9px/1.6 var(--mono);letter-spacing:.12em;text-transform:uppercase;vertical-align:middle}
+.loadout-card[aria-pressed="true"] .loadout-icon{background:var(--human);border-color:var(--human);color:#07100f}
+.loadout-card[aria-pressed="true"] .loadout-icon::before{content:"✓"!important}
 .loadout-icon{grid-area:icon;display:grid;place-items:center;width:30px;height:30px;border:1px solid #3c4a49;border-radius:50%;font:700 15px/1 var(--mono);color:var(--human)}
 .loadout-camera .loadout-icon::before{content:"◉"}.loadout-scanner .loadout-icon::before{content:"◎"}.loadout-medkit .loadout-icon::before{content:"✚"}.loadout-battery .loadout-icon::before{content:"▮"}
 .loadout-rifle .loadout-icon::before{content:"⁞"}.loadout-shotgun .loadout-icon::before{content:"⁘"}
 .loadout-name{grid-area:name;font-weight:750;letter-spacing:.04em}
-.loadout-meta{grid-area:meta;font:600 10px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--warn)}
-.loadout-line{grid-area:line;margin-top:6px;font-size:12px;line-height:1.4;color:#a9b8b5}
-.loadout.is-entity .loadout-cards{opacity:.65}
+.loadout-meta{grid-area:meta;font-size:12px;font-weight:600;color:var(--warn)}
+.loadout-line{grid-area:line;margin-top:5px;font-size:12px;line-height:1.4;color:#a9b8b5}
+.loadout.is-entity .loadout-line{display:none}.loadout.is-entity .loadout-card{opacity:.75}
 .loadout-tag{font:700 10px/1.6 var(--mono);letter-spacing:.1em;text-transform:uppercase;padding:2px 7px;border-radius:3px;color:#ffe2b0;border:1px solid rgba(233,181,92,.45)}
 
+@media (max-width:820px){
+  .loadout-line{display:none}.loadout:not(.is-entity) .loadout-picked{display:block}
+}
 @media (max-width:640px){
+  .loadout{padding:10px 12px}.loadout-cards{grid-template-columns:repeat(2,minmax(0,1fr))}
   .ammo-mag{font-size:26px}
   .weapon-panel{min-width:150px;padding:5px 10px}
   .polaroid-stack{width:124px;top:34%}
@@ -598,7 +611,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
   .boss-track{height:10px}
 }
 @media (max-height:620px){
-  .omen-banner{top:18%;padding:8px 12px}
+  .omen-banner{margin-top:0;padding:4px 12px}.omen-kicker{display:none}
   .polaroid-stack{width:130px;top:30%}
   .ammo-mag{font-size:26px}
 }
@@ -696,15 +709,4 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 @media (prefers-reduced-motion:reduce){
   .reel-marker.active{transform:none}
 }
-/* Short + narrow windows (e.g. a ~600x530 side pane): the keys get their own full-width row under
- * the vitals, one compact line, so they neither cover the vitals nor widen a grid column (which
- * squeezed the event feed into a sliver). */
-@media (max-height:620px) and (max-width:820px){
-  .hud,.hud:has(.hud-tc>:not(.hidden)){grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;
-    grid-template-rows:auto minmax(0,1fr) auto auto auto;grid-template-areas:"tl tc tr" "tl feed feed" "bc bc bc" "bl bl bl" "br br br"}
-  .hud-br{contain:inline-size;align-items:flex-end}
-  .hud .abilities{flex-wrap:nowrap;gap:4px;max-width:100%}
-  .hud .ability{flex:0 1 44px;min-width:0;width:44px;height:42px}
-  .hud .ability small{font-size:8px}
-  .hud-bl .vitals{max-width:none}
-}
+.health-down .gear{display:none}

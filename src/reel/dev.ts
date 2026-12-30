@@ -56,9 +56,9 @@ if (viewName === 'reel') {
   app.append(hud);
   hud.querySelector('#gameObjective')!.textContent = 'Objective text';
   hud.querySelector('#gameObjectiveShort')!.textContent = 'Short objective';
-  hud.querySelector('#healthLabel')!.textContent = 'Vitals · Stable';
+  hud.querySelector('#healthLabel')!.textContent = 'Health';
   hud.querySelector('#healthValue')!.textContent = '100 / 100';
-  (hud.querySelector('#healthFill') as HTMLElement).style.width = '100%';
+  hud.querySelector<HTMLElement>('#healthFill')?.style.setProperty('width', '100%');
   hud.querySelector('#batteryMeter')?.classList.remove('hidden');
   const w3 = createWave3Hud(hud);
   w3.update(snap, 'me', now);

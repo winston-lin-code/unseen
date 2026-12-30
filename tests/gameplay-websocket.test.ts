@@ -1,133 +1,28 @@
-import { spawn, type ChildProcess } from 'node:child_process';
-import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import WebSocket from 'ws';
-import type { ClientMessage, MapId, Mode, PropState, RoomSnapshot, ServerMessage } from '../shared/protocol.js';
+import type WebSocket from 'ws';
+import {
+  BIND_CHANNEL_MS, BIND_STAGGER_MS, FLARE_VEIL_DAMAGE, MAX_FLARES, UNVEIL_MS, packFactor,
+} from '../shared/features.js';
 import { getMap } from '../shared/maps/registry.js';
 import { spawnForArrival } from '../shared/maps/mapRules.js';
+import type { MapId, Mode, PropState } from '../shared/protocol.js';
+import { HANG_GUARD_MS, Peer, player, startRound, startServer, walk, type LiveServer } from './support/live-server.js';
 
-let server: ChildProcess;
-let url: string;
+/** Mirrors SANDBOX_RECOVERY_MS in server/index.ts (not exported: importing it would start a server). */
+const SANDBOX_RECOVERY_MS = 1500;
+
+let server: LiveServer | undefined;
 const sockets: WebSocket[] = [];
-
-beforeAll(async () => {
-  // Let the OS assign and bind the port atomically. Only connect after listen succeeds.
-  server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
-    cwd: fileURLToPath(new URL('..', import.meta.url)),
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  await new Promise<void>((resolve, reject) => {
-    let output = '';
-    server.once('error', reject);
-    server.once('exit', code => reject(new Error(`Gameplay server exited (${code}): ${output}`)));
-    server.stderr!.on('data', chunk => { output += chunk; });
-    server.stdout!.on('data', chunk => {
-      output += chunk;
-      const match = output.match(/Listening on http:\/\/127\.0\.0\.1:(\d+)\r?\n/);
-      if (!match) return;
-      url = `ws://127.0.0.1:${match[1]}/ws`;
-      resolve();
-    });
-  });
-}, 15_000);
-
-afterEach(() => {
-  for (const socket of sockets.splice(0)) socket.terminate();
-});
-
-afterAll(async () => {
-  if (!server?.pid || server.exitCode !== null || server.signalCode !== null) return;
-  const exited = once(server, 'exit');
-  server.kill();
-  await exited;
-});
-
-class Peer {
-  readonly socket = new WebSocket(url);
-  readonly events: Extract<ServerMessage, { type: 'event' }>[] = [];
-
-  constructor(readonly name: string) {
-    sockets.push(this.socket);
-    this.socket.on('message', data => {
-      const message = JSON.parse(data.toString()) as ServerMessage;
-      if (message.type === 'event') this.events.push(message);
-    });
-  }
-
-  send(message: ClientMessage) {
-    this.socket.send(JSON.stringify(message));
-  }
-
-  // Only future snapshots qualify. A buffered lobby, grounded or pre-hit state cannot pass.
-  next(label: string, matches: (s: RoomSnapshot) => boolean): Promise<RoomSnapshot> {
-    return new Promise((resolve, reject) => {
-      const cleanup = () => {
-        clearTimeout(timer);
-        this.socket.off('message', receive);
-        this.socket.off('close', closed);
-      };
-      const fail = (why: string) => {
-        cleanup();
-        reject(new Error(`${this.name} waiting for ${label}: ${why}`));
-      };
-      const closed = () => fail('socket closed');
-      const timer = setTimeout(() => fail('snapshot timeout'), 5000);
-      const receive = (data: WebSocket.RawData) => {
-        const message = JSON.parse(data.toString()) as ServerMessage;
-        if (message.type === 'error') return fail(message.text);
-        if (message.type !== 'snapshot' || !matches(message.snapshot)) return;
-        cleanup();
-        resolve(message.snapshot);
-      };
-      this.socket.on('message', receive);
-      this.socket.once('close', closed);
-    });
-  }
-}
+beforeAll(async () => { server = await startServer('Gameplay server'); }, HANG_GUARD_MS);
+afterEach(() => { for (const socket of sockets.splice(0)) socket.terminate(); });
+afterAll(() => server?.stop());
 
 async function start(mode: Mode, count: number, mapId: MapId = 'research-facility', respawn = false) {
-  const host = new Peer('Entity');
-  await once(host.socket, 'open');
-  host.send({ type: 'create', name: host.name });
-  const room = await host.next('room creation', s => s.players.length === 1);
-  const humans: Peer[] = [];
-  for (let i = 0; i < count; i++) {
-    const human = new Peer(`Human${i}`);
-    await once(human.socket, 'open');
-    human.send({ type: 'join', name: human.name, roomCode: room.roomCode });
-    await human.next('join', s => s.players.some(p => p.name === human.name));
-    humans.push(human);
-  }
-  host.send({ type: 'setMap', mapId });
-  host.send({ type: 'setMode', mode });
-  host.send({ type: 'setSetting', key: 'humanHealth', value: 25 });
-  host.send({ type: 'setSetting', key: 'respawn', value: respawn });
-  host.send({ type: 'startRound' });
-  const initial = await host.next('start', s => s.phase === 'playing' && s.players.length === count + 1);
-  expect(initial.mapId).toBe(mapId);
-  expect(initial.mode).toBe(mode);
-  expect(initial.settings).toMatchObject({ humanHealth: 25, respawn });
-  return { host, humans, initial };
-}
-
-function player(s: RoomSnapshot, peer: Peer) {
-  return s.players.find(p => p.name === peer.name)!;
-}
-
-async function walk(peer: Peer, state: RoomSnapshot, x: number, z: number) {
-  for (let tick = 0; tick < 180; tick++) {
-    const p = player(state, peer);
-    const dx = x - p.position.x, dz = z - p.position.z;
-    if (Math.hypot(dx, dz) <= 0.5) return state;
-    peer.send({ type: 'input', forward: 1, strafe: 0, sprint: true, crouch: false,
-      jump: false, yaw: Math.atan2(-dx, -dz) });
-    state = await peer.next('movement input', s =>
-      s.phase === 'playing' && player(s, peer).lastInputAt > p.lastInputAt &&
-      s.serverTime > player(s, peer).lastInputAt);
-  }
-  throw new Error(`${peer.name} could not reach (${x}, ${z}) from ${JSON.stringify(player(state, peer).position)}`);
+  const round = await startRound(server!.url, sockets, mode, count, { mapId, respawn, health: 25, failOnError: true });
+  expect(round.initial.mapId).toBe(mapId);
+  expect(round.initial.mode).toBe(mode);
+  expect(round.initial.settings).toMatchObject({ humanHealth: 25, respawn });
+  return round;
 }
 
 async function grabChair(host: Peer, human: Peer) {
@@ -156,8 +51,13 @@ describe('authoritative gameplay over real WebSockets', () => {
       const prop = s.props.find(p => p.id === startProp.id)!;
       if (prop.carrierId || (!samples.length && prop.position.y <= startProp.position.y)) return false;
       samples.push(prop);
-      return prop.position.y === 0;
+      // At rest means on the floor and motionless. Height alone is not enough: the wire rounds to
+      // 0.01 m, so the last airborne tick (y < 0.005, still falling) can also read exactly 0.
+      const { x, y, z } = prop.velocity;
+      return prop.position.y === 0 && x === 0 && y === 0 && z === 0;
     });
+    // Only that one rounded tick may touch the floor before the prop is at rest.
+    expect(samples.filter(p => p.position.y === 0).length).toBeLessThanOrEqual(2);
     expect(samples[0].velocity.y).toBeGreaterThan(0);
     expect(samples.some(p => p.position.y > 0 && p.velocity.y < 0)).toBe(true);
     expect(samples.every(p => Number.isFinite(p.position.y) && p.position.y >= 0)).toBe(true);
@@ -166,7 +66,7 @@ describe('authoritative gameplay over real WebSockets', () => {
     expect(landed.velocity).toEqual({ x: 0, y: 0, z: 0 });
     const next = await host.next('tick after landing', () => true);
     expect(next.props.find(p => p.id === landed.id)).toEqual(landed);
-  }, 10_000);
+  }, HANG_GUARD_MS);
 
   it('grounds the carried chair when its owner disconnects', async () => {
     const { host, humans: [human] } = await start('sandbox', 1);
@@ -178,9 +78,9 @@ describe('authoritative gameplay over real WebSockets', () => {
     expect(released.carrierId).toBeUndefined();
     expect(released.position).toEqual({ ...chair.position, y: 0 });
     expect(released.velocity).toEqual({ x: 0, y: 0, z: 0 });
-  }, 10_000);
+  }, HANG_GUARD_MS);
 
-  it.each(['sandbox', 'hunt'] as const)('resolves four distinct flare hits in %s: veil burn, unveil, then bind', async mode => {
+  it.each(['sandbox', 'hunt'] as const)('resolves four distinct flare hits in %s: veil burn, unveil (finished by focus beams if needed), then bind', async mode => {
     const { host, humans, initial } = await start(mode, 4);
     expect(player(initial, host).veil).toBe(1);
     // Meet the three reception humans. The fourth approaches via the gap east of reception.
@@ -188,8 +88,11 @@ describe('authoritative gameplay over real WebSockets', () => {
       walk(host, initial, -16.5, 14),
       walk(humans[3], initial, -16.5, -4).then(s => walk(humans[3], s, -16.5, 13)),
     ]);
-    let markedUntil = 0;
+    // The balance constants decide whether four flares are enough to unveil on their own.
+    const perFlare = FLARE_VEIL_DAMAGE * packFactor(humans.length);
+    let markedUntil = 0, unveiledBy = 0;
     for (const [i, human] of humans.entries()) {
+      const beforeFlare = host.latest!.serverTime;
       human.send({ type: 'ability', ability: 'flare' });
       const hit = await host.next(`flare hit ${i + 1}`, s =>
         player(s, host).markedUntil > markedUntil && s.serverTime > player(s, host).markedUntil - 5000);
@@ -197,15 +100,28 @@ describe('authoritative gameplay over real WebSockets', () => {
       markedUntil = entity.markedUntil;
       expect(markedUntil).toBeGreaterThan(hit.serverTime);
       expect(entity.stunHits).toBe(mode === 'hunt' ? i + 1 : 0);
-      // Each flare burns 0.45 veil; the third unveils for 8 s. The fourth only marks.
-      if (i < 2) expect(entity.veil).toBeCloseTo(1 - 0.45 * (i + 1), 1);
+      // Each flare burns the veil until it unveils for UNVEIL_MS. Flares after that only mark.
+      const left = 1 - perFlare * (i + 1);
+      if (left > 0) expect(entity.veil).toBeCloseTo(left, 1);
       else {
         expect(entity.veil).toBe(0);
-        expect(entity.unveiledUntil).toBeGreaterThan(hit.serverTime + 6000);
+        expect(entity.unveiledUntil).toBeGreaterThan(hit.serverTime);
+        if (!unveiledBy) expect(entity.unveiledUntil).toBeGreaterThanOrEqual(beforeFlare + UNVEIL_MS);
+        unveiledBy ||= i + 1;
       }
       // Flare hits never change ward containment or end the round on their own.
       expect(hit.containment).toBe(initial.containment);
       expect(hit.phase).toBe('playing');
+    }
+    if (!unveiledBy) {
+      // Every human holds a focus beam on it until the rest of the veil is gone.
+      const target = player(host.latest!, host).position;
+      for (const human of humans) {
+        const me = player(host.latest!, human).position;
+        human.send({ type: 'input', forward: 0, strafe: 0, sprint: false, crouch: false, jump: false, focus: true,
+          yaw: Math.atan2(-(target.x - me.x), -(target.z - me.z)) });
+      }
+      await host.next('focus beams unveil', s => player(s, host).veil === 0 && player(s, host).unveiledUntil! > s.serverTime);
     }
     expect(host.events.filter(event => event.kind === 'unveiled')).toHaveLength(1);
     expect(host.events.some(event => event.kind === 'roundEnd')).toBe(false);
@@ -217,14 +133,17 @@ describe('authoritative gameplay over real WebSockets', () => {
     const binding = await host.next('bind channel', s => player(s, humans[3]).channel?.kind === 'bind');
     expect(player(binding, humans[3]).channel?.targetId).toBe(player(binding, host).id);
     const bound = await host.next('bind complete', s => host.events.some(e => e.kind === 'bind') && player(s, host).veil === 1);
-    expect(bound.serverTime - binding.serverTime).toBeGreaterThanOrEqual(1500);
+    const { startedAt, endsAt } = player(binding, humans[3]).channel!;
+    expect(endsAt - startedAt).toBe(BIND_CHANNEL_MS);
+    expect(bound.serverTime).toBeGreaterThanOrEqual(endsAt);
     expect(player(bound, host)).toMatchObject({ veil: 1, unveiledUntil: 0 });
     expect(bound.containment).toBe(initial.containment);
-    expect(humans.map(h => player(bound, h).flares)).toEqual([3, 3, 3, 3]);
-    // Staggered: movement input does nothing for 3 s.
+    expect(humans.map(h => player(bound, h).flares)).toEqual(humans.map(() => MAX_FLARES));
+    // Staggered: movement input does nothing for BIND_STAGGER_MS.
     const staggerAt = player(bound, host).position;
     host.send({ type: 'input', forward: 1, strafe: 0, sprint: true, crouch: false, jump: false, yaw: 0 });
     const still = await host.next('staggered input', s => player(s, host).lastInputAt > player(bound, host).lastInputAt);
+    expect(player(still, host).lastInputAt).toBeLessThan(bound.serverTime + BIND_STAGGER_MS);
     expect(player(still, host).position).toEqual(staggerAt);
     expect(bound.players.filter(p => p.role === 'human').every(p => p.alive && p.health === 25)).toBe(true);
     expect(bound.phase).toBe('playing');
@@ -233,7 +152,7 @@ describe('authoritative gameplay over real WebSockets', () => {
     host.send({ type: 'ability', ability: 'reveal' });
     const continued = await host.next('post-bind reveal', s => player(s, host).revealUntil > s.serverTime);
     expect(continued.phase).toBe('playing');
-  }, 25_000);
+  }, HANG_GUARD_MS);
 
   it.each([
     { mode: 'sandbox', respawn: false }, { mode: 'sandbox', respawn: true },
@@ -258,9 +177,12 @@ describe('authoritative gameplay over real WebSockets', () => {
     if (mode === 'sandbox') {
       expect(hit.phase).toBe('playing');
       expect(player(hit, human)).toMatchObject({ alive: false, health: 0 });
-      recovered = await host.next('automatic recovery', s => player(s, human).alive);
-      expect(recovered.serverTime - hit.serverTime).toBeGreaterThanOrEqual(1200);
-      expect(recovered.serverTime - near.serverTime).toBeLessThan(3000);
+      let lastDown = hit;
+      recovered = await host.next('automatic recovery', s => { if (player(s, human).alive) return true; lastDown = s; return false; });
+      // Recovery happens on the first tick at or after the deadline, however late that tick runs.
+      const due = player(hit, human).downedAt! + SANDBOX_RECOVERY_MS;
+      expect(lastDown.serverTime).toBeLessThan(due);
+      expect(recovered.serverTime).toBeGreaterThanOrEqual(due);
     }
     expect(recovered.phase).toBe('playing');
     expect(recovered.settings.respawn).toBe(respawn);
@@ -272,5 +194,5 @@ describe('authoritative gameplay over real WebSockets', () => {
     human.send({ type: 'input', forward: 1, strafe: 0, sprint: false, crouch: false, jump: false, yaw: 0 });
     const moved = await host.next('movement after recovery', s => player(s, human).lastInputAt > 0);
     expect(player(moved, human).position.z).toBeLessThan(expected!.position.z);
-  }, 15_000);
+  }, HANG_GUARD_MS);
 });

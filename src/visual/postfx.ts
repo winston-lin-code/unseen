@@ -70,7 +70,7 @@ void main() {
     col.b = clamp(bS, safe.b * 0.7, safe.b * 1.3 + 0.02);
   }
 
-  col = NeutralToneMapping(col);
+  col = CustomToneMapping(col);
   vec3 outColor = sRGBTransferOETF(vec4(col, 1.0)).rgb;
 
   float luma = dot(outColor, vec3(0.299, 0.587, 0.114));

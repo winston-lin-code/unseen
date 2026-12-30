@@ -1,9 +1,12 @@
 import { FACILITY_BOUNDS } from '../protocol.js';
 import type { GrayboxMap, MapBox } from './types.js';
 
+/** Wall height: tall enough that 1.6x wide halls do not read as crawlspaces (was 4). */
+const WALL_HEIGHT = 5.4;
+
 function wall(id: string, x: number, z: number, width: number, depth = 0.45) {
   return {
-    id, kind: 'wall', position: { x, y: 2, z }, size: { x: width, y: 4, z: depth },
+    id, kind: 'wall', position: { x, y: WALL_HEIGHT / 2, z }, size: { x: width, y: WALL_HEIGHT, z: depth },
     color: 0x596160, material: 'concrete', collisionId: id,
   } satisfies MapBox;
 }

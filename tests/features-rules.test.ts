@@ -6,6 +6,8 @@ import type { WardState } from '../shared/protocol';
 import {
   AMBUSH_STILL_MS, BASE_ATTACK_DAMAGE, BATTERY_DRAIN_SECONDS, BATTERY_RECHARGE_SECONDS, DECOY_RANGE,
   HUNGER_RISE_PER_SECOND, MAX_FLARES, LANTERN_BURN_PER_SECOND, pickHumanUse,
+  BIND_CHANNEL_MS, FLARE_VEIL_DAMAGE, KINDLE_CHANNEL_MS, PACK_SIZE, SNUFF_CHANNEL_MIN_MS, SNUFF_CHANNEL_MS, SPARK_CHANNEL_MS, UNVEIL_MS, VEIL_BURN_PER_BEAM,
+  WARD_FLAME_COOLDOWN_MS, flameCooldownMs, kindleChannel, packFactor, snuffChannelMs,
   BINDING_HOUR_VEIL_CAP, DARK_BATTERY_DRAIN_MULTIPLIER, FOCUS_DRAIN_MULTIPLIER, FOCUS_HALF_ANGLE, FOCUS_RANGE,
   LIT_REGION_BATTERY_GAIN_PER_SECOND, LONG_DARK_GRACE_MS, LONG_DARK_MS, VEIL_AFTER_UNVEIL, VEIL_REGEN_DELAY_MS,
   VEIL_REGEN_PER_SECOND, WARD_BURN_PER_SECOND, WARD_REGION_RADIUS,
@@ -196,7 +198,7 @@ describe('wards, lanterns and containment', () => {
   it('burns the entity 0.10/s per nearby lantern carrier, stacking with beams and ward light', () => {
     expect(veilBurnRate(0, false, 1)).toBeCloseTo(LANTERN_BURN_PER_SECOND);
     expect(veilBurnRate(0, false, 2)).toBeCloseTo(2 * LANTERN_BURN_PER_SECOND);
-    expect(veilBurnRate(1, true, 1)).toBeCloseTo(0.22 + 0.12 + 0.10);
+    expect(veilBurnRate(1, true, 1)).toBeCloseTo(VEIL_BURN_PER_BEAM + WARD_BURN_PER_SECOND + LANTERN_BURN_PER_SECOND);
   });
 });
 
@@ -231,16 +233,17 @@ describe('veil, focus beam and binding', () => {
     expect(1 - focused.battery).toBeCloseTo((1 - normal.battery) * FOCUS_DRAIN_MULTIPLIER);
   });
 
-  it('stacks burn across focused beams (3 beams unveil in ~1.5 s); unfocused beams do nothing', () => {
+  it('stacks burn across focused beams (three burn three times as fast); unfocused beams do nothing', () => {
     const solo = fresh();
     expect(stepVeil(solo, veilBurnRate(1, false), 1, 10_000)).toBe(false);
-    expect(solo.veil).toBeCloseTo(0.78);
+    expect(solo.veil).toBeCloseTo(1 - VEIL_BURN_PER_BEAM);
     const trio = fresh();
     let unveiled = false, t = 10_000;
-    for (let i = 0; i < 40 && !unveiled; i++) { t += 50; unveiled = stepVeil(trio, veilBurnRate(3, false), 0.05, t); }
+    for (let i = 0; i < 200 && !unveiled; i++) { t += 50; unveiled = stepVeil(trio, veilBurnRate(3, false), 0.05, t); }
     expect(unveiled).toBe(true);
-    expect(t - 10_000).toBeGreaterThanOrEqual(1500);
-    expect(t - 10_000).toBeLessThanOrEqual(1550);
+    const expectedMs = 1000 / (3 * VEIL_BURN_PER_BEAM);
+    expect(t - 10_000).toBeGreaterThanOrEqual(Math.floor(expectedMs));
+    expect(t - 10_000).toBeLessThanOrEqual(expectedMs + 100);
     const unfocused = fresh();
     expect(veilBurnRate(0, false)).toBe(0);
     expect(stepVeil(unfocused, veilBurnRate(0, false), 5, 10_000)).toBe(false);
@@ -264,14 +267,15 @@ describe('veil, focus beam and binding', () => {
     // A burn resets the delay.
     stepVeil(v, veilBurnRate(1, false), 0.5, 31_000);
     stepVeil(v, 0, 1, 32_000);
-    expect(v.veil).toBeCloseTo(0.89);
+    expect(v.veil).toBeCloseTo(1 - VEIL_BURN_PER_BEAM / 2);
   });
 
-  it('flares burn 0.45 veil and respect post-bind immunity', () => {
+  it('flares burn a fixed share of the veil and respect post-bind immunity', () => {
     const v = fresh();
     expect(flareVeil(v, 1000)).toBe(false);
-    expect(v.veil).toBeCloseTo(0.55);
-    expect(flareVeil(v, 1100)).toBe(false);
+    expect(v.veil).toBeCloseTo(1 - FLARE_VEIL_DAMAGE);
+    const needed = Math.ceil(1 / FLARE_VEIL_DAMAGE);
+    for (let i = 2; i < needed; i++) expect(flareVeil(v, 1000 + i)).toBe(false);
     expect(flareVeil(v, 1200)).toBe(true);
     expect(v.veil).toBe(0);
     const immune: VeilState = { veil: 1, lastBurnAt: 0, immuneUntil: 5000 };
@@ -305,10 +309,11 @@ describe('ward light: burn, snuff and regional batteries', () => {
     expect(nearBurningWard({ x: 5, z: 0 }, wards, blackout, 500)).toBe(false);
     expect(nearBurningWard({ x: 5, z: 0 }, wards, blackout, 1000)).toBe(true); // expired
     expect(veilBurnRate(0, true)).toBeCloseTo(WARD_BURN_PER_SECOND);
-    // A 4 s snuff in the light costs ~0.48 veil: survivable but costly.
+    // A full snuff in the light costs veil but never unveils on its own.
     const v: VeilState = { veil: 1, lastBurnAt: 0, immuneUntil: 0 };
-    for (let t = 50; t <= 4000; t += 50) stepVeil(v, veilBurnRate(0, true), 0.05, t);
-    expect(v.veil).toBeCloseTo(1 - 4 * WARD_BURN_PER_SECOND, 2);
+    for (let t = 50; t <= SNUFF_CHANNEL_MS; t += 50) stepVeil(v, veilBurnRate(0, true), 0.05, t);
+    expect(v.veil).toBeCloseTo(1 - SNUFF_CHANNEL_MS / 1000 * WARD_BURN_PER_SECOND, 2);
+    expect(v.veil).toBeGreaterThan(0.4);
   });
 
   it('classifies lit regions by ward radius', () => {
@@ -338,6 +343,43 @@ describe('ward light: burn, snuff and regional batteries', () => {
   });
 });
 
+describe('team size and relighting', () => {
+  it('is 1 for the reference team, helps a pair, and shrinks steadily for bigger teams', () => {
+    expect(packFactor(PACK_SIZE)).toBe(1);
+    expect(packFactor(2)).toBeGreaterThan(1);
+    // Nobody or one human counts as a pair, so the factor stays finite.
+    expect(packFactor(1)).toBe(packFactor(2));
+    expect(packFactor(0)).toBe(packFactor(2));
+    for (let n = PACK_SIZE + 1; n <= 7; n++) expect(packFactor(n)).toBeLessThan(packFactor(n - 1));
+    expect(packFactor(7)).toBeGreaterThan(0.1);
+  });
+
+  it('applies the team factor to human light, flame supply and snuffing, but not to ward light', () => {
+    const k = packFactor(7);
+    expect(veilBurnRate(2, true, 1, k)).toBeCloseTo((2 * VEIL_BURN_PER_BEAM + LANTERN_BURN_PER_SECOND) * k + WARD_BURN_PER_SECOND);
+    const v: VeilState = { veil: 1, lastBurnAt: 0, immuneUntil: 0 };
+    flareVeil(v, 1000, k);
+    expect(v.veil).toBeCloseTo(1 - FLARE_VEIL_DAMAGE * k);
+    expect(flameCooldownMs(3)).toBe(WARD_FLAME_COOLDOWN_MS);
+    expect(flameCooldownMs(7)).toBeCloseTo(WARD_FLAME_COOLDOWN_MS / k, -1);
+    expect(snuffChannelMs(3)).toBe(SNUFF_CHANNEL_MS);
+    expect(snuffChannelMs(1)).toBe(SNUFF_CHANNEL_MS);
+    expect(snuffChannelMs(7)).toBeGreaterThanOrEqual(SNUFF_CHANNEL_MIN_MS);
+  });
+
+  it('lets humans relight a ward by hand only in the Long Dark, with time to spare', () => {
+    expect(kindleChannel(true, false)).toEqual({ kind: 'kindle', ms: KINDLE_CHANNEL_MS });
+    expect(kindleChannel(true, true)).toEqual({ kind: 'kindle', ms: KINDLE_CHANNEL_MS });
+    expect(kindleChannel(false, false)).toBeUndefined();
+    expect(kindleChannel(false, true)).toEqual({ kind: 'ward', ms: SPARK_CHANNEL_MS });
+    expect(SPARK_CHANNEL_MS).toBeLessThan(LONG_DARK_MS / 2);
+  });
+
+  it('leaves time to reach and bind an unveiled Unseen', () => {
+    expect(UNVEIL_MS - BIND_CHANNEL_MS).toBeGreaterThanOrEqual(2000);
+  });
+});
+
 describe('objectives: Binding Hour, Long Dark and dawn', () => {
   const lit = (n: number, total = 5) => Array.from({ length: total }, (_, i) => ({ lit: i < n }));
 
@@ -351,7 +393,7 @@ describe('objectives: Binding Hour, Long Dark and dawn', () => {
     expect(state.bindingHour).toBe(false);
   });
 
-  it('caps the veil at 0.5 during the Binding Hour, even while regenerating', () => {
+  it('caps the veil during the Binding Hour, even while regenerating', () => {
     const v: VeilState = { veil: 1, lastBurnAt: 0, immuneUntil: 0 };
     stepVeil(v, 0, 1, 10_000, VEIL_REGEN_PER_SECOND, BINDING_HOUR_VEIL_CAP);
     expect(v.veil).toBe(BINDING_HOUR_VEIL_CAP);

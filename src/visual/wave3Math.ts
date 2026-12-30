@@ -315,6 +315,12 @@ export function pounceArc<T extends { x: number; y: number; z: number }>(pounce:
 // ---------------------------------------------------------------------------------------------
 // Weapons (viewmodel animation curves)
 
+/** Exact step of a critically damped spring toward 0: stable at any frame time (Euler blew up below ~20 fps). */
+export function springStep(value: number, velocity: number, rate: number, dt: number): [value: number, velocity: number] {
+  const drive = velocity + rate * value, decay = Math.exp(-rate * dt);
+  return [(value + drive * dt) * decay, (velocity - rate * drive * dt) * decay];
+}
+
 export interface WeaponFeel {
   /** Backward kick (m) and upward pitch kick (rad) per shot. */
   kickBack: number;
@@ -324,14 +330,16 @@ export interface WeaponFeel {
   /** Muzzle flash sprite size and light peak. */
   flashSize: number;
   flashLight: number;
-  /** Camera trauma per local shot. */
+  /** Camera trauma per local shot (shake grows with its square, so this alone is barely felt). */
   trauma: number;
+  /** Peak upward camera kick (rad) of one shot. Display only: aim is unchanged and it settles back. */
+  climb: number;
 }
 
 export const WEAPON_FEEL: Record<WeaponKind, WeaponFeel> = {
-  rifle: { kickBack: 0.035, kickPitch: 0.035, recover: 18, flashSize: 0.55, flashLight: 22, trauma: 0.035 },
-  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.95, flashLight: 40, trauma: 0.16 },
-  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.45, flashLight: 18, trauma: 0.06 },
+  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.55, flashLight: 22, trauma: 0.05, climb: 0.005 },
+  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.95, flashLight: 40, trauma: 0.28, climb: 0.034 },
+  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.45, flashLight: 18, trauma: 0.08, climb: 0.012 },
 };
 
 /** Reload animation phase 0..1 from the server's reloadUntil, or -1 when not reloading. */

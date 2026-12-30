@@ -7,6 +7,27 @@ export function resolvePrimaryClickAction(role:Role|undefined,carrying:boolean):
   return role==='entity'?'attack':'flare';
 }
 
+export type SpaceAction = 'cling'|'letGo'|'jump';
+
+/**
+ * What Space does. A wall the server would refuse (grip on cooldown, unveiled, hands full) must not
+ * swallow the jump, and a held key must never let go of a wall it only just grabbed.
+ */
+export function resolveSpaceAction(s:{clinging:boolean;clingReady:boolean;wallInReach:boolean;repeat:boolean}):SpaceAction|undefined {
+  if(s.clinging)return s.repeat?undefined:'letGo';
+  if(!s.repeat&&s.clingReady&&s.wallInReach)return 'cling';
+  return 'jump';
+}
+
+/** Browser shortcuts and scrolling the game must not trigger while the mouse is captured. F-keys and Esc stay native. */
+export function shouldBlockBrowserKey(code:string,locked:boolean):boolean {
+  return locked&&code!=='Escape'&&!/^F\d+$/.test(code);
+}
+
+/** Radians of turn per pixel of mouse travel at the default sensitivity (1). */
+export const LOOK_RADIANS_PER_PIXEL=0.0022;
+export const LOOK_SENSITIVITY={min:0.25,max:3,step:0.05,default:1} as const;
+
 export function canHostStartRound(phase:RoomPhase,hostId:string,localId:string) {
   return phase==='lobby'&&hostId===localId;
 }

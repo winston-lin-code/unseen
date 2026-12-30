@@ -20,6 +20,7 @@ import { PostFX } from './visual/postfx';
 import { PropVisuals } from './visual/props';
 import { FrameTimeMonitor, lowerQuality, QUALITY_PROFILES, type QualityLevel, qualityPixelRatio } from './visual/quality';
 import { TextureLibrary } from './visual/textures';
+import { installToneMapping } from './visual/toneMap';
 
 export type { QualityLevel } from './visual/quality';
 export type VisualEffectKind = EffectKind;
@@ -65,7 +66,13 @@ const STANDING_EYE = 1.65;
 const CROUCHED_EYE = 1.05;
 /** Real point lights given to map practicals; the rest are emissive fixtures + halos only. */
 const MAP_POINT_LIGHTS = 5;
-const FLASHLIGHT_INTENSITY = 34;
+/**
+ * Lower decay than physical light: 1.6x wider rooms need the beam to carry (over 2x brighter at 15 m)
+ * without blowing out the wall in front of your nose.
+ */
+const FLASHLIGHT_INTENSITY = 38;
+const FLASHLIGHT_DECAY = 1;
+const FLASHLIGHT_RANGE = 42;
 const FLASHLIGHT_ANGLE = 0.46;
 /** Focus beam: narrower, brighter, hotter (burns the Unseen's veil). */
 const FOCUS_ANGLE = 0.2;
@@ -104,7 +111,7 @@ export class FacilityWorld {
   playerMeshes = new Map<string, THREE.Group>();
   propMeshes = new Map<string, THREE.Object3D>();
   noiseMeshes = new Map<string, THREE.Mesh>();
-  flashlight = new THREE.SpotLight(0xdfe8ff, FLASHLIGHT_INTENSITY, 32, FLASHLIGHT_ANGLE, 0.5, 1.25);
+  flashlight = new THREE.SpotLight(0xdfe8ff, FLASHLIGHT_INTENSITY, FLASHLIGHT_RANGE, FLASHLIGHT_ANGLE, 0.5, FLASHLIGHT_DECAY);
   /** Real point lights of the current map (flicker is driven internally). */
   flickerLights: THREE.PointLight[] = [];
   clock = new THREE.Clock();
@@ -213,7 +220,8 @@ export class FacilityWorld {
 
   constructor(container: HTMLElement) {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    installToneMapping();
+    this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.transmissionResolutionScale = 0.5;
     this.renderer.shadowMap.enabled = false;
     container.appendChild(this.renderer.domElement);
@@ -226,7 +234,7 @@ export class FacilityWorld {
 
     this.flashlight.map = this.textures.flashlightCookie();
     this.flashlight.shadow.camera.near = 0.1;
-    this.flashlight.shadow.camera.far = 24;
+    this.flashlight.shadow.camera.far = FLASHLIGHT_RANGE;
     this.flashlight.shadow.bias = -0.0004;
     this.flashlight.shadow.normalBias = 0.03;
     this.scene.add(this.flashlight);
@@ -1034,7 +1042,7 @@ export class FacilityWorld {
     const focusing = this.flashlightOn && local?.role === 'human' && !veilOf(local).lantern && (this.focusOverride || !!veilOf(local).focusing);
     this.focus += ((focusing ? 1 : 0) - this.focus) * Math.min(1, dt * 14);
     this.flashlight.angle = FLASHLIGHT_ANGLE + (FOCUS_ANGLE - FLASHLIGHT_ANGLE) * this.focus;
-    this.flashlight.distance = 32 + this.focus * 8;
+    this.flashlight.distance = FLASHLIGHT_RANGE + this.focus * 8;
     this.flashlight.color.copy(this.flashColor).lerp(this.focusColor, this.focus);
     const serverNow = Date.now() + this.serverTimeOffset;
     const blackout = blackoutStrengthAt(this.worldBlackouts, this.camera.position.x, this.camera.position.z, serverNow);

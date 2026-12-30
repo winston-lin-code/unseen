@@ -9,7 +9,7 @@
  *         (blackout pressure drop) → master (user volume, perceptual curve)
  *         → DynamicsCompressor peak limiter → destination.
  *
- * Gain staging: individual voices peak at ≤0.26 and rarely sum above ~0.8;
+ * Gain staging: individual voices peak at ≤0.26 (gunfire ≤0.48) and rarely sum above ~0.8;
  * the master at the default volume is ≈0.38 (≈ −8 dBFS for the loudest
  * stingers), so typical footsteps land around −30 dBFS and stingers around
  * −10 dBFS. The limiter (−8 dB threshold, 16:1) only catches stacked peaks.
@@ -163,7 +163,9 @@ export const VOLUME_CURVE = 2;
 export const DEFAULT_VOLUME = 0.65;
 const CUE_CAP = 0.48;
 const MAX_CUE_SECONDS = 4;
-const MAX_SPATIAL_DISTANCE = 30;
+/** Silence distance (m) and half-loudness scale, sized for the 96x70 m spread maps. */
+const MAX_SPATIAL_DISTANCE = 38;
+const SPATIAL_REFERENCE = 8.5;
 const MAX_VOICES = 72;
 const NOISE_BUFFER_SECONDS = 2;
 
@@ -171,6 +173,8 @@ const NOISE_BUFFER_SECONDS = 2;
 export const AUDIO_TUNING = {
   ambienceLevel: 0.9,
   ambienceFadeSeconds: 3.5,
+  /** Bed level per map, matched by measured loudness (the manor drone was 8 dB over the facility). */
+  ambienceBed: { 'research-facility': 0.12, 'hollow-lane': 0.085, 'ashgrove-manor': 0.07 } as Record<MapId, number>,
   tensionMax: 0.11,
   heartbeatMin: 0.06,
   heartbeatGain: 0.3,
@@ -180,7 +184,9 @@ export const AUDIO_TUNING = {
   /** Seconds between random ambient events. */
   ambientEventMin: 7,
   ambientEventMax: 18,
-  footstepGain: 1,
+  footstepGain: 1.4,
+  /** Extra gain for other players' steps: the cue you hunt (or flee) by must sit above the bed. */
+  remoteFootstepGain: 1.6,
   /** Steps in one footstep trail (shared by real 'footsteps' noise and entity decoys). */
   footstepTrailSteps: 4,
   /** Seconds between trail steps (human walking cadence). */
@@ -233,7 +239,9 @@ export const AUDIO_TUNING = {
   shotVoiceReserve: 18,
   /** Beyond this distance (m) a shot is a muffled, map-wide distant report with a long tail. */
   shotDistantFrom: 30,
-  shotDistantFloor: 0.14,
+  /** Gunfire carries much further than other sounds: half loudness at about `shotReference` m, never silent. */
+  shotReference: 14,
+  shotDistantFloor: 0.07,
   /** Omen: Hush ducks the ambience bed by this fraction; Cold Wind gust layer gain. */
   hushDuck: 0.7,
   windGain: 0.07,
@@ -302,7 +310,7 @@ function clampNumber(value: number, min: number, max: number): number {
 /**
  * Calculate bounded left/right pan, distance attenuation and a muffling
  * low-pass for a world-space source relative to a listener whose yaw follows
- * the game's camera convention (yaw 0 faces world -Z). Sources beyond 30 world
+ * the game's camera convention (yaw 0 faces world -Z). Sources beyond 38 world
  * units are silent.
  */
 export function calculateSpatialAudioMix(source: AudioPosition, listener: AudioListenerPose): SpatialAudioMix {
@@ -325,7 +333,7 @@ export function calculateSpatialAudioMix(source: AudioPosition, listener: AudioL
   const behind = clampNumber(-(dx * forwardX + dz * forwardZ) / distance, 0, 1);
   const near = Math.max(0, distance - 2);
   // Inverse-power rolloff tapered to exactly zero at the cut-off distance.
-  const rolloff = 1 / (1 + Math.pow(near / 7, 1.4));
+  const rolloff = 1 / (1 + Math.pow(near / SPATIAL_REFERENCE, 1.4));
   const taper = 1 - near / (MAX_SPATIAL_DISTANCE - 2);
   const attenuation = clampNumber(rolloff * taper, 0, 1);
   const lowpass = clampNumber(16000 - 9000 * behind - 9000 * (distance / MAX_SPATIAL_DISTANCE), 900, 18000);
@@ -948,7 +956,7 @@ export class GameAudio {
     if (options.position && !spatial) return;
     if (spatial?.attenuation === 0) return;
     const level = clampNumber((options.gain ?? 1) * AUDIO_TUNING.footstepGain, 0, 1.5)
-      * (options.crouch ? 0.45 : options.sprint ? 1.05 : 0.75) * (1 - this.hushLevel);
+      * (options.crouch ? 0.45 : options.sprint ? 1.05 : 0.75) * (options.position ? AUDIO_TUNING.remoteFootstepGain : 1) * (1 - this.hushLevel);
     if (level < 0.01) return;
     const d = clampNumber(Number.isFinite(options.delay) ? options.delay! : 0, 0, 2.9);
     if (role === 'entity') {
@@ -1316,11 +1324,8 @@ export class GameAudio {
     if (position) {
       if (!pose || ![position.x, position.y, position.z].every(Number.isFinite)) return;
       const d = Math.hypot(position.x - pose.position.x, position.y - pose.position.y, position.z - pose.position.z);
-      if (d > AUDIO_TUNING.shotDistantFrom) {
-        distant = true;
-        spatial = this.mapWideMix(position, pose, AUDIO_TUNING.shotDistantFloor, 0.9);
-        if (spatial) spatial.lowpass = 650;
-      } else spatial = calculateSpatialAudioMix(position, pose);
+      distant = d > AUDIO_TUNING.shotDistantFrom;
+      spatial = this.shotMix(position, pose, d);
       if (!spatial || spatial.attenuation === 0) return;
     }
     this.shotTimes[this.shotCursor] = now;
@@ -1329,33 +1334,46 @@ export class GameAudio {
     const v = this.vary(0.05);
     const tail = now - this.lastShotTailAt > (kind === 'rifle' ? 0.2 : 0.05);
     if (distant) {
-      this.playTone({ frequency: 58 * v, duration: 0.35, gain: kind === 'shotgun' ? 0.24 : 0.18, attack: 0.004, endFrequency: 36, spatial });
-      if (tail && !lite) {
+      // A thud with a mid-range crack in it: 58 Hz alone vanished on laptop speakers.
+      this.playNoise({ duration: 0.16, gain: kind === 'shotgun' ? 0.46 : 0.36, center: 620 * v, q: 0.6, attack: 0.003, spatial });
+      if (lite) return;
+      this.playTone({ frequency: 58 * v, duration: 0.35, gain: kind === 'shotgun' ? 0.44 : 0.32, attack: 0.004, endFrequency: 36, spatial });
+      if (tail) {
         this.lastShotTailAt = now;
-        this.playNoise({ duration: kind === 'shotgun' ? 1.8 : 1.3, gain: 0.07, center: 320, sweepTo: 160, filterType: 'lowpass', q: 0.6, attack: 0.03, delay: 0.05, spatial });
+        this.playNoise({ duration: kind === 'shotgun' ? 1.8 : 1.3, gain: 0.16, center: 320, sweepTo: 160, filterType: 'lowpass', q: 0.6, attack: 0.03, delay: 0.05, spatial });
       }
       return;
     }
     if (kind === 'shotgun') {
-      this.playNoise({ duration: 0.1, gain: 0.26, center: 1700 * v, q: 0.5, attack: 0.002, spatial });
+      this.playNoise({ duration: 0.1, gain: 0.46, center: 1700 * v, q: 0.5, attack: 0.002, spatial });
       if (lite) return;
-      this.playTone({ frequency: 56 * v, duration: 0.34, gain: 0.3, attack: 0.003, endFrequency: 30, spatial });
-      this.playTone({ frequency: 120 * v, duration: 0.18, gain: 0.12, type: 'sawtooth', attack: 0.003, endFrequency: 45, spatial, lowpass: 1100 });
-      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 1.1, gain: 0.06, center: 700, sweepTo: 240, q: 0.6, attack: 0.02, delay: 0.04, spatial }); }
+      this.playTone({ frequency: 56 * v, duration: 0.34, gain: 0.46, attack: 0.003, endFrequency: 30, spatial });
+      this.playTone({ frequency: 120 * v, duration: 0.18, gain: 0.2, type: 'sawtooth', attack: 0.003, endFrequency: 45, spatial, lowpass: 1100 });
+      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 1.1, gain: 0.11, center: 700, sweepTo: 240, q: 0.6, attack: 0.02, delay: 0.04, spatial }); }
       if (local) this.playNoise({ duration: 0.05, gain: 0.05, center: 2600, q: 3, attack: 0.003, delay: 0.42, spatial });
     } else if (kind === 'pistol') {
-      this.playNoise({ duration: 0.05, gain: 0.18, center: 3400 * v, q: 0.8, attack: 0.002, spatial });
+      this.playNoise({ duration: 0.05, gain: 0.36, center: 3400 * v, q: 0.8, attack: 0.002, spatial });
       if (lite) return;
-      this.playTone({ frequency: 95 * v, duration: 0.09, gain: 0.14, attack: 0.003, endFrequency: 50, spatial });
-      this.playTone({ frequency: 240 * v, duration: 0.06, gain: 0.05, type: 'square', attack: 0.002, endFrequency: 110, spatial, lowpass: 2200 });
-      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.4, gain: 0.03, center: 1200, sweepTo: 500, q: 0.7, attack: 0.015, delay: 0.03, spatial }); }
+      this.playTone({ frequency: 95 * v, duration: 0.09, gain: 0.27, attack: 0.003, endFrequency: 50, spatial });
+      this.playTone({ frequency: 240 * v, duration: 0.06, gain: 0.09, type: 'square', attack: 0.002, endFrequency: 110, spatial, lowpass: 2200 });
+      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.4, gain: 0.06, center: 1200, sweepTo: 500, q: 0.7, attack: 0.015, delay: 0.03, spatial }); }
     } else {
-      this.playNoise({ duration: 0.06, gain: 0.2, center: 2600 * v, q: 0.6, attack: 0.002, spatial });
+      this.playNoise({ duration: 0.06, gain: 0.42, center: 2600 * v, q: 0.6, attack: 0.002, spatial });
       if (lite) return;
-      this.playTone({ frequency: 72 * v, duration: 0.13, gain: 0.18, attack: 0.003, endFrequency: 40, spatial });
-      this.playTone({ frequency: 150 * v, duration: 0.08, gain: 0.07, type: 'sawtooth', attack: 0.002, endFrequency: 60, spatial, lowpass: 1500 });
-      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.55, gain: 0.04, center: 900, sweepTo: 380, q: 0.6, attack: 0.02, delay: 0.03, spatial }); }
+      this.playTone({ frequency: 72 * v, duration: 0.13, gain: 0.34, attack: 0.003, endFrequency: 40, spatial });
+      this.playTone({ frequency: 150 * v, duration: 0.08, gain: 0.13, type: 'sawtooth', attack: 0.002, endFrequency: 60, spatial, lowpass: 1500 });
+      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.55, gain: 0.08, center: 900, sweepTo: 380, q: 0.6, attack: 0.02, delay: 0.03, spatial }); }
     }
+  }
+
+  /** Gunshot placement: ordinary panning, but one continuous falloff that reaches across the map. */
+  private shotMix(position: AudioPosition, pose: AudioListenerPose, distance: number): SpatialAudioMix | undefined {
+    const mix = this.mapWideMix(position, pose, 0, 1);
+    if (!mix) return undefined;
+    const carry = 1 / (1 + Math.pow(Math.max(0, distance - 3) / AUDIO_TUNING.shotReference, 1.3));
+    mix.attenuation = Math.max(AUDIO_TUNING.shotDistantFloor, carry);
+    mix.lowpass = clampNumber(Math.min(mix.lowpass ?? 18000, 17000 * Math.exp(-distance / 16)), 700, 18000);
+    return mix;
   }
 
   /** Number of shots started in the current rapid-fire window (diagnostics/tests). */
@@ -1408,9 +1426,9 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playTone({ frequency: 920 * this.vary(0.06), duration: 0.5, gain: 0.1, type: 'sawtooth', attack: 0.015, endFrequency: 300, spatial, lowpass: 3200 });
-    this.playTone({ frequency: 980, duration: 0.42, gain: 0.06, type: 'sawtooth', attack: 0.02, endFrequency: 340, spatial, lowpass: 2600 });
-    this.playNoise({ duration: 0.45, gain: 0.08, center: 3200, sweepTo: 900, q: 1.6, attack: 0.01, spatial });
+    this.playTone({ frequency: 920 * this.vary(0.06), duration: 0.5, gain: 0.18, type: 'sawtooth', attack: 0.015, endFrequency: 300, spatial, lowpass: 3200 });
+    this.playTone({ frequency: 980, duration: 0.42, gain: 0.11, type: 'sawtooth', attack: 0.02, endFrequency: 340, spatial, lowpass: 2600 });
+    this.playNoise({ duration: 0.45, gain: 0.14, center: 3200, sweepTo: 900, q: 1.6, attack: 0.01, spatial });
   }
 
   /** Pounce landing (and the knockdown it causes): a heavy body thud. */
@@ -1438,9 +1456,9 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playNoise({ duration: 0.02, gain: 0.09, center: 5200, q: 2, attack: 0.001, spatial });
-    this.playNoise({ duration: 0.03, gain: 0.07, center: 3000, q: 2, attack: 0.001, delay: 0.06, spatial });
-    this.playNoise({ duration: 0.06, gain: 0.08, center: 1400, q: 0.7, attack: 0.002, delay: 0.01, spatial });
+    this.playNoise({ duration: 0.02, gain: 0.17, center: 5200, q: 2, attack: 0.001, spatial });
+    this.playNoise({ duration: 0.03, gain: 0.13, center: 3000, q: 2, attack: 0.001, delay: 0.06, spatial });
+    this.playNoise({ duration: 0.06, gain: 0.18, center: 1400, q: 0.7, attack: 0.002, delay: 0.01, spatial });
     this.playTone({ frequency: 1700, duration: 1.3, gain: 0.022, attack: 0.25, endFrequency: 5400, delay: 0.15, spatial });
   }
 
@@ -1532,7 +1550,8 @@ export class GameAudio {
     const l = kind && Number.isFinite(level) ? clampNumber(level, 0, 1) : 0;
     this.omenKind = l > 0 ? kind : undefined;
     const hush = this.omenKind === 'hush' ? l : 0;
-    if (Math.abs(hush - this.hushLevel) >= 0.02 || (hush === 0 && this.hushLevel !== 0)) {
+    // The ends must land exactly: a hush stuck at 0.98 would leave sprint steps faintly audible.
+    if (Math.abs(hush - this.hushLevel) >= 0.02 || ((hush === 0 || hush === 1) && this.hushLevel !== hush)) {
       this.hushLevel = hush;
       this.applyAmbienceLevel(0.4);
     }
@@ -2076,7 +2095,7 @@ export class GameAudio {
       this.nextAmbientEventAt = 0;
       const now = context.currentTime;
       output.gain.setValueAtTime(0, now);
-      output.gain.linearRampToValueAtTime(0.12, now + AUDIO_TUNING.ambienceFadeSeconds);
+      output.gain.linearRampToValueAtTime(AUDIO_TUNING.ambienceBed[ambientGraph.mapId], now + AUDIO_TUNING.ambienceFadeSeconds);
       tension.gain.setValueAtTime(this.tensionLevel * this.tensionLevel * AUDIO_TUNING.tensionMax, now);
       for (const source of ambientGraph.sources) source.start(now);
     } catch {

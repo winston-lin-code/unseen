@@ -11,7 +11,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GrayboxMap, MapBox, MapFloor, MapLabel } from '../../shared/maps/types';
-import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
+import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
 import { addFacilityDecor, facilityDressingBoxes, facilityDressingLabels, facilityDressingLights } from './facilityDressing';
 import type { SurfaceKind, TextureLibrary } from './textures';
 
@@ -174,11 +174,11 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   const ceiling = mood.indoor ? ceilingHeight(map) : undefined;
   const lids = mood.indoor ? ceilingPlanes(map) : [];
 
-  const boxes: MapBox[] = [...map.geometry];
+  const boxes: MapBox[] = [...map.geometry, ...doorHeaders(map)];
   const labels: MapLabel[] = [...map.labels];
   let planned = planMapLights(map, theme, mood);
   if (theme === 'facility' && map.id === 'research-facility') {
-    boxes.push(...facilityDressingBoxes(map));
+    boxes.push(...facilityDressingBoxes(map, ceiling));
     labels.push(...facilityDressingLabels(map));
     planned = [...facilityDressingLights(map, ceiling ?? 4, mood.practicalScale), ...planned];
     addFacilityDecor(group, map);
@@ -245,7 +245,8 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     const material = new THREE.MeshStandardMaterial({
       color: lit ? 0xffffff : 0x55616a, vertexColors: !lit, map: textures.surface('glass', theme),
       roughness: 0.08, metalness: lit ? 0 : 0.4, transparent: true, opacity: lit ? 0.92 : 0.8, depthWrite: false,
-      emissive: lit ? (theme === 'facility' ? 0x6fb8b0 : 0xffa95e) : 0x000000, emissiveIntensity: lit ? 0.75 : 0,
+      // Dark panes hold a little night sky: the manor's glasshouse was a black void without it.
+      emissive: lit ? (theme === 'facility' ? 0x6fb8b0 : 0xffa95e) : 0x24364a, emissiveIntensity: lit ? 0.75 : theme === 'manor' ? 0.55 : 0.2,
     });
     const mesh = new THREE.Mesh(merged, material);
     mesh.name = lit ? 'glass:lit' : 'glass:dark';

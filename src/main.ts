@@ -5,24 +5,25 @@ import { VoiceClient } from './voice/VoiceClient';
 import { renderVoiceControls } from './voice/ui';
 import { mimicTargetFromAim } from '../shared/voiceProtocol';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
-import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction } from './clientInput';
+import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, resolveSpaceAction, shouldBlockBrowserKey } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
 import type { Mode } from '../shared/protocol';
-import { CLING_REACH, type WeaponKind } from '../shared/wave3';
-import { nearestWallFace } from '../shared/maps/mapRules';
+import { type WeaponKind } from '../shared/wave3';
+import { clingFace } from '../shared/wave3Rules';
 import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
-import { photoCaption } from './ui/hudState';
+import { clingReady, entityStateText, isFeedWorthy, photoCaption, resolveKeycaps, secondsText, type InteractionPrompt } from './ui/hudState';
+import { PING_COOLDOWN_MS, MAX_FLARES } from '../shared/features';
 import { showReel } from './reel';
 import { INTERPOLATION_TUNING } from './feel/interpolation';
 import { buildWebSocketUrl } from '../shared/network';
 import { getMap } from '../shared/maps/registry';
 import { escapeHtml, getDownMessage, getObjectiveShortText, getObjectiveText, renderContainmentMarkup, renderLightMarkup, renderHudMarkup, renderInteractionPrompt, renderIntroMarkup, renderRoomLobbyMarkup, renderStatusMarkup, renderWardListMarkup } from './ui/markup';
-import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, loadDisplayName, noteRoundStarted, pulseClass, saveDisplayName, setControlsCollapsed } from './ui/dom';
+import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, isTypingTarget, loadDisplayName, loadNumber, noteRoundStarted, pulseClass, saveDisplayName, saveNumber, setControlsCollapsed } from './ui/dom';
 import { hasLantern, bearingArrow, directionToPoint, isEcho, resolveLightView, resolvePhaseBanner, activeWardChannels, batteryLevel, channelLabel, channelProgress, cooldownFraction, type CooldownTrack, findReviver, formatCooldown, hungerState, isRevivable, MIN_VISIBLE_COOLDOWN_MS, resolveContainment, resolveInteractionPrompt, resolveMotionToast, resolveVeilView, trackCooldown, wardDisplayState, type MotionToast } from './ui/hudState';
 
 const app=document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Vol</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="0.65" aria-label="Volume"></div>`;
+app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"></div>`;
 
 const gameEl=document.querySelector<HTMLDivElement>('#game')!;
 const lobbyEl=document.querySelector<HTMLDivElement>('#lobby')!;
@@ -44,6 +45,7 @@ let localId='';
 let snapshot:RoomSnapshot|undefined;
 let serverTimeOffset=0;
 let yaw=0,pitch=0;
+let lookSensitivity=loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max);
 let focusHeld=false;
 let facingKey='';
 let joined=false;
@@ -143,7 +145,7 @@ function connect(name:string,action:'create'|'join',code='') {
 function showConnectionFailure(message:string) {
   connectionFailed=true;joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;
   if(snapshot?.roomCode&&!lastJoinCode)lastJoinCode=snapshot.roomCode;
-  socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();keys.clear();
+  socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();releaseInputs();
   if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
   hudEl.classList.add('hidden');document.querySelector<HTMLElement>('#volume')?.classList.add('hidden');
   lobbyEl.classList.remove('hidden');
@@ -162,7 +164,7 @@ function leaveCurrentRoom() {
   lastJoinCode='';
   if(location.search.includes('room='))history.replaceState(null,'',`${location.pathname}${removeRoomParam(location.search)}${location.hash}`);
   performRoomLeave({
-    clearInput:()=>{keys.clear();jumpQueued=false;},
+    clearInput:releaseInputs,
     stopAmbience:()=>{audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;},
     releasePointerLock:()=>{if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();},
     closeConnection:()=>{
@@ -185,7 +187,13 @@ function handleServerMessage(msg:ServerMessage) {
     if(me&&key!==facingKey){if(msg.snapshot.phase==='playing'&&me.alive&&!facingKey.startsWith(`playing:true:${me.role}:${msg.snapshot.mapId}`)){yaw=me.rotation;pitch=0;}facingKey=key;}
     previousCarriers=new Map(msg.snapshot.props.map(prop=>[prop.id,prop.carrierId]));
     hasPreviousSnapshot=true;
+    const wasPlaying=snapshot?.phase==='playing',wasAlive=!!localPlayer()?.alive;
     snapshot=msg.snapshot;
+    // Death and round end drop every held input: no phantom sprint, beam or trigger afterwards.
+    if((wasPlaying&&snapshot.phase!=='playing')||(wasAlive&&!me?.alive))releaseInputs();
+    // Whoever just clicked in the lobby (the host on Start) goes straight in; everyone else gets "Click to play".
+    if(!wasPlaying&&snapshot.phase==='playing'&&navigator.userActivation?.isActive&&!isTypingTarget(document.activeElement))lockPointer();
+    if(wasPlaying&&snapshot.phase!=='playing'&&document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
     if(joined) renderLobbyState();
   }
   if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,true);audio.ui();}
@@ -199,6 +207,8 @@ function handleServerMessage(msg:ServerMessage) {
     reelView=showReel(document.body,msg.reel,{localId,mode:snapshot?.mode,onClose:()=>{reelView=undefined;}});
   }
   if(msg.type==='event'){
+    if(msg.kind==='roundStart')fedOn.clear();
+    if(msg.kind==='feed'&&msg.targetId)fedOn.add(msg.targetId);
     if(msg.text)addEvent(msg.text,false,msg);
     feel.onEvent(msg);
     wave3.onEvent(msg,localId);
@@ -226,6 +236,12 @@ const seenWardChannels=new Set<string>();
 let motionToastTimer:ReturnType<typeof setTimeout>|undefined;
 let lastEntityVeil:number|undefined;
 let pingTarget:{x:number;z:number;until:number}|undefined;
+/** Purge soldiers the Unseen has fed on: out for the round, so nobody is offered a revive. */
+const fedOn=new Set<string>();
+let currentPrompt:InteractionPrompt={kind:'none'};
+let phaseShownAt=0;
+const PHASE_BANNER_FULL_MS=6000;
+const ROLE_BANNER_MS=7000;
 
 function renderLobbyState() {
   if(!snapshot)return;
@@ -280,12 +296,15 @@ function resetEndRoundButton(){
   if(button){button.classList.remove('armed');button.textContent='End round → lobby';}
 }
 
+/** The card waits until the player is actually in (mouse captured); before that the play card says the same. */
+let roleBannerDue=false;
 function showRoleBanner(){
   const banner=hudEl.querySelector<HTMLElement>('#roleBanner');
-  if(!banner)return;
+  roleBannerDue=document.pointerLockElement!==world.renderer.domElement;
+  if(!banner||roleBannerDue)return;
   banner.classList.remove('hidden');pulseClass(banner,'show');
   if(roleBannerTimer)clearTimeout(roleBannerTimer);
-  roleBannerTimer=setTimeout(()=>banner.classList.add('hidden'),4800);
+  roleBannerTimer=setTimeout(()=>banner.classList.add('hidden'),ROLE_BANNER_MS);
 }
 
 function ensureHud(local?:PlayerState){
@@ -340,21 +359,18 @@ function ensureHud(local?:PlayerState){
   const label=document.querySelector<HTMLElement>('#healthLabel');
   const value=document.querySelector<HTMLElement>('#healthValue');
   const fill=document.querySelector<HTMLElement>('#healthFill');
-  const exposed=(local.exposedUntil??0)>now;
-  const labelText=entity
-    ?`Signal · ${revealed?'Manifest':marked?'Flared':exposed?'Exposed':'Distorted'}`
-    :`Vitals · ${healthState==='down'?'Incapacitated':healthState==='critical'?'Critical':healthState==='hurt'?'Wounded':'Stable'}`;
+  const labelText=entity?entityStateText(local,now):healthState==='critical'?'Health · critical':'Health';
   if(label&&label.textContent!==labelText)label.textContent=labelText;
   const valueText=entity?'':`${Math.max(0,Math.round(local.health))} / ${maxHealth}`;
   if(value&&value.textContent!==valueText)value.textContent=valueText;
-  const fillWidth=`${entity?100:Math.max(0,Math.min(100,local.health/maxHealth*100))}%`;
+  const fillWidth=`${Math.max(0,Math.min(100,local.health/maxHealth*100))}%`;
   if(fill&&fill.style.width!==fillWidth)fill.style.width=fillWidth;
   if(!entity&&hudLastHealth!==undefined&&local.health<hudLastHealth)pulseClass(hudEl.querySelector<HTMLElement>('#damageFlash'),'hit');
   hudLastHealth=local.health;
   const down=hudEl.querySelector<HTMLElement>('#downOverlay');
   if(down){
     const reviver=local.alive?undefined:findReviver(snapshot.players,local.id);
-    const downText=local.alive||echo?'':getDownMessage(snapshot.mode,snapshot.settings.respawn,{revivable:isRevivable(local,snapshot),reviverName:reviver?.name});
+    const downText=local.alive||echo?'':getDownMessage(snapshot.mode,snapshot.settings.respawn,{revivable:isRevivable(local,snapshot)&&!fedOn.has(localId),reviverName:reviver?.name});
     const downKey=`${downText}|${reviver?'r':''}`;
     if(down.dataset.text!==downKey){
       down.dataset.text=downKey;
@@ -367,8 +383,8 @@ function ensureHud(local?:PlayerState){
   const echoBar=hudEl.querySelector<HTMLElement>('#echoBar');
   if(echoBar){
     const readyAt=(local.cooldowns as Record<string,number>|undefined)?.ping;
-    const wait=readyAt&&readyAt>now?` · ready in ${Math.ceil((readyAt-now)/1000)} s`:'';
-    const text=echo?`You are an Echo — Q ping the Unseen (20 s)${wait} · wait for a revive`:'';
+    const wait=readyAt&&readyAt>now?`next ping in ${Math.ceil((readyAt-now)/1000)} s`:`Q shows the living where the Unseen is (every ${secondsText(PING_COOLDOWN_MS)})`;
+    const text=echo?`You are an Echo · ${wait} · a friend can revive you`:'';
     if(echoBar.textContent!==text){echoBar.textContent=text;echoBar.classList.toggle('hidden',!text);}
   }
   updateGameInfo(local);
@@ -382,7 +398,7 @@ function updateGameInfo(local:PlayerState) {
   if(timer){
     if(hasTimer){
       const remaining=Math.max(0,snapshot.roundEndsAt-now);
-      const timerText=`TIME ${formatRoundTimer(remaining)}`;
+      const timerText=formatRoundTimer(remaining);
       if(timer.textContent!==timerText)timer.textContent=timerText;
       timer.classList.toggle('urgent',remaining<=60000);
     }
@@ -421,30 +437,31 @@ function updateGameInfo(local:PlayerState) {
 
   const chips:Array<[string,string]>=[];
   if(local.role==='entity'){
-    if(local.markedUntil>now)chips.push(['danger','Flared · humans can see you']);
-    if(local.revealUntil>now)chips.push(['warn','Manifested · you are slowed']);
-    if((local.exposedUntil??0)>now)chips.push(['danger','Exposed · a flashlight is on you']);
-    if(local.markedUntil<=now&&local.revealUntil<=now&&(local.exposedUntil??0)<=now)chips.push(['calm','Distorted · nearly invisible']);
+    // Its own visibility is the line above the hunger bar (entityStateText); chips are for the map.
     const lighting=activeWardChannels(snapshot,'human');
     for(const channel of lighting)if(!seenWardChannels.has(channel.key)){seenWardChannels.add(channel.key);addEvent(`Ward being lit at ${channel.label}!`,true);}
     if(seenWardChannels.size>lighting.length*2+8)for(const key of [...seenWardChannels])if(!lighting.some(c=>c.key===key))seenWardChannels.delete(key);
     if(lighting.length)chips.push(['danger',`Ward being lit: ${[...new Set(lighting.map(c=>c.label))].join(', ')}`]);
   }else if(entityPlayer){
     if(entityPlayer.markedUntil>now)chips.push(['good','The Unseen is marked']);
-    if(entityPlayer.revealUntil>now)chips.push(['warn','The Unseen is manifesting']);
-    if((entityPlayer.exposedUntil??0)>now)chips.push(['good','The Unseen is exposed in your light']);
+    if(entityPlayer.revealUntil>now)chips.push(['warn','The Unseen shows itself']);
+    if((entityPlayer.exposedUntil??0)>now)chips.push(['good','The Unseen is caught in the light']);
   }
-  if(local.role==='human'&&local.alive&&hasLantern(local))chips.push(['warn','Carrying the flame · place it at a dark ward (E)']);
+  if(local.role==='human'&&local.alive&&hasLantern(local))chips.push(['warn','You carry the flame: take it to a dark ward']);
   if(local.role==='human'){
     const snuffing=activeWardChannels(snapshot,'entity');
     for(const channel of snuffing)if(!seenWardChannels.has(channel.key)){seenWardChannels.add(channel.key);addEvent(`Ward being snuffed at ${channel.label}!`,true);}
     if(snuffing.length)chips.push(['danger',`Snuffing: ${[...new Set(snuffing.map(c=>c.label))].join(', ')}`]);
   }
-  if(local.role==='human'&&local.alive&&snapshot.blackouts?.some(b=>b.until>now&&Math.hypot(b.position.x-local.position.x,b.position.z-local.position.z)<b.radius))chips.push(['danger','Blackout · lights are dead here']);
+  if(local.role==='human'&&local.alive&&snapshot.blackouts?.some(b=>b.until>now&&Math.hypot(b.position.x-local.position.x,b.position.z-local.position.z)<b.radius))chips.push(['danger','Blackout: lights are dead here']);
   if(snapshot.mode==='hunt'){
     const humans=snapshot.players.filter(p=>p.role==='human');
     if(humans.length)chips.push(['calm',`${humans.filter(p=>p.alive).length}/${humans.length} humans standing`]);
   }
+  // Two at most, worst first: a stack of chips reads as noise.
+  const tones=['danger','warn','good','calm'];
+  chips.sort((a,b)=>tones.indexOf(a[0])-tones.indexOf(b[0]));
+  if(chips.length>2)chips.length=2;
   const chipBox=hudEl.querySelector<HTMLElement>('#statusChips');
   const chipKey=chips.map(c=>c.join('|')).join('/');
   if(chipBox&&chipBox.dataset.key!==chipKey){
@@ -457,6 +474,23 @@ function updateGameInfo(local:PlayerState) {
   updateChannelBar(local,now);
   updateGear(local);
   updateAbilityCooldowns(local,now);
+  updateKeycaps(local,now);
+}
+
+function wallInReach(me:PlayerState){return !!snapshot&&!!clingFace(getMap(snapshot.mapId),me.position.x,me.position.z);}
+
+/** Labels and dims the keycaps by what each key would do right now. */
+function updateKeycaps(local:PlayerState,now:number){
+  if(!snapshot)return;
+  currentPrompt=resolvePrompt(local,snapshot);
+  const caps=resolveKeycaps(local,snapshot.mode,currentPrompt,now,local.role==='entity'&&wallInReach(local));
+  hudEl.querySelectorAll<HTMLElement>('.ability[data-slot]').forEach(el=>{
+    const cap=caps[el.dataset.slot as keyof typeof caps];
+    if(!cap)return;
+    const small=el.querySelector('small');
+    if(small&&small.textContent!==cap.label)small.textContent=cap.label;
+    if(el.classList.contains('standby')===cap.usable)el.classList.toggle('standby',!cap.usable);
+  });
 }
 
 function updateWardList(){
@@ -474,7 +508,8 @@ function updateWardList(){
 }
 
 function updateVeil(local:PlayerState,entityPlayer:PlayerState|undefined,now:number){
-  const view=snapshot?.mode==='hunt'||local.role==='entity'?resolveVeilView(entityPlayer,local.role,now,lastEntityVeil):undefined;
+  // Purge has no veil: its health bar is the whole story.
+  const view=snapshot?.mode==='hunt'||(local.role==='entity'&&snapshot?.mode!=='purge')?resolveVeilView(entityPlayer,local.role,now,lastEntityVeil):undefined;
   lastEntityVeil=view&&!view.unveiled?view.fraction:undefined;
   const meter=hudEl.querySelector<HTMLElement>('#veilMeter');
   if(meter){
@@ -492,7 +527,7 @@ function updateVeil(local:PlayerState,entityPlayer:PlayerState|undefined,now:num
   }
   const alert=hudEl.querySelector<HTMLElement>('#unveilAlert');
   if(alert){
-    const text=!view?.unveiled?'':local.role==='entity'?'UNVEILED — you are visible and slowed. Get away!':'UNVEILED — BIND IT! (E)';
+    const text=!view?.unveiled?'':local.role==='entity'?'UNVEILED: you are visible and slowed. Get away!':'UNVEILED: GET CLOSE AND BIND IT (E)';
     if(alert.dataset.text!==text){
       alert.dataset.text=text;
       alert.textContent=text;
@@ -508,11 +543,14 @@ function updatePhaseBanner(local:PlayerState,now:number){
   const el=hudEl.querySelector<HTMLElement>('#phaseBanner');
   if(!el)return;
   const banner=snapshot.mode==='hunt'?resolvePhaseBanner(snapshot,local.role,now):undefined;
-  const key=banner?`${banner.kind}|${banner.title}|${banner.detail}`:'';
-  if(el.dataset.key===key)return;
   const kindChanged=(el.dataset.kind??'')!==(banner?.kind??'');
+  if(kindChanged)phaseShownAt=now;
+  // Full size while it is news, then one line for as long as it lasts.
+  const settled=!!banner&&now-phaseShownAt>PHASE_BANNER_FULL_MS;
+  const key=banner?`${banner.kind}|${banner.title}|${banner.detail}|${settled}`:'';
+  if(!kindChanged&&el.dataset.key===key)return;
   el.dataset.key=key;el.dataset.kind=banner?.kind??'';
-  el.className=`phase-banner${banner?` phase-${banner.kind}`:' hidden'}`;
+  el.className=`phase-banner${banner?` phase-${banner.kind}${settled?' settled':''}`:' hidden'}`;
   el.innerHTML=banner?`<div class="phase-title">${escapeHtml(banner.title)}</div><div class="phase-detail">${escapeHtml(banner.detail)}</div>`:'';
   if(banner&&kindChanged)pulseClass(el,'show');
 }
@@ -524,7 +562,7 @@ function updatePingArrow(local:PlayerState){
   if(!active){if(!el.classList.contains('hidden'))el.classList.add('hidden');return;}
   const dir=directionToPoint(local.position,yaw,pingTarget!);
   el.classList.remove('hidden');
-  el.innerHTML=`<span class="ping-glyph" style="transform:rotate(${dir.angle.toFixed(3)}rad)" aria-hidden="true">↑</span><span>Echo ping: the Unseen ${Math.round(dir.distance)} m ${bearingArrow(dir.bearing)}</span>`;
+  el.innerHTML=`<span class="ping-glyph" style="transform:rotate(${dir.angle.toFixed(3)}rad)" aria-hidden="true">↑</span><span>Echo ping: the Unseen, ${Math.round(dir.distance)} m ${bearingArrow(dir.bearing)}</span>`;
 }
 
 function updateChannelBar(local:PlayerState,now:number){
@@ -557,7 +595,7 @@ function updateGear(local:PlayerState){
       const fill=battery.querySelector<HTMLElement>('#batteryFill');
       const width=`${Math.round(value*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
-      const text=level==='empty'?'Dead · recharging':`${Math.round(value*100)}%${on?'':' · off'}`;
+      const text=level==='empty'?'Empty, recharging':`${Math.round(value*100)}%${on?'':', off'}`;
       const valueEl=battery.querySelector<HTMLElement>('#batteryValue');
       if(valueEl&&valueEl.textContent!==text)valueEl.textContent=text;
     }
@@ -571,7 +609,7 @@ function updateGear(local:PlayerState){
     const key=String(count);
     if(has&&pips&&pips.dataset.key!==key){
       pips.dataset.key=key;
-      const slots=Math.max(3,count);
+      const slots=Math.max(MAX_FLARES,count);
       pips.innerHTML=Array.from({length:slots},(_,i)=>`<span class="flare-pip${i<count?' on':''}"></span>`).join('')+`<span class="flare-count">${count}</span>`;
       flareMeter.classList.toggle('empty',count===0);
     }
@@ -586,10 +624,10 @@ function updateGear(local:PlayerState){
       const width=`${Math.round(hunger.fraction*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
       const label=hungerEl.querySelector<HTMLElement>('#hungerLabel');
-      const labelText=hunger.empowered?'EMPOWERED · next slash':'Hunger';
+      const labelText=hunger.empowered?'Next slash hits harder':'Hunger';
       if(label&&label.textContent!==labelText)label.textContent=labelText;
       const valueEl=hungerEl.querySelector<HTMLElement>('#hungerValue');
-      const valueText=`${Math.round(hunger.fraction*100)}%`;
+      const valueText=hunger.empowered?'Full':hunger.fraction<0.01?'Stalk humans to fill':`${Math.round(hunger.fraction*100)}%`;
       if(valueEl&&valueEl.textContent!==valueText)valueEl.textContent=valueText;
     }
   }
@@ -609,12 +647,10 @@ function updateAbilityCooldowns(local:PlayerState,now:number){
     const cd=el.querySelector<HTMLElement>('.cd');
     const text=visible?formatCooldown(track!.readyAt-now):'';
     if(cd&&cd.textContent!==text)cd.textContent=text;
-    let badge='';let empty=false;let activeState=false;let empowered=false;
-    if(ability==='flare'&&typeof local.flares==='number'){badge=`×${Math.max(0,Math.round(local.flares))}`;empty=local.flares<=0;}
+    let empty=false;let activeState=false;let empowered=false;
+    if(ability==='flare'&&typeof local.flares==='number')empty=local.flares<=0;
     if(ability==='flashlight'){activeState=local.flashlightOn??false;empty=typeof local.battery==='number'&&local.battery<=0.02;}
     if(ability==='attack')empowered=!!hunger?.empowered;
-    const badgeEl=el.querySelector<HTMLElement>('.badge');
-    if(badgeEl&&badgeEl.textContent!==badge){badgeEl.textContent=badge;badgeEl.classList.toggle('hidden',!badge);}
     if(el.classList.contains('empty')!==empty)el.classList.toggle('empty',empty);
     if(el.classList.contains('active')!==activeState)el.classList.toggle('active',activeState);
     if(el.classList.contains('empowered')!==empowered)el.classList.toggle('empowered',empowered);
@@ -637,7 +673,7 @@ function appendEventElement(feed:Element,text:string,important:boolean,lifetime:
   if(lifetime<EVENT_LIFETIME_MS)el.style.animationDelay=`-${EVENT_LIFETIME_MS-lifetime}ms`;
   el.appendChild(document.createTextNode(text));
   feed.prepend(el);
-  while(feed.children.length>6)feed.lastElementChild?.remove();
+  while(feed.children.length>4)feed.lastElementChild?.remove();
   setTimeout(()=>el.remove(),lifetime);
 }
 
@@ -652,22 +688,34 @@ function addEvent(text:string,important=false,meta?:EventMeta){
     const toast=resolveMotionToast(meta?.kind,text,meta?.bearing);
     if(toast)showMotionToast(toast);
   }
+  if(!isFeedWorthy(meta?.kind,text))return;
   eventHistory.push({text,important,at:Date.now()});if(eventHistory.length>30)eventHistory.shift();
   const feed=document.querySelector('#eventFeed');if(!feed)return;
   appendEventElement(feed,text,important,EVENT_LIFETIME_MS);
 }
 
+/** Browsers refuse a re-lock for about a second after Esc; "Click to play" stays up, so the next click works. */
+function lockPointer(){void Promise.resolve(world.renderer.domElement.requestPointerLock()).catch(()=>{});}
+
+/** Lets go of everything held: keys, trigger, focus beam, radio, queued jump. */
+function releaseInputs(){
+  keys.clear();jumpQueued=false;fireHeld=false;
+  if(focusHeld){focusHeld=false;world.setFocusBeam(false);}
+  voice.setPushToTalkRadio(false);
+}
+
 addEventListener('keydown',(e)=>{
-  const target=e.target instanceof HTMLElement ? e.target : null;
-  if(target && (target.matches('input, textarea, select') || target.isContentEditable)) {
-    keys.clear();
-    return;
-  }
+  if(isTypingTarget(e.target))return;
+  // Captured mouse: Ctrl (crouch) + a letter, Space, Tab and quick-find must not reach the browser.
+  if(shouldBlockBrowserKey(e.code,document.pointerLockElement===world.renderer.domElement))e.preventDefault();
+  if(snapshot?.phase!=='playing')return;
   keys.add(e.code);
-  if(e.code==='Space'&&!tryCling())jumpQueued=true;
-  if(e.repeat||snapshot?.phase!=='playing')return;
+  if(e.code==='Space')pressSpace(e.repeat);
+  if(e.repeat)return;
   const entity=localRole()==='entity';
   if(localPlayer()?.echo){if(e.code==='KeyQ')useAbility('ping');return;}
+  if(!localPlayer()?.alive)return;
+  if(entity&&localPlayer()?.cling&&(e.code==='KeyC'||e.code==='ControlLeft')){useAbility('cling');return;}
   if(isSoldier()){
     // Purge soldier: Click fires, R reloads, Q swaps; flashlight, use and radio stay as for humans.
     if(e.code==='KeyR'){feel.onLocalWeaponAction('reload');useAbility('reload');}
@@ -688,27 +736,39 @@ addEventListener('keydown',(e)=>{
   if(e.code==='Digit3')useAbility(entity?'disturb':'flashlight');
 });
 addEventListener('keyup',(e)=>{keys.delete(e.code);if(e.code==='KeyV')voice.setPushToTalkRadio(false);});
-addEventListener('blur',()=>{keys.clear();voice.setPushToTalkRadio(false);});
-document.addEventListener('pointerlockchange',()=>{const hint=document.querySelector<HTMLElement>('#pointerHint');if(document.pointerLockElement===world.renderer.domElement){if(hint)hint.textContent='Mouse captured · Esc releases cursor';}else{if(hint)hint.textContent='Click the game to capture mouse · Esc releases cursor';}keys.clear();});
-addEventListener('mousemove',(e)=>{if(document.pointerLockElement===world.renderer.domElement){yaw-=e.movementX*0.0022;pitch=Math.max(-1.45,Math.min(1.45,pitch-e.movementY*0.0022));}});
-world.renderer.domElement.addEventListener('click',()=>{if(joined&&snapshot?.phase==='playing')world.renderer.domElement.requestPointerLock();});
+addEventListener('blur',releaseInputs);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInputs();});
+// Opening chat (or any field) mid-sprint must not leave the player running.
+addEventListener('focusin',(e)=>{if(isTypingTarget(e.target))releaseInputs();});
+document.addEventListener('pointerlockchange',()=>{
+  const locked=document.pointerLockElement===world.renderer.domElement;
+  hudEl.classList.toggle('locked',locked);
+  if(locked&&roleBannerDue)showRoleBanner();
+  // Only on release: keys already held while clicking back in keep working.
+  if(!locked)releaseInputs();
+});
+addEventListener('mousemove',(e)=>{if(document.pointerLockElement===world.renderer.domElement){const turn=LOOK_RADIANS_PER_PIXEL*lookSensitivity;yaw-=e.movementX*turn;pitch=Math.max(-1.45,Math.min(1.45,pitch-e.movementY*turn));}});
+world.renderer.domElement.addEventListener('click',()=>{
+  if(joined&&snapshot?.phase==='playing'&&document.pointerLockElement!==world.renderer.domElement)lockPointer();
+});
+// A click on the game always takes the keyboard back from chat, sliders and buttons.
+world.renderer.domElement.addEventListener('mousedown',()=>{if(document.activeElement instanceof HTMLElement&&document.activeElement!==document.body)document.activeElement.blur();},{capture:true});
 world.renderer.domElement.addEventListener('contextmenu',(e)=>e.preventDefault());
 world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===2&&document.pointerLockElement===world.renderer.domElement&&localRole()==='human'){focusHeld=true;world.setFocusBeam(true);}});
 addEventListener('mouseup',(e:MouseEvent)=>{if(e.button===2&&focusHeld){focusHeld=false;world.setFocusBeam(false);}});
-document.addEventListener('pointerlockchange',()=>{if(document.pointerLockElement!==world.renderer.domElement&&focusHeld){focusHeld=false;world.setFocusBeam(false);}});
-world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&isSoldier()){fireHeld=true;tryFire();}});
+world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&isSoldier()&&!localCarrying()){fireHeld=true;tryFire();}});
 addEventListener('mouseup',(e:MouseEvent)=>{if(e.button===0)fireHeld=false;});
-world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&!isSoldier()){const action=resolvePrimaryClickAction(localRole(),localCarrying());if(action==='throw')send({type:'interact',action:'throw'});else useAbility(action);}});
+world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&localPlayer()?.alive&&(!isSoldier()||localCarrying())){const action=resolvePrimaryClickAction(localRole(),localCarrying());if(action==='throw')send({type:'interact',action:'throw'});else useAbility(action);}});
 
 function localRole(){return snapshot?.players.find(p=>p.id===localId)?.role;}
 function isSoldier(){const me=localPlayer();return snapshot?.mode==='purge'&&me?.role==='human'&&me.alive&&!!me.weapon;}
-/** Unseen: Space at a wall grabs on (or lets go). Only asks when a wall is in reach, so jumping never spams. */
-function tryCling():boolean{
+/** Space: the Unseen grabs a wall in reach (or lets go); otherwise everyone jumps. */
+function pressSpace(repeat:boolean){
   const me=localPlayer();
-  if(!snapshot||snapshot.phase!=='playing'||!me||me.role!=='entity'||!me.alive)return false;
-  if(me.cling){useAbility('cling');return true;}
-  if(!nearestWallFace(getMap(snapshot.mapId),me.position.x,me.position.z,CLING_REACH))return false;
-  useAbility('cling');return true;
+  if(!me)return;
+  const action=resolveSpaceAction({clinging:!!me.cling,clingReady:clingReady(me,Date.now()+serverTimeOffset),wallInReach:me.role==='entity'&&wallInReach(me),repeat});
+  if(action==='jump')jumpQueued=true;
+  else if(action)useAbility('cling');
 }
 let fireHeld=false;
 /** One trigger pull. The rifle is automatic while held; shotgun and pistol fire once per click. */
@@ -729,10 +789,16 @@ setInterval(()=>{
 
 let renderedSnapshot:RoomSnapshot|undefined;
 
-function updateInteraction(local:PlayerState,current:RoomSnapshot){
+function resolvePrompt(local:PlayerState,current:RoomSnapshot):InteractionPrompt{
+  const now=Date.now()+serverTimeOffset;
+  const players=fedOn.size?current.players.filter(p=>p.alive||!fedOn.has(p.id)):current.players;
+  return resolveInteractionPrompt(local,{...current,players},localId,now,clingReady(local,now)&&wallInReach(local));
+}
+
+function updateInteraction(){
   const interaction=document.querySelector<HTMLElement>('#interaction');
   if(!interaction)return;
-  const prompt=renderInteractionPrompt(resolveInteractionPrompt(local,current,localId,Date.now()+serverTimeOffset));
+  const prompt=renderInteractionPrompt(currentPrompt);
   if(interaction.dataset.prompt!==prompt){interaction.dataset.prompt=prompt;interaction.innerHTML=prompt;}
   interaction.classList.toggle('hidden',!prompt);
 }
@@ -740,27 +806,29 @@ function updateInteraction(local:PlayerState,current:RoomSnapshot){
 function animate(){
   requestAnimationFrame(animate);
   const now=Date.now();
-  if(fireHeld){if(!isSoldier()||document.pointerLockElement!==world.renderer.domElement)fireHeld=false;else if(localPlayer()?.weapon?.equipped==='rifle')tryFire();}
+  if(fireHeld){if(!isSoldier()||localCarrying()||document.pointerLockElement!==world.renderer.domElement)fireHeld=false;else if(localPlayer()?.weapon?.equipped==='rifle')tryFire();}
   if(snapshot){
     if(snapshot!==renderedSnapshot){
       world.setMap(snapshot.mapId);
       world.updateNoises(snapshot.noises);
       world.updateWorldState(snapshot,localId,Date.now());
       renderedSnapshot=snapshot;
-      const updatedLocal=localPlayer();
-      if(updatedLocal)updateInteraction(updatedLocal,snapshot);
+      updateInteraction();
     }
     const local=localPlayer();
     const wantLight=local?.role==='entity'?false:(local?.flashlightOn??flashOn);
     if(wantLight!==flashOn){flashOn=wantLight;world.setFlashlight(flashOn);}
-    const typing=document.activeElement instanceof HTMLInputElement;
+    const typing=isTypingTarget(document.activeElement);
     if(local&&localId)voice.update(snapshot,localId,{position:world.camera.position,yaw});
     feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),yaw,pitch});
   }else{renderedSnapshot=undefined;feel.frame(now,{forward:0,strafe:0,sprint:false,crouch:false,yaw,pitch});}
   world.render();
 }
 
-document.querySelector<HTMLInputElement>('#volumeInput')?.addEventListener('input',(e)=>audio.setVolume(Number((e.target as HTMLInputElement).value)));
+const volumeInput=document.querySelector<HTMLInputElement>('#volumeInput')!;
+audio.setVolume(Number(volumeInput.value));
+volumeInput.addEventListener('input',()=>{const v=Number(volumeInput.value);audio.setVolume(v);saveNumber('volume',v);});
+document.querySelector<HTMLInputElement>('#lookInput')!.addEventListener('input',(e)=>{lookSensitivity=Number((e.target as HTMLInputElement).value);saveNumber('look',lookSensitivity);});
 // Browsers only start audio from a real gesture; retry on every click/key until it runs.
 for(const type of ['pointerdown','keydown'] as const)addEventListener(type,()=>{if(joined)void audio.unlock();},{capture:true});
 installHudHotkeys(()=>joined&&snapshot?.phase==='playing');

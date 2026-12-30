@@ -86,13 +86,36 @@ function seeded(seed: number) {
   return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
 }
 
+const EXPOSURE = 1.9;
+/** Linear light -> film tone (exponential shoulder, then gamma), tabulated: developing ran three pow and three exp per pixel. */
+const TONE_STEPS = 4096;
+let tone: Float32Array | undefined;
+/** Flash falloff per pixel of the (fixed-size) frame. */
+let falloff: Float32Array | undefined;
+
+function developTables(width: number, height: number) {
+  if (!tone) {
+    tone = new Float32Array(TONE_STEPS + 1);
+    // Indexed by the square root of the light, which spends the steps on the shadows.
+    for (let i = 0; i <= TONE_STEPS; i++) tone[i] = Math.pow(1 - Math.exp(-((i / TONE_STEPS) ** 2) * EXPOSURE), 1 / 2.2);
+  }
+  if (!falloff || falloff.length !== width * height) {
+    falloff = new Float32Array(width * height);
+    for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) falloff[y * width + x] = Math.sqrt(Math.min(1, flashFalloff(x / width, y / height)) / 255) * TONE_STEPS;
+  }
+  return { tone, falloff };
+}
+
+const ROOT = Float32Array.from({ length: 256 }, (_, i) => Math.sqrt(i));
+
 /** Develop raw linear pixels into an instant photo on a canvas. */
 function develop(pixels: Uint8Array, width: number, height: number, photo: PhotoEvent): HTMLCanvasElement {
   const { side, top, bottom } = POLAROID_FRAME;
   const element = document.createElement('canvas');
   element.width = width + side * 2;
   element.height = height + top + bottom;
-  const ctx = element.getContext('2d')!;
+  // Kept on the CPU: the HUD encodes it to a JPEG straight away, which would read a GPU canvas back.
+  const ctx = element.getContext('2d', { willReadFrequently: true })!;
   // Instant-film border: warm off-white with a faint texture.
   ctx.fillStyle = '#ece6d8';
   ctx.fillRect(0, 0, element.width, element.height);
@@ -105,21 +128,15 @@ function develop(pixels: Uint8Array, width: number, height: number, photo: Photo
   }
   const image = ctx.createImageData(width, height);
   const out = image.data;
-  const exposure = 1.9;
+  const tables = developTables(width, height);
   for (let y = 0; y < height; y++) {
     // GL rows are bottom-up.
     const src = (height - 1 - y) * width * 4;
-    const v = y / height;
     for (let x = 0; x < width; x++) {
       const i = src + x * 4;
       const o = (y * width + x) * 4;
-      const fall = flashFalloff(x / width, v);
-      let r = pixels[i] / 255, g = pixels[i + 1] / 255, b = pixels[i + 2] / 255;
-      // Linear -> filmic-ish tone with the flash falloff, then gamma.
-      r = 1 - Math.exp(-r * exposure * fall);
-      g = 1 - Math.exp(-g * exposure * fall);
-      b = 1 - Math.exp(-b * exposure * fall);
-      r = Math.pow(r, 1 / 2.2); g = Math.pow(g, 1 / 2.2); b = Math.pow(b, 1 / 2.2);
+      const fall = tables.falloff[y * width + x];
+      let r = tables.tone[(ROOT[pixels[i]] * fall + 0.5) | 0], g = tables.tone[(ROOT[pixels[i + 1]] * fall + 0.5) | 0], b = tables.tone[(ROOT[pixels[i + 2]] * fall + 0.5) | 0];
       // Instant film: lifted blacks, warm-green cast, slight fade.
       const grain = (rand() - 0.5) * 0.09;
       r = 0.06 + r * 0.9 * 1.05 + grain;
