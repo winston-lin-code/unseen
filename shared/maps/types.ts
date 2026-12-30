@@ -14,7 +14,9 @@ export type MapMaterial =
   | 'glass'
   | 'asphalt'
   | 'vegetation'
-  | 'brick';
+  | 'brick'
+  | 'tile'
+  | 'carpet';
 
 export interface MapBox {
   id: string;
@@ -47,8 +49,47 @@ export interface MapFloor {
   depth: number;
   color: number;
   material: MapMaterial;
+  /** Outdoors: no ceiling is drawn over it, even on an indoor map. */
+  openSky?: boolean;
 }
 
+/** Something a real place would have on its wall: a shop's neon name, a painted board, a door number. */
+export interface MapSign {
+  id: string;
+  text: string;
+  position: MapPoint;
+  facing: MapLabel['facing'];
+  width: number;
+  style: 'neon' | 'painted' | 'plate';
+  color: number;
+}
+
+export type DecorKind =
+  | 'shopWindow' | 'poster' | 'garments' | 'stock' | 'tableSet' | 'seats' | 'cans' | 'stripes'
+  | 'mannequin' | 'christmasTree' | 'giftPile' | 'escalator' | 'arcadeCabinet' | 'palm' | 'lights' | 'screen' | 'pins'
+  | 'bed' | 'bathtub' | 'door' | 'tricycle' | 'fireplace' | 'typewriter' | 'bottles' | 'statue' | 'wallLamp'
+  | 'carousel' | 'ferrisWheel' | 'clownMouth' | 'tentRoof' | 'bumperCar' | 'awning' | 'animatronic' | 'fortuneTeller' | 'prizes';
+
+/** Render-only set dressing, drawn by src/visual/placeDressing.ts. Collision always comes from `geometry`. */
+export interface MapDecor {
+  kind: DecorKind;
+  x: number;
+  z: number;
+  /** Height of its base above the floor (default 0). */
+  y?: number;
+  /** Radians about the vertical; 0 faces +z. */
+  turn?: number;
+  scale?: number;
+  color?: number;
+  /** Size of the block it dresses, x/y/z before turning. */
+  size?: readonly [number, number, number];
+  /** Hangs on a wall: keeps its exact distance from the wall when the layout is spread. */
+  onWall?: boolean;
+  /** `lights` only: the far end of the string. */
+  to?: { x: number; z: number };
+}
+
+/** Name of an area, for data checks and tools. Never drawn in the world. */
 export interface MapLabel {
   id: string;
   text: string;
@@ -95,6 +136,8 @@ export interface GrayboxMap {
   collisions: MapCollision[];
   spawns: MapSpawn[];
   labels: MapLabel[];
+  signs?: MapSign[];
+  decor?: MapDecor[];
   /** Spread-out, reachable ward anchors clear of collision footprints; count scales with map size (4–6). */
   wards: MapWard[];
   /** Wall mirrors (client-only effect: a mirror shows the Unseen as a solid shape). 1-3 per map. */

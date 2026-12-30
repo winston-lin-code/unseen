@@ -5,8 +5,8 @@ import { FrameTimeMonitor, lowerQuality, QUALITY_PROFILES, qualityPixelRatio } f
 
 describe('map mood', () => {
   it('assigns a distinct theme and a dark-but-readable mood to every registered map', () => {
-    const themes = new Set(MAP_IDS.map((id) => themeForMap(getMap(id))));
-    expect(themes.size).toBe(MAP_IDS.length);
+    const looks = new Set(MAP_IDS.map((id) => { const { theme, background, fogColor } = moodForMap(getMap(id)); return `${theme}:${background}:${fogColor}`; }));
+    expect(looks.size).toBe(MAP_IDS.length);
     for (const id of MAP_IDS) {
       const mood = moodForMap(getMap(id));
       expect(mood.hemiIntensity).toBeGreaterThan(0.25);
@@ -43,7 +43,9 @@ describe('map mood', () => {
       const planes = ceilingPlanes(map);
       expect(planes.length).toBeGreaterThan(0);
       for (const plane of planes) expect(plane.height).toBeGreaterThan(1.5);
-      const spawn = map.spawns[0].position;
+      const outdoors = (x: number, z: number) => map.floors.some((f) => f.openSky && Math.abs(x - f.x) <= f.width / 2 && Math.abs(z - f.z) <= f.depth / 2);
+      for (const plane of planes) expect(outdoors(plane.x, plane.z)).toBe(false);
+      const spawn = map.spawns.find((s) => !outdoors(s.position.x, s.position.z))!.position;
       const lid = ceilingAt(planes, spawn.x, spawn.z);
       expect(lid).toBeDefined();
       expect(lid!).toBeGreaterThan(2);

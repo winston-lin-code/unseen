@@ -13,7 +13,9 @@ export function escapeHtml(text:string):string {
 }
 
 export const MAP_BLURBS:Record<string,string>={
-  'research-facility':'Labs, tunnels and a sealed containment chamber.',
+  'starfall-galleria':'A mall that closed on Christmas Eve 1986. The tree is still lit.',
+  'grand-aspen':'A snowbound hotel: long carpets, a dead ballroom, a hedge maze.',
+  'merriweather-pier':'An abandoned fairground. Mirrors show what your eyes cannot.',
   'hollow-lane':'A too-quiet street of yards, fences and alleys.',
   'ashgrove-manor':'A decaying manor of long halls and galleries.',
 };
@@ -175,6 +177,7 @@ const HOW_TO_PLAY=`<ol class="howto-steps">
 <li><strong>Hunt: tools.</strong> Pick one in the lobby, use it with <kbd>G</kbd>. The fallen become <strong>Echoes</strong> who can ping the Unseen with <kbd>Q</kbd> until a friend revives them with <kbd>E</kbd>.</li>
 <li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>E</kbd> revive. Kill it to win. It wins by downing every soldier or surviving the clock.</li>
 <li><strong>Playing the Unseen:</strong> <kbd>Click</kbd> slashes. <kbd>Space</kbd> at a wall clings to it, then <kbd>Click</kbd> pounces. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a downed soldier feeds and heals you.</li>
+<li><strong>Fear is a signal.</strong> Whipping around, a shaking voice, and being hurt, alone or in the dark all raise it. The Unseen hears frightened hearts and can whisper to the most scared player alone, and they start to see and hear things nobody else does. Ask your friends. Stay together in the light to calm down.</li>
 <li><strong>Omens</strong> bend one rule for a short while. Read the banner at the top.</li>
 <li>In a round, <kbd>Esc</kbd> shows every control. Afterwards, a <strong>replay</strong> reveals where the Unseen really was.</li>
 </ol>`;
@@ -423,7 +426,7 @@ export function renderContainmentMarkup(view:ContainmentView):string {
 
 const WARD_STATE_TEXT:Record<WardDisplayState,string>={lit:'Lit',snuffing:'Snuffing!',channeling:'Kindling',dark:'Dark'};
 export function renderWardListMarkup(wards:Array<{ward:WardState;state:WardDisplayState}>):string {
-  return wards.map(({ward,state})=>`<li class="ward ward-${state}"><span class="ward-dot" aria-hidden="true"></span><span class="ward-name">${escapeHtml(ward.label)}</span><span class="ward-state">${WARD_STATE_TEXT[state]}${state==='channeling'&&ward.progress>0?` ${Math.round(Math.min(1,ward.progress)*100)}%`:''}</span></li>`).join('');
+  return wards.map(({ward,state})=>`<li class="ward ward-${state}"><span class="ward-dot" aria-hidden="true"></span><span class="ward-name">${escapeHtml(ward.label)}</span><span class="ward-way" data-ward-way="${escapeHtml(ward.id)}"><span class="ward-arrow" aria-hidden="true">↑</span><span class="ward-metres"></span></span><span class="ward-state">${WARD_STATE_TEXT[state]}${state==='channeling'&&ward.progress>0?` ${Math.round(Math.min(1,ward.progress)*100)}%`:''}</span></li>`).join('');
 }
 
 /** Omen banner content (big title + rule line). */

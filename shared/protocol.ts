@@ -1,10 +1,11 @@
+import type { PhantomEvent } from './fear.js';
 import type { ClientVoiceMessage, ServerVoiceMessage, VoiceSnapshotFields } from './voiceProtocol.js';
 import type { ClingState, OmenState, PhotoEvent, PounceState, PrimaryWeapon, RoundReel, ScanBand, ToolKind, WeaponKind, WeaponState } from './wave3.js';
 export type Role = 'human' | 'entity';
 /** purge: soldiers with guns vs a killable Unseen (see shared/wave3.ts). */
 export type Mode = 'hunt' | 'sandbox' | 'purge';
 export type RoomPhase = 'lobby' | 'playing';
-export type MapId = 'research-facility' | 'hollow-lane' | 'ashgrove-manor';
+export type MapId = 'starfall-galleria' | 'grand-aspen' | 'merriweather-pier' | 'hollow-lane' | 'ashgrove-manor' | 'research-facility';
 
 export interface Vec3 { x: number; y: number; z: number }
 export interface PlayerState {
@@ -170,7 +171,13 @@ export type ServerMessage =
       shot?: { by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number };
       /** 'scan' (scanner tool): private to the scanner's owner. */
       band?: ScanBand;
-      targetId?: string }
+      targetId?: string;
+      /** 'roundEnd': who was the most frightened. */
+      rattled?: { id: string; name: string; peak: number } }
+  /** Private, twice a second while it changes. Humans get their own fear, the Unseen every frightened human. */
+  | { type: 'fear'; self?: number; prey?: Array<{ id: string; level: number }> }
+  /** Private: something only this frightened player hears or sees. */
+  | { type: 'phantom'; phantom: PhantomEvent }
   /** Instant camera shot, broadcast to the room. */
   | { type: 'photo'; photo: PhotoEvent }
   /** Sent once at round end to every player in the room. */

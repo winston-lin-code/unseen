@@ -4,7 +4,7 @@
  * Nothing here has collision. Other maps are dressed generically from their data.
  */
 import * as THREE from 'three';
-import type { GrayboxMap, MapBox, MapLabel } from '../../shared/maps/types';
+import type { GrayboxMap, MapBox } from '../../shared/maps/types';
 import { layoutPoint, scaleBox } from '../../shared/maps/scale';
 import type { PlannedLight } from './mapMood';
 
@@ -87,17 +87,6 @@ export function facilityDressingLights(map: GrayboxMap, ceiling: number, practic
     });
   }
   return lights;
-}
-
-export function facilityDressingLabels(map: GrayboxMap): MapLabel[] {
-  return ([
-    { id: 'facility-sign-reception', text: 'Reception', position: { x: -20, y: 2.4, z: 21 }, facing: 'south' },
-    { id: 'facility-sign-lab', text: 'Lab 01', position: { x: -11, y: 2.4, z: -20 }, facing: 'north' },
-    { id: 'facility-sign-security', text: 'Security', position: { x: 20, y: 2.4, z: -20 }, facing: 'north' },
-    { id: 'facility-sign-containment', text: 'Containment', position: { x: 27, y: 2.4, z: -1 }, facing: 'west' },
-    { id: 'facility-sign-maintenance', text: 'Maintenance', position: { x: -28, y: 2.4, z: 10 }, facing: 'east' },
-    { id: 'facility-sign-breakroom', text: 'Break Room', position: { x: 3, y: 2.4, z: 20 }, facing: 'south' },
-  ] as MapLabel[]).map(label => ({ ...label, position: { ...label.position, ...layoutPoint(map, label.position.x, label.position.z) } }) as MapLabel);
 }
 
 /** Wall consoles, coloured route inlays and door thresholds. */

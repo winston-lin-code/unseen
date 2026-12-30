@@ -6,6 +6,7 @@
  * role, inventory and cooldown value; this controller only smooths what the
  * snapshots already say and plays cosmetic feedback.
  */
+import type { PhantomEvent, PhantomKind } from '../../shared/fear';
 import type { AbilityName, MotionBearing, NoiseState, PlayerState, PropState, RoomSnapshot, Role, RoundWinner, ServerMessage, Vec3 } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
 import { pointBlocked } from '../../shared/maps/mapRules';
@@ -14,7 +15,7 @@ import { CAMERA_LIMITS, CAMERA_PROFILES, CameraFeel } from './camera';
 import { EVENT_THRESHOLDS, SnapshotEventDetector, bindingHourActive, lanternFields, lightFields, longDarkActive, objectiveFields, type FeelEvent } from './events';
 import { evaluateProximity, type ProximityStep } from './proximity';
 import { INTERPOLATION_TUNING, LocalMotionPredictor, ServerClock, SnapshotInterpolator, type CollideFn } from './interpolation';
-import type { AudioListenerPose, AudioPosition, AudioRole, FootstepOptions, ImpactKind, RoundTransition, AudioCue, AmbienceMap, ChannelKind, FireSource } from '../audio';
+import type { AudioListenerPose, AudioPosition, AudioRole, FootstepOptions, ImpactKind, RoundTransition, AudioCue, ChannelKind, FireSource } from '../audio';
 import { FIRE_JITTER_MS } from '../../shared/wave3Rules';
 import { CLING_HEIGHT, OMEN_COPY, OMEN_KINDS, WEAPONS, type OmenKind, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
 import { inferShotWeapon, omenEnvelope, pounceArc, pounceProgress, WEAPON_FEEL } from '../visual/wave3Math';
@@ -48,7 +49,7 @@ export interface FeelAudio {
   setListener(pose: AudioListenerPose | undefined): void;
   setHeartbeat(intensity: number): void;
   setTension(level: number): void;
-  setAmbienceMap(mapId: AmbienceMap): void;
+  setAmbienceMap(mapId: RoomSnapshot['mapId']): void;
   update(): void;
   playCue(cue: AudioCue, position?: AudioPosition): void;
   impact(kind: ImpactKind | string, speed: number, position?: AudioPosition): void;
@@ -98,7 +99,11 @@ export interface FeelAudio {
   bell?(position?: AudioPosition): void;
   omen?(kind: OmenKind): void;
   setOmen?(kind: OmenKind | undefined, level?: number): void;
+  remoteHeart?(level: number, position: AudioPosition): void;
+  phantom?(kind: PhantomKind, position: AudioPosition): void;
 }
+
+const PHANTOM_ID = 'phantom';
 
 export interface FeelFrameInput { forward: number; strafe: number; sprint: boolean; crouch: boolean; yaw: number; pitch: number }
 
@@ -176,6 +181,8 @@ export const FEEL_TUNING = {
   pounceShakeRange: 5,
   /** The Unseen's own pounding pulse while unveiled (not a proximity signal). */
   unveiledHeartbeat: 0.75,
+  /** How long a false friend stands there if you never check. */
+  friendMs: 8000,
   /** Snuff heard as the close choking hiss within this distance; beyond it, a map-wide thud. */
   snuffNearRange: 12,
   /** Extra tension when every ward is dark (scaled by the dark fraction). */
@@ -587,7 +594,8 @@ export class FeelController {
       const offset = carriedPropOffset(input.yaw);
       return { ...prop, position: { x: predicted.x + offset.x, y: 1.1, z: predicted.z + offset.z }, rotation: prop.rotation };
     });
-    this.world.updatePlayers(players, this.localId, localNow);
+    const friend = this.falseFriend(predicted, input.yaw, !!local?.flashlightOn, localNow, dt);
+    this.world.updatePlayers(friend ? [...players, friend] : players, this.localId, localNow);
     this.world.updateProps(props);
     this.remoteFootsteps(players);
     this.trackRemoteSpeed(players, dt);
@@ -687,7 +695,10 @@ export class FeelController {
     this.audio.setListener({ position: { x: predicted.x, y: eyeY, z: predicted.z }, yaw: input.yaw });
     this.flicker = alive && role === 'human' && local.flashlightOn !== false ? flicker : 0;
     this.audio.setFlicker(this.flicker);
-    this.audio.setHeartbeat(unveiled ? FEEL_TUNING.unveiledHeartbeat : 0);
+    // Your own fear (what you did and how you sounded), never how near the Unseen is.
+    const ownFear = alive && role === 'human' ? Math.max(0, (this.fear - 0.35) / 0.65) : 0;
+    this.audio.setHeartbeat(unveiled ? FEEL_TUNING.unveiledHeartbeat : ownFear);
+    if (alive && role === 'entity') this.preyHearts(players, localNow);
     this.audio.setTension(alive || echo ? Math.min(1, (insideBlackout ? FEEL_TUNING.blackoutTension : 0) + objectiveTension) : 0);
     this.audio.setFireSources(this.fireSources(snapshot, players, serverNow));
     this.audio.setLightBalance(playing ? litFraction : undefined);
@@ -712,8 +723,54 @@ export class FeelController {
     return pose;
   }
 
+  /** Server fear report: our own level, or (the Unseen) every frightened human's. */
+  setFear(self: number, prey: ReadonlyArray<{ id: string; level: number }>): void { this.fear = self; this.prey = prey; }
+
+  /** Something only we hear or see. */
+  onPhantom(phantom: PhantomEvent, localNow = Date.now()): void {
+    const source = phantom.kind === 'friend' ? this.snapshot?.players.find(p => p.id === phantom.sourceId) : undefined;
+    const at = this.lastPredicted;
+    if (phantom.kind === 'friend') {
+      if (!source || !at) return;
+      const p = phantom.position;
+      this.friend = {
+        until: localNow + FEEL_TUNING.friendMs, lit: 0,
+        player: { ...source, id: PHANTOM_ID, position: { ...p }, rotation: Math.atan2(p.x - at.x, p.z - at.z), alive: true, crouching: false, flashlightOn: false, focusing: false, lantern: false, carrying: undefined, channel: undefined },
+      };
+    } else this.audio.phantom?.(phantom.kind, phantom.position);
+  }
+
+  /** A teammate who is not there: it stands and watches, and is gone once you light it or come close. */
+  private falseFriend(at: Vec3 | undefined, yaw: number, light: boolean, localNow: number, dt: number): PlayerState | undefined {
+    const friend = this.friend;
+    if (!friend) return undefined;
+    const p = friend.player.position;
+    const dx = p.x - (at?.x ?? 0), dz = p.z - (at?.z ?? 0), distance = Math.hypot(dx, dz);
+    const aim = (-Math.sin(yaw) * dx - Math.cos(yaw) * dz) / Math.max(0.01, distance);
+    if (light && distance < 18 && aim > 0.985) friend.lit += dt;
+    if (!at || localNow > friend.until || distance < 5 || friend.lit > 0.45 || this.snapshot?.phase !== 'playing') {
+      this.friend = undefined;
+      if (at) this.audio.phantom?.('friend', p);
+      return undefined;
+    }
+    return friend.player;
+  }
+
+  /** The Unseen hears the three most frightened hearts, faster the more afraid they are. */
+  private preyHearts(players: readonly PlayerState[], localNow: number): void {
+    for (const { id, level } of this.prey.slice(0, 3)) {
+      const player = players.find(p => p.id === id);
+      if (!player?.alive || localNow < (this.nextHeart.get(id) ?? 0)) continue;
+      this.nextHeart.set(id, localNow + 1150 - 700 * level);
+      this.audio.remoteHeart?.(level, player.position);
+    }
+  }
+
   /** Clear all state (leave room / connection lost). */
   reset(): void {
+    this.setFear(0, []);
+    this.friend = undefined;
+    this.nextHeart.clear();
     this.interpolator.clear();
     this.predictor.reset();
     this.camera.reset();
@@ -747,6 +804,11 @@ export class FeelController {
     this.silenceStates();
     this.audio.setListener(undefined);
   }
+
+  private fear = 0;
+  private prey: ReadonlyArray<{ id: string; level: number }> = [];
+  private friend?: { until: number; lit: number; player: PlayerState };
+  private readonly nextHeart = new Map<string, number>();
 
   private localPlayer(): PlayerState | undefined { return this.snapshot?.players.find(p => p.id === this.localId); }
 

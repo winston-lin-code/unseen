@@ -347,6 +347,13 @@ export const hollowLaneMap: GrayboxMap = {
   collisions: solids.map(({ collision }) => collision),
   spawns,
   labels,
+  // Only what a street really has: a barricade notice and house numbers.
+  signs: [
+    { id: 'sign-road-closed', text: 'ROAD CLOSED', position: { x: -29.3, y: 1.9, z: 0 }, facing: 'east', width: 2.6, style: 'painted', color: 0xf0c060 },
+    { id: 'number-7', text: '7', position: { x: -19.6, y: 1.9, z: -7.78 }, facing: 'north', width: 0.5, style: 'plate', color: 0xe8dcb8 },
+    { id: 'number-9', text: '9', position: { x: 14.6, y: 1.9, z: -10.78 }, facing: 'north', width: 0.5, style: 'plate', color: 0xe8dcb8 },
+    { id: 'number-4', text: '4', position: { x: -4.8, y: 1.9, z: 8.78 }, facing: 'south', width: 0.5, style: 'plate', color: 0xe8dcb8 },
+  ],
   wards: [
     { id: 'ward-playground', label: 'Playground', position: { x: -22, y: 0, z: 5 } },
     { id: 'ward-frame', label: 'The Frame', position: { x: -4, y: 0, z: -5.5 } },

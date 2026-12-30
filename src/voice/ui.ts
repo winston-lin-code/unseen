@@ -24,28 +24,32 @@ export function renderVoiceControls(container: HTMLElement, client: VoiceClient)
   root.innerHTML = `
     <strong>Voice</strong>
     <p class="voice-disclosure" style="margin:0;opacity:.85"></p>
-    <label><input type="checkbox" data-voice="mic"> Use my microphone (proximity voice)</label>
-    <label><input type="checkbox" data-voice="consent"> Allow my voice to be mimicked</label>
-    <label data-voice="host-row" hidden><input type="checkbox" data-voice="host"> Mimic enabled for this room (host)</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-voice="mic"> Use my microphone (proximity voice)</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-voice="consent"> Allow my voice to be mimicked</label>
+    <label style="display:flex;gap:8px;align-items:center"><input type="checkbox" data-voice="fear"> Let the game sense when I sound scared</label>
+    <label data-voice="host-row" style="display:none;gap:8px;align-items:center"><input type="checkbox" data-voice="host"> Mimic enabled for this room (host)</label>
     <span class="voice-status" data-voice="status" aria-live="polite" style="opacity:.8"></span>
     <span class="voice-hint" style="opacity:.7"></span>`;
   root.querySelector('.voice-disclosure')!.textContent = VOICE_DISCLOSURE_TEXT;
   root.querySelector('.voice-hint')!.textContent = `${VOICE_HUD_HINTS.human} · Unseen: ${VOICE_HUD_HINTS.entity}`;
   const mic = root.querySelector<HTMLInputElement>('[data-voice="mic"]')!;
   const consent = root.querySelector<HTMLInputElement>('[data-voice="consent"]')!;
+  const fear = root.querySelector<HTMLInputElement>('[data-voice="fear"]')!;
   const host = root.querySelector<HTMLInputElement>('[data-voice="host"]')!;
   const hostRow = root.querySelector<HTMLElement>('[data-voice="host-row"]')!;
   const status = root.querySelector<HTMLElement>('[data-voice="status"]')!;
 
   mic.addEventListener('change', () => { void client.setMicEnabled(mic.checked); });
   consent.addEventListener('change', () => client.setAllowMimic(consent.checked));
+  fear.addEventListener('change', () => client.setReadFear(fear.checked));
   host.addEventListener('change', () => client.setHostMimicEnabled(host.checked));
 
   const render = (s: VoiceUiState) => {
     mic.checked = s.micState === 'on' || s.micState === 'requesting';
     mic.disabled = s.micState === 'unsupported';
     consent.checked = s.allowMimic;
-    hostRow.hidden = !s.isHost;
+    fear.checked = s.readFear;
+    hostRow.style.display = s.isHost ? 'flex' : 'none';
     host.checked = s.mimicEnabled;
     status.textContent = MIC_STATUS[s.micState] + (s.lastError && s.micState === 'on' ? ` (${s.lastError})` : '');
   };

@@ -176,7 +176,7 @@ describe('UI markup',()=>{
   });
 
   it('lists every registered map by display name',()=>{
-    expect(getMapOptions().map(m=>m.name)).toEqual(['Research Facility','Hollow Lane','Ashgrove Manor']);
+    expect(getMapOptions().map(m=>m.name)).toEqual(['Starfall Galleria','Grand Aspen Hotel','Merriweather Pier','Hollow Lane','Ashgrove Manor']);
   });
 
   it('keeps the ids other code relies on in the HUD',()=>{

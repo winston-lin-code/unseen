@@ -9,6 +9,8 @@ export type MapTheme = 'facility' | 'suburb' | 'manor';
 
 export interface MapMood {
   theme: MapTheme;
+  /** Which carpet is laid. */
+  carpet?: 'arcade' | 'hotel';
   /** Indoor maps get a render-only ceiling and no sky. */
   indoor: boolean;
   background: number;
@@ -65,14 +67,33 @@ const MOODS: Record<MapTheme, MapMood> = {
 export function themeForMap(map: Pick<GrayboxMap, 'id' | 'floors' | 'geometry'>): MapTheme {
   if (map.id === 'research-facility') return 'facility';
   if (map.id === 'hollow-lane') return 'suburb';
-  if (map.id === 'ashgrove-manor') return 'manor';
+  if (map.id === 'ashgrove-manor' || map.id === 'grand-aspen') return 'manor';
+  if (map.id === 'starfall-galleria') return 'facility';
+  if (map.id === 'merriweather-pier') return 'suburb';
   // Unknown future maps: outdoor if a large share of floor area is asphalt/vegetation.
   const outdoor = map.floors.some((floor) => floor.material === 'asphalt' || floor.material === 'vegetation');
   return outdoor ? 'suburb' : 'facility';
 }
 
+/** Each real place keeps its family's rendering rules but has its own colour and air. */
+const PLACES: Record<string, Partial<MapMood>> = {
+  'starfall-galleria': {
+    carpet: 'arcade', background: 0x0e0b16, fogColor: 0x1d1830, fogDensity: 0.012, hemiSky: 0xa79ad0, hemiGround: 0x5c4a58, hemiIntensity: 0.72,
+    moonColor: 0xb8a8e0, moonIntensity: 0.26, practicalScale: 20, practicalColor: 0xffb9d8, flashlightColor: 0xfff4e4,
+  },
+  'grand-aspen': {
+    carpet: 'hotel', background: 0x0f1420, fogColor: 0x20202c, fogDensity: 0.0105, hemiSky: 0xb8a58c, hemiGround: 0x6a4c38, hemiIntensity: 0.95,
+    moonColor: 0xb4cbf4, moonIntensity: 0.6, moonDirection: { x: 0.35, y: 1, z: 0.4 }, dustColor: 0xf2f4fa,
+  },
+  'merriweather-pier': {
+    background: 0x0a1424, fogColor: 0x142338, fogDensity: 0.0088, hemiSky: 0x7a90c4, hemiGround: 0x44382e, hemiIntensity: 0.95,
+    moonColor: 0xa8c4f4, moonIntensity: 0.5, practicalColor: 0xffb45c, dustColor: 0xc4d4e4,
+  },
+};
+
 export function moodForMap(map: GrayboxMap): MapMood {
-  return MOODS[themeForMap(map)];
+  const base = MOODS[themeForMap(map)];
+  return PLACES[map.id] ? { ...base, ...PLACES[map.id] } : base;
 }
 
 export type LightStyle = 'ceiling' | 'chandelier' | 'sconce' | 'street' | 'porch' | 'emergency';
@@ -248,7 +269,7 @@ export function ceilingPlanes(map: GrayboxMap, fallback = 4): CeilingPlane[] {
     return [{ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, width: b.maxX - b.minX + 2, depth: b.maxZ - b.minZ + 2, height: global }];
   }
   const walls = map.geometry.filter((box) => box.kind === 'wall' || box.kind === 'building');
-  return map.floors.map((floor, index) => {
+  return map.floors.filter((floor) => !floor.openSky).map((floor, index) => {
     const minX = floor.x - floor.width / 2 - 0.6, maxX = floor.x + floor.width / 2 + 0.6;
     const minZ = floor.z - floor.depth / 2 - 0.6, maxZ = floor.z + floor.depth / 2 + 0.6;
     let top = 0;

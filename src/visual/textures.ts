@@ -512,51 +512,79 @@ export class TextureLibrary {
   /** Night-sky gradient with sparse stars (equirectangular-ish for a dome's UVs). */
   sky(top: number, horizon: number) {
     return this.special(`sky-${top}-${horizon}`, () => {
-      const [element, ctx] = canvas(512, 256);
-      const g = ctx.createLinearGradient(0, 0, 0, 256);
+      // The dome is 125 m out: anything coarser turns each star into a grey smear.
+      const W = 2048, H = 1024;
+      const [element, ctx] = canvas(W, H);
+      const g = ctx.createLinearGradient(0, 0, 0, H);
       const topColor = new THREE.Color(top).getStyle(THREE.SRGBColorSpace);
       const horizonColor = new THREE.Color(horizon).getStyle(THREE.SRGBColorSpace);
       g.addColorStop(0, topColor);
-      g.addColorStop(0.42, topColor);
+      g.addColorStop(0.34, topColor);
       g.addColorStop(0.5, horizonColor);
       g.addColorStop(1, horizonColor);
-      ctx.fillStyle = g; ctx.fillRect(0, 0, 512, 256);
+      ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
       const rand = seeded(4242);
-      for (let i = 0; i < 260; i++) {
-        const y = rand() * 112;
-        ctx.fillStyle = `rgba(220,228,255,${(0.15 + rand() * 0.6) * (1 - y / 120)})`;
-        ctx.fillRect(rand() * 512, y, rand() > 0.94 ? 2 : 1, 1);
+      for (let i = 0; i < 900; i++) {
+        const y = rand() * H * 0.46;
+        const bright = rand();
+        // Rows near the pole wrap a smaller circle, so stars are drawn wider there to stay round.
+        const stretch = Math.min(6, 1 / Math.max(0.16, Math.sin(Math.PI * y / H)));
+        const size = bright > 0.97 ? 2 : 1;
+        ctx.fillStyle = `rgba(214,224,255,${(0.12 + bright * bright * 0.8) * (1 - y / (H * 0.5))})`;
+        ctx.fillRect(rand() * W, y, size * stretch, size);
       }
-      for (let i = 0; i < 9; i++) blob(ctx, 512, rand() * 512, 40 + rand() * 70, 50 + rand() * 60, '60,70,96', 0.12);
+      // Torn cloud lit faintly from behind, in long banks that hide parts of the starfield.
+      ctx.save();
+      ctx.scale(1, 0.3);
+      for (let bank = 0; bank < 15; bank++) {
+        const cx = rand() * W, cy = H * (0.16 + rand() * 0.29) / 0.3, length = 160 + rand() * 380;
+        for (let i = 0; i < 46; i++) {
+          const u = rand() * 2 - 1;
+          const shade = rand() > 0.4 ? '13,17,30' : '44,54,80';
+          blob(ctx, W, cx + u * length, cy + (rand() - 0.5) * 190 * (1 - u * u), 24 + rand() * 70 * (1.1 - Math.abs(u)), shade, 0.17);
+        }
+      }
+      ctx.restore();
       const texture = new THREE.CanvasTexture(element);
       texture.colorSpace = THREE.SRGBColorSpace;
       return texture;
     });
   }
 
-  /** Wayfinding sign, weathered and readable. Not cached (unique text). */
-  sign(text: string, theme: MapTheme) {
-    const [element, ctx] = canvas(512, 128);
-    const palette = theme === 'manor'
-      ? { bg: '#2a1f17', edge: '#a8865a', ink: '#eadcbc', accent: '#7a5a34' }
-      : theme === 'suburb'
-        ? { bg: '#1c2a2e', edge: '#cfc8ae', ink: '#f0ead6', accent: '#c78a3a' }
-        : { bg: '#18262b', edge: '#b9c7c4', ink: '#e8efe9', accent: '#b04a44' };
-    ctx.fillStyle = palette.bg; ctx.fillRect(0, 0, 512, 128);
-    ctx.strokeStyle = palette.edge; ctx.lineWidth = 4; ctx.strokeRect(10, 10, 492, 108);
-    ctx.fillStyle = palette.accent; ctx.fillRect(10, 98, 492, 6);
-    const label = text.toUpperCase();
-    ctx.fillStyle = palette.ink;
-    ctx.font = `bold ${label.length > 18 ? 34 : 44}px "Courier New", monospace`;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.fillText(label, 256, 56, 470);
-    const rand = seeded(seedOf(text));
-    blotches(ctx, 512, rand, 16, '0,0,0', '255,255,255', 0.16);
-    fineNoise(ctx, 512, 128, 14, rand);
-    const texture = new THREE.CanvasTexture(element);
-    texture.colorSpace = THREE.SRGBColorSpace;
-    texture.anisotropy = 4;
-    return texture;
+  /** Patterned carpet: our own hotel weave, or the confetti of a 1980s arcade. Multiplies the floor colour. */
+  carpet(style: 'arcade' | 'hotel') {
+    return this.special(`carpet:${style}`, () => {
+      const size = 256;
+      const [element, ctx] = canvas(size);
+      const rand = seeded(seedOf(style));
+      if (style === 'hotel') {
+        ctx.fillStyle = '#e8d6c4'; ctx.fillRect(0, 0, size, size);
+        // Peacock fans: overlapping scallops in staggered rows, each with a dark eye that seems to look back.
+        const w = size / 2, h = size / 4;
+        for (let r = -1; r <= 6; r++) for (let c = -1; c <= 2; c++) {
+          const x = (c + (r % 2 ? 0.5 : 0)) * w + w / 2, y = r * h + h * 0.6;
+          for (const [k, tint] of [[1, '#2c1c22'], [0.92, '#7e4a3c'], [0.72, '#ffe2a8'], [0.64, '#4c5a52'], [0.42, '#e8b070'], [0.32, '#2a1a1c'], [0.12, '#ffe2a8']] as const) {
+            ctx.fillStyle = tint; ctx.beginPath(); ctx.arc(x, y, (w / 2) * k, 0, Math.PI * 2); ctx.fill();
+          }
+        }
+      } else {
+        ctx.fillStyle = '#8a82a8'; ctx.fillRect(0, 0, size, size);
+        const inks = ['#ffffff', '#ff9ad8', '#8af4ff', '#fff08a', '#b0ff9a'];
+        for (let i = 0; i < 46; i++) {
+          const x = rand() * size, y = rand() * size, a = rand() * Math.PI, ink = inks[i % 5], shape = i % 3;
+          wrapped(size, x, y, 22, (px, py) => {
+            ctx.save(); ctx.translate(px, py); ctx.rotate(a); ctx.strokeStyle = ctx.fillStyle = ink; ctx.lineWidth = 3.5;
+            if (shape === 0) { ctx.beginPath(); ctx.moveTo(-14, 0); ctx.lineTo(-7, -7); ctx.lineTo(0, 0); ctx.lineTo(7, -7); ctx.lineTo(14, 0); ctx.stroke(); }
+            else if (shape === 1) { ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.stroke(); }
+            else { ctx.beginPath(); ctx.moveTo(0, -8); ctx.lineTo(8, 7); ctx.lineTo(-8, 7); ctx.closePath(); ctx.fill(); }
+            ctx.restore();
+          });
+        }
+      }
+      blotches(ctx, size, rand, 14, '30,20,16', '255,240,220', 0.2);
+      fineNoise(ctx, size, size, 26, rand);
+      return finish(element, 8);
+    });
   }
 
   /** Soft thin ring (sound-sight ripples). White RGB, shape in alpha. */

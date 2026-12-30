@@ -5,7 +5,11 @@
  * No AudioContext is created and no sound is resumed automatically. The module
  * is optional: unsupported browsers simply receive silent, harmless no-ops.
  *
+ * Most effects are clips from `src/soundscape` (synthesised once, then played like samples);
+ * oscillator and noise voices remain for pitched cues and short electrical ticks.
+ *
  * Graph:  voices / layers → [ambience bus | sfx bus] → muffle low-pass
+ *         (each voice also feeds the map's convolution reverb, more with distance)
  *         (blackout pressure drop) → master (user volume, perceptual curve)
  *         → DynamicsCompressor peak limiter → destination.
  *
@@ -18,8 +22,13 @@
  * is faded and torn down as a unit. Call `update()` once per animation frame
  * to drive the heartbeat and sparse ambient events (no timers are used).
  */
+import { isMapId, soundPlace, type SoundPlace } from '../shared/maps/registry';
 import type { MapId, MotionBearing, Role, RoundWinner } from '../shared/protocol';
 import type { OmenKind, ScanBand, ToolKind, WeaponKind } from '../shared/wave3';
+import type { PhantomKind } from '../shared/fear';
+import { SoundBank } from './soundscape/bank';
+import { surfaceAt, wallsBetween } from './soundscape/mapAcoustics';
+import { ROOM_ACOUSTICS, type SampleName } from './soundscape/samples';
 
 export type AudioCue =
   | 'danger'
@@ -98,9 +107,12 @@ export type AudioCue =
   /** A dropped lantern gutters out: choke-out. */
   | 'gutter';
 
+/** Something the place itself does. The world may answer (lightning, a sag in the lights). */
+export type AmbientEventKind = 'thunder' | 'powerSag' | SampleName;
+
 export type RoundTransition = 'start' | 'end' | 'restart';
 export type AudioRole = 'human' | 'entity';
-export type AmbienceMap = MapId;
+export type AmbienceMap = SoundPlace;
 export type ImpactKind = 'chair' | 'crate' | 'barrier' | 'bottle' | 'case';
 export interface AudioPosition { x: number; y: number; z: number }
 export interface AudioListenerPose { position: AudioPosition; yaw: number }
@@ -110,6 +122,8 @@ export interface SpatialAudioMix {
   distance: number;
   /** Low-pass cutoff (Hz) approximating distance/behind-the-head muffling. */
   lowpass?: number;
+  /** Walls between source and listener (more of what arrives is room). */
+  walls?: number;
 }
 export interface FootstepOptions {
   sprint?: boolean;
@@ -162,6 +176,7 @@ export const VOLUME_CURVE = 2;
 /** Default slider position; master ≈ 0.9 × 0.65² ≈ 0.38 (previously 0.22 × 0.28 ≈ 0.06, ~16 dB quieter). */
 export const DEFAULT_VOLUME = 0.65;
 const CUE_CAP = 0.48;
+const CLIP_CAP = 0.75;
 const MAX_CUE_SECONDS = 4;
 /** Silence distance (m) and half-loudness scale, sized for the 96x70 m spread maps. */
 const MAX_SPATIAL_DISTANCE = 38;
@@ -174,10 +189,13 @@ export const AUDIO_TUNING = {
   ambienceLevel: 0.9,
   ambienceFadeSeconds: 3.5,
   /** Bed level per map, matched by measured loudness (the manor drone was 8 dB over the facility). */
-  ambienceBed: { 'research-facility': 0.12, 'hollow-lane': 0.085, 'ashgrove-manor': 0.07 } as Record<MapId, number>,
-  tensionMax: 0.11,
+  ambienceBed: { 'research-facility': 0.085, 'hollow-lane': 0.072, 'ashgrove-manor': 0.068 } as Record<SoundPlace, number>,
+  /** Relative to the bed: at full dread it sits just above the air. */
+  tensionMax: 1.1,
   heartbeatMin: 0.06,
   heartbeatGain: 0.3,
+  /** The Unseen hears a frightened heart at this level next to it. */
+  remoteHeartGain: 0.5,
   /** Beat interval at intensity 0 and 1 (seconds). */
   heartbeatSlow: 1.15,
   heartbeatFast: 0.42,
@@ -249,6 +267,20 @@ export const AUDIO_TUNING = {
   /** Map-wide floors for the bell toll and the Unseen's death wail. */
   bellFloor: 0.35,
   wailFloor: 0.4,
+  /** Level of the rendered air bed (clips are RMS 0.1) relative to the map's drones. */
+  airBed: 3.2,
+  /** Reverb sends by distance band: the listener's own sounds, mid-range, far away. */
+  roomSends: [0.16, 0.42, 0.85] as const,
+  /** Per wall between source and listener: level multiplier, and the low-pass left after 1, 2 and 3 walls. */
+  wallGain: 0.82,
+  wallLowpass: [2600, 1400, 850] as const,
+  /** The player's own breath once the heart is racing. */
+  breathFrom: 0.5,
+  breathGain: 0.09,
+  /** Seconds between score notes when calm and at full tension. */
+  scoreCalm: 24,
+  scoreTense: 9,
+  scoreGain: 0.1,
 };
 
 type LayerKind = 'channel' | 'hunger' | 'exposed' | 'focus' | 'pain' | 'warmth' | 'bindingHour' | 'longDark' | 'presence' | 'wind';
@@ -271,11 +303,13 @@ interface ActiveGraph {
 interface AmbientGraph extends ActiveGraph {
   output: GainNode;
   tension?: GainNode;
+  air?: AudioBufferSourceNode;
   mapId: AmbienceMap;
   stopping: boolean;
 }
 
-type Bus = 'sfx' | 'ambient';
+/** `dry`: interface and gadget sounds that belong to the player, not the room. */
+type Bus = 'sfx' | 'ambient' | 'dry';
 
 interface ToneVoice {
   frequency: number;
@@ -302,6 +336,38 @@ interface NoiseVoice {
   spatial?: SpatialAudioMix;
   bus?: Bus;
 }
+
+interface ClipVoice {
+  gain: number;
+  /** Playback speed (pitch); defaults to a small random variation. */
+  rate?: number;
+  delay?: number;
+  spatial?: SpatialAudioMix;
+  bus?: Bus;
+  /** Cut the clip short (s). */
+  length?: number;
+  lowpass?: number;
+}
+
+/** Random events per map: clip, level, and how often it is drawn. Kept distinct from every gameplay cue. */
+const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind; gain: number; weight: number }>> = {
+  'research-facility': [
+    { kind: 'groanMetal', gain: 0.34, weight: 4 }, { kind: 'slam', gain: 0.3, weight: 2 }, { kind: 'drip', gain: 0.4, weight: 3 },
+    { kind: 'tink', gain: 0.24, weight: 3 }, { kind: 'radio', gain: 0.08, weight: 1 }, { kind: 'arc', gain: 0.42, weight: 2 }, { kind: 'powerSag', gain: 0.34, weight: 2 },
+  ],
+  'hollow-lane': [
+    { kind: 'owl', gain: 0.1, weight: 3 }, { kind: 'dog', gain: 0.28, weight: 2 }, { kind: 'windChime', gain: 0.1, weight: 3 },
+    { kind: 'branch', gain: 0.45, weight: 2 }, { kind: 'creakDoor', gain: 0.2, weight: 2 }, { kind: 'thunder', gain: 0.5, weight: 3 },
+  ],
+  'ashgrove-manor': [
+    { kind: 'creakFloor', gain: 0.24, weight: 4 }, { kind: 'creakDoor', gain: 0.24, weight: 3 }, { kind: 'knock', gain: 0.26, weight: 2 },
+    { kind: 'musicBox', gain: 0.12, weight: 1 }, { kind: 'scurry', gain: 0.34, weight: 2 }, { kind: 'moan', gain: 0.2, weight: 3 }, { kind: 'thunder', gain: 0.4, weight: 2 },
+  ],
+};
+/** Score notes in semitones from A2: a few low bowed tones, never a tune. */
+const SCORE_NOTES: Record<SoundPlace, readonly number[]> = {
+  'research-facility': [-12, -5, -4, 0, 1], 'hollow-lane': [-9, -5, -2, 0, 3], 'ashgrove-manor': [-12, -8, -4, 0, 3, 6],
+};
 
 function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -397,6 +463,15 @@ export class GameAudio {
   private nextBeatAt = 0;
   private tensionLevel = 0;
   private nextAmbientEventAt = 0;
+  private bank?: SoundBank;
+  private room?: ConvolverNode;
+  private roomReturn?: GainNode;
+  private roomSends: GainNode[] = [];
+  private nextBreathAt = 0;
+  private nextScoreAt = 0;
+  private lastAmbientEvent?: AmbientEventKind;
+  /** Called as an ambient event starts, so the world can show what is heard. */
+  onAmbientEvent?: (kind: AmbientEventKind) => void;
 
   /** Current normalized user volume, before the fixed master gain cap. */
   get volumeLevel(): number { return this.volume; }
@@ -483,7 +558,26 @@ export class GameAudio {
           this.echoSend = send;
           this.echoNodes = [send, delay, feedback, damp];
         }
+        // The room: one convolver per map, fed by three sends so distance changes the dry/wet balance.
+        if (typeof context.createConvolver === 'function') {
+          const room = context.createConvolver();
+          const wet = context.createGain();
+          wet.gain.value = 0;
+          room.connect(wet); wet.connect(busOutput);
+          this.roomSends = AUDIO_TUNING.roomSends.map((level) => {
+            const send = context!.createGain();
+            send.gain.value = level;
+            send.connect(room);
+            return send;
+          });
+          this.room = room;
+          this.roomReturn = wet;
+        }
         this.context = context;
+        this.bank = new SoundBank(context, (key) => this.onClipReady(key));
+        this.bank.warm(this.ambienceMap, Object.keys(ROOM_ACOUSTICS) as SoundPlace[]);
+        void this.bank.loadRecordings();
+        this.applyRoom();
         this.master = master;
         this.sfxBus = sfx;
         this.ambienceBus = ambience;
@@ -515,17 +609,19 @@ export class GameAudio {
    * Start the layered ambient bed for a map (default: the last requested map);
    * safe to call repeatedly. Switching maps crossfades.
    */
-  startAmbience(mapId?: AmbienceMap): void {
+  startAmbience(mapId?: MapId): void {
     this.ambienceRequested = true;
     if (mapId) this.setAmbienceMap(mapId);
     if (this.context?.state === 'running') this.startAmbientGraph();
   }
 
   /** Select the ambience map; crossfades if ambience is already playing. */
-  setAmbienceMap(mapId: AmbienceMap): void {
-    if (mapId !== 'research-facility' && mapId !== 'hollow-lane' && mapId !== 'ashgrove-manor') return;
+  setAmbienceMap(map: MapId): void {
+    if (!isMapId(map)) return;
+    const mapId = soundPlace(map);
     if (mapId === this.ambienceMap) return;
     this.ambienceMap = mapId;
+    this.applyRoom();
     if (this.ambient && !this.ambient.stopping) {
       this.fadeAmbient(this.ambient, 1.6);
       this.ambient = undefined;
@@ -629,11 +725,26 @@ export class GameAudio {
       }
     } else this.nextBeatAt = 0;
 
+    if (level >= AUDIO_TUNING.breathFrom) {
+      const fear = (level - AUDIO_TUNING.breathFrom) / (1 - AUDIO_TUNING.breathFrom);
+      if (this.nextBreathAt === 0) this.nextBreathAt = now + 0.8;
+      else if (now >= this.nextBreathAt) {
+        this.playClip('breath', { gain: AUDIO_TUNING.breathGain * (0.45 + 0.55 * fear), rate: 0.95 + 0.2 * fear, bus: 'dry' });
+        this.nextBreathAt = now + 2.7 - 0.9 * fear;
+      }
+    } else this.nextBreathAt = 0;
+
     if (this.ambient && !this.ambient.stopping) {
       if (this.nextAmbientEventAt === 0) this.nextAmbientEventAt = now + this.randomBetween(4, 9);
       else if (now >= this.nextAmbientEventAt) {
         this.ambientEvent(this.ambient.mapId);
         this.nextAmbientEventAt = now + this.randomBetween(AUDIO_TUNING.ambientEventMin, AUDIO_TUNING.ambientEventMax);
+      }
+      if (this.nextScoreAt === 0) this.nextScoreAt = now + this.randomBetween(5, 10);
+      else if (now >= this.nextScoreAt) {
+        this.scoreNote(this.ambient.mapId);
+        const gap = AUDIO_TUNING.scoreCalm + (AUDIO_TUNING.scoreTense - AUDIO_TUNING.scoreCalm) * this.tensionLevel;
+        this.nextScoreAt = now + gap * this.randomBetween(0.7, 1.3);
       }
     }
   }
@@ -649,248 +760,190 @@ export class GameAudio {
   private playCueWithMix(cue: AudioCue, spatial?: SpatialAudioMix): void {
     switch (cue) {
       case 'danger':
-        this.playTone({ frequency: 62, duration: 0.72, gain: 0.2, type: 'sawtooth', attack: 0.11, endFrequency: 48, spatial, lowpass: 900 });
-        this.playTone({ frequency: 91, duration: 0.44, gain: 0.075, attack: 0.08, endFrequency: 73, spatial });
-        this.playNoise({ duration: 0.28, gain: 0.045, center: 360, attack: 0.018, spatial });
+        this.playClip('sting', { gain: 0.3, spatial });
+        this.playClip('growl', { gain: 0.16, delay: 0.1, spatial });
         break;
       case 'whisper':
-        this.playNoise({ duration: 1.35, gain: 0.09, center: 1100, sweepTo: 2300, q: 5, attack: 0.35, spatial });
-        this.playNoise({ duration: 1.1, gain: 0.05, center: 2900, sweepTo: 1700, q: 6, attack: 0.3, delay: 0.2, spatial });
-        this.playNoise({ duration: 0.9, gain: 0.05, center: 650, sweepTo: 520, q: 4, attack: 0.25, delay: 0.45, spatial });
-        this.playTone({ frequency: 430, duration: 0.95, gain: 0.04, attack: 0.2, endFrequency: 295, spatial });
+        this.playClip('whisper', { gain: 0.26, spatial });
+        this.playClip('whisper', { gain: 0.12, rate: 0.82, delay: 0.35, spatial });
         break;
       case 'attack':
-        this.playNoise({ duration: 0.24, gain: 0.12, center: 2600, sweepTo: 520, q: 1.4, attack: 0.02, spatial });
-        this.playTone({ frequency: 78, duration: 0.34, gain: 0.26, type: 'sawtooth', attack: 0.012, endFrequency: 38, spatial, lowpass: 700 });
-        this.playTone({ frequency: 148, duration: 0.22, gain: 0.08, type: 'square', attack: 0.012, endFrequency: 62, spatial, lowpass: 1200 });
+        this.playClip('attack', { gain: 0.36, spatial });
         break;
       case 'flare':
-        this.playNoise({ duration: 0.12, gain: 0.1, center: 4200, q: 0.7, attack: 0.003, spatial });
-        this.playNoise({ duration: 1.6, gain: 0.045, center: 3000, q: 1.8, attack: 0.05, delay: 0.06, spatial });
-        this.playTone({ frequency: 520, duration: 0.72, gain: 0.12, attack: 0.025, endFrequency: 1180, spatial });
-        this.playTone({ frequency: 780, duration: 0.58, gain: 0.045, type: 'triangle', attack: 0.06, endFrequency: 1320, spatial });
+        this.playClip('flare', { gain: 0.34, spatial });
+        this.playTone({ frequency: 520, duration: 0.72, gain: 0.05, attack: 0.025, endFrequency: 1180, spatial });
         break;
       case 'pickup':
-        this.playTone({ frequency: 660, duration: 0.24, gain: 0.16, attack: 0.008, endFrequency: 880 });
-        this.playTone({ frequency: 990, duration: 0.32, gain: 0.11, attack: 0.1, endFrequency: 1180 });
+        this.playClip('cloth', { gain: 0.1, bus: 'dry' });
+        this.playClip('chime', { gain: 0.13, delay: 0.04, rate: 1, bus: 'dry' });
         break;
       case 'roundStart':
-        this.playTone({ frequency: 58, duration: 2.6, gain: 0.26, attack: 0.01, endFrequency: 28 });
-        this.playNoise({ duration: 1.8, gain: 0.08, center: 180, filterType: 'lowpass', q: 0.7, attack: 0.02 });
-        this.playTone({ frequency: 110, duration: 2.2, gain: 0.05, type: 'sawtooth', attack: 0.9, endFrequency: 116, lowpass: 900 });
-        this.playTone({ frequency: 155.6, duration: 2.2, gain: 0.04, type: 'sawtooth', attack: 0.9, endFrequency: 147, lowpass: 900 });
-        this.playTone({ frequency: 880, duration: 2.4, gain: 0.05, type: 'triangle', attack: 0.004, delay: 0.05 });
-        this.playTone({ frequency: 1244, duration: 2, gain: 0.03, attack: 0.004, delay: 0.08 });
+        this.playClip('braam', { gain: 0.5, rate: 1 });
+        this.playClip('spiritBell', { gain: 0.07, rate: 0.84, delay: 0.08 });
+        this.playClip('creakDoor', { gain: 0.07, delay: 1.5 });
         break;
       case 'roundEnd':
-        this.playTone({ frequency: 196, duration: 2.2, gain: 0.12, attack: 0.025, endFrequency: 98 });
-        this.playTone({ frequency: 233, duration: 2.2, gain: 0.08, type: 'triangle', attack: 0.08, endFrequency: 117, delay: 0.1 });
-        this.playNoise({ duration: 2, gain: 0.05, center: 600, sweepTo: 200, attack: 1.2 });
-        this.playTone({ frequency: 50, duration: 2, gain: 0.2, attack: 0.01, endFrequency: 30, delay: 1.1 });
+        this.playClip('choirDark', { gain: 0.24, rate: 1 });
+        this.playClip('boom', { gain: 0.4, delay: 1.1 });
         break;
       case 'roundRestart':
-        this.playTone({ frequency: 145, duration: 0.22, gain: 0.12, attack: 0.012 });
-        this.playTone({ frequency: 220, duration: 0.22, gain: 0.12, attack: 0.012, delay: 0.23 });
+        this.playClip('riser', { gain: 0.14, rate: 1.4 });
+        this.playTone({ frequency: 220, duration: 0.3, gain: 0.08, attack: 0.012, delay: 1.2 });
         break;
       case 'reveal':
-        this.playNoise({ duration: 1.3, gain: 0.09, center: 300, sweepTo: 3200, q: 2.5, attack: 1, spatial });
-        this.playTone({ frequency: 38, duration: 1.6, gain: 0.22, attack: 0.6, endFrequency: 30, spatial });
-        this.playTone({ frequency: 620, duration: 0.9, gain: 0.035, type: 'sawtooth', attack: 0.5, endFrequency: 880, delay: 0.4, spatial, lowpass: 2400 });
+        this.playClip('riser', { gain: 0.24, rate: 1.35, spatial });
+        this.playClip('growl', { gain: 0.3, delay: 0.5, spatial });
         break;
       case 'marked':
-        this.playNoise({ duration: 0.9, gain: 0.07, center: 3800, q: 1.5, attack: 0.004, spatial });
-        this.playTone({ frequency: 1480, duration: 0.5, gain: 0.05, type: 'square', attack: 0.004, endFrequency: 900, spatial, lowpass: 3000 });
-        this.playTone({ frequency: 90, duration: 0.7, gain: 0.12, type: 'sawtooth', attack: 0.01, endFrequency: 60, spatial, lowpass: 800 });
+        this.playClip('scald', { gain: 0.24, spatial });
+        this.playTone({ frequency: 1480, duration: 0.5, gain: 0.03, type: 'square', attack: 0.004, endFrequency: 900, spatial, lowpass: 3000 });
         break;
       case 'incapacitated':
-        this.playTone({ frequency: 82, duration: 2.6, gain: 0.24, type: 'sawtooth', attack: 0.01, endFrequency: 30, lowpass: 600 });
-        this.playNoise({ duration: 1.2, gain: 0.12, center: 220, filterType: 'lowpass', q: 0.7, attack: 0.005 });
-        this.playTone({ frequency: 3100, duration: 3.5, gain: 0.022, attack: 0.3 });
+        this.playClip('hit', { gain: 0.42, rate: 0.85 });
+        this.playClip('bodyFall', { gain: 0.42, delay: 0.16 });
+        this.playClip('gasp', { gain: 0.16, delay: 0.1 });
+        this.playClip('boom', { gain: 0.28, delay: 0.2 });
+        this.playTone({ frequency: 3100, duration: 3.5, gain: 0.018, attack: 0.3, bus: 'dry' });
         break;
       case 'remoteIncapacitated':
-        this.playTone({ frequency: 120, duration: 1.4, gain: 0.14, type: 'sawtooth', attack: 0.01, endFrequency: 40, spatial, lowpass: 900 });
-        this.playNoise({ duration: 0.3, gain: 0.07, center: 900, q: 0.9, attack: 0.005, spatial });
+        this.playClip('gasp', { gain: 0.24, spatial });
+        this.playClip('bodyFall', { gain: 0.42, delay: 0.12, spatial });
         break;
       case 'hit':
-        this.playTone({ frequency: 120, duration: 0.25, gain: 0.25, attack: 0.003, endFrequency: 45, spatial });
-        this.playNoise({ duration: 0.12, gain: 0.11, center: 1400, q: 0.9, attack: 0.002, spatial });
+        this.playClip('hit', { gain: 0.6, spatial });
         break;
       case 'throw':
-        this.playNoise({ duration: 0.32, gain: 0.08, center: 500, sweepTo: 1800, q: 1.6, attack: 0.12, spatial });
+        this.playClip('cloth', { gain: 0.2, rate: 1.1, spatial });
         break;
       case 'disturb':
-        this.playNoise({ duration: 0.45, gain: 0.09, center: 380, sweepTo: 900, q: 1.2, attack: 0.02, spatial });
-        this.playTone({ frequency: 128, duration: 0.3, gain: 0.13, type: 'triangle', attack: 0.008, endFrequency: 74, spatial });
-        this.playTone({ frequency: 210, duration: 0.5, gain: 0.03, type: 'sawtooth', attack: 0.1, endFrequency: 160, delay: 0.1, spatial, lowpass: 1100 });
+        this.playClip('clatter', { gain: 0.24, rate: 0.85, spatial });
+        this.playClip('creakFloor', { gain: 0.14, delay: 0.25, spatial });
         break;
       case 'motion':
-        this.playTone({ frequency: 1320, duration: 0.12, gain: 0.05, attack: 0.004 });
-        this.playTone({ frequency: 1760, duration: 0.1, gain: 0.03, attack: 0.004, delay: 0.14 });
+        this.playTone({ frequency: 1320, duration: 0.12, gain: 0.05, attack: 0.004, bus: 'dry' });
+        this.playTone({ frequency: 1760, duration: 0.1, gain: 0.03, attack: 0.004, delay: 0.14, bus: 'dry' });
         break;
       case 'flashlight':
-        this.playNoise({ duration: 0.025, gain: 0.05, center: 3000, q: 3, attack: 0.002 });
-        this.playTone({ frequency: 2200, duration: 0.025, gain: 0.015, type: 'square', attack: 0.002 });
+        this.playClip('click', { gain: 0.16 });
         break;
       case 'wardLit':
-        // Major third for hope, a tritone shimmer underneath so it never sounds safe.
-        this.playTone({ frequency: 55, duration: 1.8, gain: 0.22, attack: 0.01, endFrequency: 41 });
-        this.playTone({ frequency: 220, duration: 3.4, gain: 0.09, attack: 0.05 });
-        this.playTone({ frequency: 277.2, duration: 3.2, gain: 0.07, attack: 0.12, delay: 0.08 });
-        this.playTone({ frequency: 329.6, duration: 3, gain: 0.065, attack: 0.18, delay: 0.16 });
-        this.playTone({ frequency: 440, duration: 2.8, gain: 0.05, type: 'triangle', attack: 0.25, delay: 0.24 });
-        this.playTone({ frequency: 311.1, duration: 3.2, gain: 0.03, type: 'sawtooth', attack: 0.9, lowpass: 1600, delay: 0.3 });
-        this.playTone({ frequency: 880, duration: 2.4, gain: 0.06, type: 'triangle', attack: 0.004, delay: 0.02 });
-        this.playTone({ frequency: 1318.5, duration: 2, gain: 0.03, attack: 0.004, delay: 0.03 });
-        this.playNoise({ duration: 2, gain: 0.04, center: 2400, sweepTo: 6000, q: 1.2, attack: 0.6 });
+        // A choir that arrives with the flame: hope, in a place that has not earned it.
+        this.playClip('ignite', { gain: 0.3, rate: 0.85 });
+        this.playClip('choirHope', { gain: 0.26, rate: 1, delay: 0.1 });
+        this.playClip('bell', { gain: 0.16, rate: 1.496 });
         break;
       case 'wardPulse':
-        this.playTone({ frequency: 110, duration: 0.55, gain: 0.14, attack: 0.05, endFrequency: 104, spatial });
+        this.playTone({ frequency: 110, duration: 0.55, gain: 0.13, attack: 0.05, endFrequency: 104, spatial });
         this.playTone({ frequency: 220, duration: 0.45, gain: 0.05, type: 'triangle', attack: 0.06, spatial });
-        this.playTone({ frequency: 329.6, duration: 0.5, gain: 0.025, attack: 0.1, spatial });
-        this.playNoise({ duration: 0.4, gain: 0.03, center: 640, q: 6, attack: 0.08, spatial });
+        this.playClip('ignite', { gain: 0.08, rate: 1.25, length: 0.5, spatial });
         break;
       case 'revive':
-        this.playTone({ frequency: 261.6, duration: 1.4, gain: 0.07, attack: 0.15, spatial });
-        this.playTone({ frequency: 392, duration: 1.3, gain: 0.05, attack: 0.2, delay: 0.08, spatial });
-        this.playTone({ frequency: 523.3, duration: 1.1, gain: 0.03, type: 'triangle', attack: 0.25, delay: 0.16, spatial });
+        this.playClip('gasp', { gain: 0.2, rate: 1.08, spatial });
+        this.playTone({ frequency: 261.6, duration: 1.4, gain: 0.06, attack: 0.15, delay: 0.15, spatial });
+        this.playTone({ frequency: 392, duration: 1.3, gain: 0.045, attack: 0.2, delay: 0.25, spatial });
         break;
       case 'blackout':
-        // Electrical failure crunch, mains dying, then a sub pressure drop.
-        this.playNoise({ duration: 0.35, gain: 0.22, center: 1800, q: 0.6, attack: 0.002 });
-        this.playTone({ frequency: 120, duration: 0.4, gain: 0.08, type: 'square', attack: 0.002, endFrequency: 40, lowpass: 2500 });
-        for (const delay of [0.05, 0.13, 0.26]) this.playNoise({ duration: 0.04, gain: 0.1, center: 5000, q: 1.5, attack: 0.002, delay });
-        this.playTone({ frequency: 100, duration: 1.2, gain: 0.06, type: 'sawtooth', attack: 0.01, endFrequency: 30, lowpass: 600 });
-        this.playTone({ frequency: 70, duration: 1.8, gain: 0.25, attack: 0.02, endFrequency: 28, delay: 0.1 });
+        this.playClip('powerDown', { gain: 0.5, rate: 1 });
+        this.playClip('growl', { gain: 0.12, delay: 0.9 });
         break;
       case 'blackoutDistant':
-        for (const delay of [0, 0.11, 0.3]) this.playNoise({ duration: 0.035, gain: 0.07, center: 3500, q: 1.5, attack: 0.002, delay, spatial });
-        this.playTone({ frequency: 100, duration: 0.6, gain: 0.05, type: 'sawtooth', attack: 0.01, endFrequency: 50, lowpass: 800, spatial });
+        this.playClip('arc', { gain: 0.24, spatial });
+        this.playClip('slam', { gain: 0.2, delay: 0.25, spatial });
         break;
       case 'blackoutCast':
-        this.playNoise({ duration: 0.7, gain: 0.08, center: 200, sweepTo: 2000, q: 1.2, attack: 0.5 });
-        this.playTone({ frequency: 90, duration: 0.8, gain: 0.14, attack: 0.3, endFrequency: 45 });
+        this.playClip('riser', { gain: 0.16, rate: 2.2 });
+        this.playClip('powerDown', { gain: 0.24, rate: 0.9, delay: 0.6 });
         break;
       case 'decoyCast':
-        this.playNoise({ duration: 0.3, gain: 0.05, center: 3000, sweepTo: 1200, q: 4, attack: 0.1 });
-        this.playTone({ frequency: 600, duration: 0.25, gain: 0.03, type: 'triangle', attack: 0.05, endFrequency: 300 });
+        this.playClip('whisper', { gain: 0.1, rate: 1.3, length: 0.6 });
         break;
       case 'motionClear':
-        this.playTone({ frequency: 660, duration: 0.07, gain: 0.06, attack: 0.004, endFrequency: 620 });
-        this.playTone({ frequency: 440, duration: 0.09, gain: 0.045, attack: 0.004, delay: 0.1 });
+        this.playTone({ frequency: 660, duration: 0.07, gain: 0.06, attack: 0.004, endFrequency: 620, bus: 'dry' });
+        this.playTone({ frequency: 440, duration: 0.09, gain: 0.045, attack: 0.004, delay: 0.1, bus: 'dry' });
         break;
       case 'exposedHiss':
-        this.playNoise({ duration: 0.7, gain: 0.22, center: 3000, filterType: 'highpass', q: 0.7, attack: 0.01 });
-        this.playNoise({ duration: 0.6, gain: 0.1, center: 7000, q: 2, attack: 0.02 });
-        this.playTone({ frequency: 180, duration: 0.5, gain: 0.06, type: 'sawtooth', attack: 0.01, endFrequency: 90, lowpass: 1200 });
+        this.playClip('scald', { gain: 0.36 });
         break;
       case 'exposeSting':
-        this.playTone({ frequency: 1568, duration: 0.4, gain: 0.035, type: 'triangle', attack: 0.005 });
+        this.playTone({ frequency: 1568, duration: 0.4, gain: 0.03, type: 'triangle', attack: 0.005 });
         this.playTone({ frequency: 1661, duration: 0.35, gain: 0.02, attack: 0.01, delay: 0.02 });
         break;
       case 'empowered':
-        this.playTone({ frequency: 55, duration: 1.2, gain: 0.12, type: 'sawtooth', attack: 0.4, endFrequency: 73, lowpass: 500 });
-        this.playTone({ frequency: 36, duration: 1.5, gain: 0.2, attack: 0.3 });
-        this.playNoise({ duration: 1, gain: 0.05, center: 300, q: 1, attack: 0.4 });
+        this.playClip('growl', { gain: 0.4 });
+        this.playClip('boom', { gain: 0.22, delay: 0.25 });
         break;
       case 'batteryLow':
-        for (const delay of [0, 0.07, 0.19]) {
-          this.playTone({ frequency: 120, duration: 0.03, gain: 0.03, type: 'square', attack: 0.002, lowpass: 2000, delay });
-          this.playNoise({ duration: 0.03, gain: 0.03, center: 4000, q: 1.5, attack: 0.002, delay });
-        }
+        this.playClip('arc', { gain: 0.05, bus: 'dry' });
         break;
       case 'batteryDead':
-        this.playNoise({ duration: 0.02, gain: 0.09, center: 2500, q: 3, attack: 0.002 });
-        this.playTone({ frequency: 1800, duration: 0.18, gain: 0.02, type: 'triangle', attack: 0.003, endFrequency: 300, delay: 0.02 });
+        this.playClip('click', { gain: 0.16, rate: 0.85 });
+        this.playTone({ frequency: 1800, duration: 0.18, gain: 0.015, type: 'triangle', attack: 0.003, endFrequency: 300, delay: 0.02, bus: 'dry' });
         break;
       case 'roundWinHumans':
-        this.playTone({ frequency: 130.8, duration: 3, gain: 0.08, attack: 0.6 });
-        for (const [f, delay] of [[196, 0], [261.6, 0.18], [329.6, 0.36]] as const) this.playTone({ frequency: f, duration: 0.7, gain: 0.08, type: 'triangle', attack: 0.01, delay });
-        this.playTone({ frequency: 392, duration: 2.6, gain: 0.07, attack: 0.05, delay: 0.54 });
-        this.playTone({ frequency: 523.3, duration: 2.4, gain: 0.05, attack: 0.1, delay: 0.6 });
-        this.playTone({ frequency: 369.99, duration: 2.2, gain: 0.015, type: 'sawtooth', attack: 1, lowpass: 1400, delay: 0.7 });
+        this.playClip('choirHour', { gain: 0.28, rate: 1 });
+        this.playClip('bell', { gain: 0.22, rate: 0.89 });
+        this.playClip('bell', { gain: 0.16, rate: 1.335, delay: 0.7 });
+        this.playClip('ignite', { gain: 0.16 });
         break;
       case 'roundWinEntity':
-        this.playTone({ frequency: 41, duration: 3, gain: 0.24, attack: 0.3, endFrequency: 36 });
-        this.playTone({ frequency: 82.4, duration: 2.6, gain: 0.08, type: 'sawtooth', attack: 0.5, lowpass: 600 });
-        this.playTone({ frequency: 98, duration: 2.6, gain: 0.06, type: 'sawtooth', attack: 0.6, lowpass: 600, delay: 0.2 });
-        this.playTone({ frequency: 116.5, duration: 2.4, gain: 0.05, type: 'sawtooth', attack: 0.7, lowpass: 700, delay: 0.4 });
-        this.playNoise({ duration: 2.4, gain: 0.06, center: 900, sweepTo: 180, q: 2, attack: 0.8 });
+        this.playClip('choirDark', { gain: 0.32, rate: 0.75 });
+        this.playClip('growl', { gain: 0.34, delay: 0.4 });
+        this.playClip('boom', { gain: 0.36 });
         break;
       case 'veilSizzle':
-        for (const delay of [0, 0.035, 0.08]) this.playNoise({ duration: 0.05, gain: 0.07, center: 4200 * this.vary(0.2), q: 2.2, attack: 0.002, delay, spatial });
-        this.playTone({ frequency: 3100, duration: 0.09, gain: 0.015, type: 'square', attack: 0.002, endFrequency: 2400, lowpass: 6000, spatial });
+        this.playClip('sizzle', { gain: 0.2, spatial });
         break;
       case 'unveiled':
-        // Room-wide shriek: gliding screech, inharmonic overtone, noise tear, sub hit.
-        this.playTone({ frequency: 1300, duration: 1.4, gain: 0.1, type: 'sawtooth', attack: 0.02, endFrequency: 2500, lowpass: 5000 });
-        this.playTone({ frequency: 1870, duration: 1.2, gain: 0.05, type: 'sawtooth', attack: 0.03, endFrequency: 1150, lowpass: 4800 });
-        this.playNoise({ duration: 1.1, gain: 0.12, center: 3200, sweepTo: 900, q: 1.6, attack: 0.01 });
-        this.playTone({ frequency: 48, duration: 1.4, gain: 0.26, attack: 0.005, endFrequency: 30 });
+        this.playClip('shriek', { gain: 0.42 });
         break;
       case 'bindSeal':
-        this.playTone({ frequency: 40, duration: 3, gain: 0.3, attack: 0.005, endFrequency: 26 });
-        this.playNoise({ duration: 1.4, gain: 0.12, center: 160, filterType: 'lowpass', q: 0.7, attack: 0.003 });
-        this.playTone({ frequency: 82.4, duration: 2.6, gain: 0.1, type: 'triangle', attack: 0.01, endFrequency: 61.7 });
-        this.playTone({ frequency: 164.8, duration: 2.2, gain: 0.05, attack: 0.2, delay: 0.15 });
-        this.playTone({ frequency: 246.9, duration: 2, gain: 0.035, attack: 0.3, delay: 0.25 });
+        this.playClip('boom', { gain: 0.5, rate: 0.85 });
+        this.playClip('bell', { gain: 0.28, rate: 0.56, delay: 0.05 });
+        this.playClip('choirDark', { gain: 0.12, delay: 0.2 });
         break;
       case 'snuff':
-        this.playNoise({ duration: 0.9, gain: 0.16, center: 900, sweepTo: 220, q: 1.4, attack: 0.02 });
-        this.playNoise({ duration: 0.5, gain: 0.08, center: 4200, sweepTo: 1500, q: 1, attack: 0.01 });
-        this.playNoise({ duration: 1.8, gain: 0.08, center: 500, sweepTo: 1400, q: 0.9, attack: 0.5, delay: 0.2 });
-        this.playTone({ frequency: 62, duration: 1.2, gain: 0.16, attack: 0.01, endFrequency: 36 });
+        this.playClip('snuff', { gain: 0.42 });
+        this.playClip('whisper', { gain: 0.1, rate: 0.75, delay: 0.5 });
         break;
       case 'snuffDistant':
-        this.playTone({ frequency: 58, duration: 1, gain: 0.2, attack: 0.008, endFrequency: 34, spatial });
-        this.playNoise({ duration: 0.4, gain: 0.05, center: 260, filterType: 'lowpass', q: 0.7, attack: 0.01, spatial });
+        this.playClip('boom', { gain: 0.2, length: 1.6, spatial });
+        this.playClip('snuff', { gain: 0.16, spatial });
         break;
       case 'bindingHour':
-        for (const [f, delay] of [[130.8, 0], [196, 0.2], [261.6, 0.4], [329.6, 0.6], [392, 0.8]] as const) {
-          this.playTone({ frequency: f, duration: 3.2 - delay, gain: 0.07, type: 'sawtooth', attack: 0.4, lowpass: 2200, delay });
-          this.playTone({ frequency: f * 2, duration: 2.8 - delay, gain: 0.025, attack: 0.5, delay });
-        }
-        this.playTone({ frequency: 65.4, duration: 3.6, gain: 0.18, attack: 0.6 });
-        this.playNoise({ duration: 3, gain: 0.04, center: 1800, sweepTo: 5000, q: 1.5, attack: 1.2 });
+        this.playClip('choirHour', { gain: 0.34, rate: 1 });
+        this.playClip('bell', { gain: 0.26, rate: 0.89 });
+        this.playClip('riser', { gain: 0.08 });
         break;
       case 'longDark':
-        this.playTone({ frequency: 44, duration: 3.5, gain: 0.3, attack: 0.02, endFrequency: 24 });
-        this.playTone({ frequency: 88, duration: 2.5, gain: 0.08, type: 'sawtooth', attack: 0.05, endFrequency: 44, lowpass: 400 });
-        this.playNoise({ duration: 2.5, gain: 0.07, center: 300, sweepTo: 90, q: 1, attack: 0.3 });
+        this.playClip('powerDown', { gain: 0.34, rate: 0.7 });
+        this.playClip('boom', { gain: 0.44, rate: 0.75, delay: 0.2 });
+        this.playClip('choirDark', { gain: 0.16, rate: 0.8, delay: 0.5 });
         break;
       case 'clockTick':
-        this.playNoise({ duration: 0.025, gain: 0.11, center: 3200, q: 4, attack: 0.002 });
-        this.playTone({ frequency: 1400, duration: 0.04, gain: 0.03, type: 'triangle', attack: 0.002 });
+        this.playClip('click', { gain: 0.14, rate: 0.62 });
         this.playTone({ frequency: 90, duration: 0.12, gain: 0.08, attack: 0.003, endFrequency: 60 });
         break;
       case 'pingBell':
-        this.playTone({ frequency: 523.3, duration: 3, gain: 0.12, type: 'triangle', attack: 0.004, spatial });
-        this.playTone({ frequency: 523.3 * 2.76, duration: 1.6, gain: 0.04, attack: 0.004, spatial });
-        this.playTone({ frequency: 523.3 * 5.4, duration: 0.8, gain: 0.015, attack: 0.004, spatial });
-        this.playTone({ frequency: 261.6, duration: 2.6, gain: 0.06, attack: 0.01, spatial });
+        this.playClip('spiritBell', { gain: 0.24, rate: 1, spatial });
         break;
       case 'pingCast':
-        this.playTone({ frequency: 880, duration: 0.8, gain: 0.04, attack: 0.05, endFrequency: 860 });
-        this.playNoise({ duration: 0.6, gain: 0.03, center: 2400, sweepTo: 900, q: 5, attack: 0.15 });
+        this.playClip('spiritBell', { gain: 0.09, rate: 1.7 });
         break;
       case 'lanternTake':
-        this.playNoise({ duration: 0.55, gain: 0.12, center: 500, sweepTo: 2600, q: 0.9, attack: 0.12, spatial });
-        this.playNoise({ duration: 0.3, gain: 0.05, center: 3500, q: 1.2, attack: 0.05, delay: 0.15, spatial });
-        this.playTone({ frequency: 110, duration: 0.5, gain: 0.06, attack: 0.1, endFrequency: 165, spatial });
+        this.playClip('ignite', { gain: 0.32, rate: 1.1, spatial });
         break;
       case 'lanternPlace':
-        for (const [f, gain] of [[196, 0.06], [246.9, 0.05], [293.7, 0.045]] as const) this.playTone({ frequency: f, duration: 2.2, gain, type: 'triangle', attack: 0.5, spatial });
-        this.playNoise({ duration: 1.2, gain: 0.04, center: 700, sweepTo: 1800, q: 1, attack: 0.5, spatial });
+        this.playClip('ignite', { gain: 0.22, rate: 0.8, spatial });
+        for (const [f, gain] of [[196, 0.05], [246.9, 0.04], [293.7, 0.035]] as const) this.playTone({ frequency: f, duration: 2.2, gain, type: 'triangle', attack: 0.5, spatial });
         break;
       case 'gutter':
-        this.playNoise({ duration: 0.6, gain: 0.1, center: 1400, sweepTo: 250, q: 1.4, attack: 0.01, spatial });
-        for (const delay of [0.05, 0.18, 0.4]) this.playNoise({ duration: 0.04, gain: 0.05, center: 2000, q: 1.5, attack: 0.002, delay, spatial });
-        this.playNoise({ duration: 1.2, gain: 0.03, center: 600, sweepTo: 200, q: 3, attack: 0.3, delay: 0.3, spatial });
+        this.playClip('snuff', { gain: 0.14, rate: 1.4, spatial });
         break;
       case 'roundLose':
-        this.playTone({ frequency: 311.1, duration: 2.6, gain: 0.08, type: 'sawtooth', attack: 0.05, endFrequency: 155.6, lowpass: 900 });
-        this.playTone({ frequency: 293.7, duration: 2.4, gain: 0.07, attack: 0.05, endFrequency: 146.8 });
-        this.playNoise({ duration: 2, gain: 0.05, center: 800, sweepTo: 150, attack: 1 });
-        this.playTone({ frequency: 45, duration: 2, gain: 0.24, attack: 0.01, endFrequency: 28, delay: 0.9 });
+        this.playClip('sting', { gain: 0.26, rate: 0.7 });
+        this.playClip('choirDark', { gain: 0.24, rate: 0.85, delay: 0.2 });
+        this.playClip('boom', { gain: 0.36, delay: 0.9 });
         break;
     }
   }
@@ -922,17 +975,9 @@ export class GameAudio {
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
     const s = clampNumber(Number.isFinite(speed) ? speed / 8 : 0.5, 0.2, 1);
-    if (kind === 'bottle') {
-      this.playTone({ frequency: 2300 * this.vary(0.06), duration: 0.25, gain: 0.05 * s, type: 'triangle', attack: 0.002, endFrequency: 2100, spatial });
-      this.playNoise({ duration: 0.1, gain: 0.06 * s, center: 5200, q: 2, attack: 0.002, spatial });
-    } else if (kind === 'chair' || kind === 'barrier') {
-      this.playTone({ frequency: 230 * this.vary(0.08), duration: 0.35, gain: 0.05 * s, type: 'square', attack: 0.002, endFrequency: 180, spatial, lowpass: 1500 });
-      this.playTone({ frequency: 95, duration: 0.2, gain: 0.15 * s, attack: 0.002, endFrequency: 50, spatial });
-      this.playNoise({ duration: 0.1, gain: 0.05 * s, center: 1800, attack: 0.002, spatial });
-    } else {
-      this.playTone({ frequency: 140 * this.vary(0.08), duration: 0.2, gain: 0.2 * s, attack: 0.002, endFrequency: 70, spatial });
-      this.playNoise({ duration: 0.12, gain: 0.08 * s, center: 600, attack: 0.002, spatial });
-    }
+    const clip: SampleName = kind === 'bottle' ? 'glass' : kind === 'chair' ? 'clatter' : kind === 'barrier' || kind === 'case' ? 'clang' : 'thudWood';
+    // Harder landings are brighter as well as louder.
+    this.playClip(clip, { gain: (kind === 'bottle' ? 0.34 : 0.3) * s, rate: (0.86 + 0.2 * s) * this.vary(0.06), spatial });
   }
 
   /** Convenience cue for a round start, end, or in-place restart. */
@@ -942,7 +987,7 @@ export class GameAudio {
 
   /** Existing-client-compatible short UI tick. */
   ui(): void {
-    if (this.canPlay()) this.playTone({ frequency: 740, duration: 0.055, gain: 0.045, attack: 0.004, endFrequency: 620 });
+    if (this.canPlay()) this.playTone({ frequency: 740, duration: 0.055, gain: 0.045, attack: 0.004, endFrequency: 620, bus: 'dry' });
   }
 
   /**
@@ -952,22 +997,21 @@ export class GameAudio {
   footstep(role: AudioRole, options: FootstepOptions = {}, listener?: AudioListenerPose): void {
     if (!this.canPlay()) return;
     const pose = listener ?? this.listener;
-    const spatial = options.position && pose ? calculateSpatialAudioMix(options.position, pose) : undefined;
+    const spatial = options.position && pose ? this.place(options.position, pose) : undefined;
     if (options.position && !spatial) return;
     if (spatial?.attenuation === 0) return;
     const level = clampNumber((options.gain ?? 1) * AUDIO_TUNING.footstepGain, 0, 1.5)
       * (options.crouch ? 0.45 : options.sprint ? 1.05 : 0.75) * (options.position ? AUDIO_TUNING.remoteFootstepGain : 1) * (1 - this.hushLevel);
     if (level < 0.01) return;
     const d = clampNumber(Number.isFinite(options.delay) ? options.delay! : 0, 0, 2.9);
-    if (role === 'entity') {
-      this.playTone({ frequency: 52 * this.vary(0.08), duration: 0.22, gain: 0.15 * level, attack: 0.006, endFrequency: 38, spatial, delay: d });
-      this.playNoise({ duration: 0.16, gain: 0.022 * level, center: 260, q: 0.7, attack: 0.01, spatial, delay: d });
-      this.playNoise({ duration: 0.08, gain: 0.007 * level, center: 3200, q: 4, attack: 0.004, delay: d + 0.05, spatial });
-    } else {
-      this.playTone({ frequency: 100 * this.vary(0.08), duration: 0.11, gain: 0.11 * level, type: 'triangle', attack: 0.004, endFrequency: 62, spatial, delay: d });
-      this.playNoise({ duration: options.sprint ? 0.09 : 0.07, gain: 0.03 * level, center: options.crouch ? 500 : options.sprint ? 1100 : 800, q: 0.8, attack: 0.003, spatial, delay: d });
-      if (options.sprint) this.playNoise({ duration: 0.05, gain: 0.012 * level, center: 2400, q: 1.2, attack: 0.003, delay: d + 0.02, spatial });
-    }
+    const at = options.position ?? pose?.position;
+    // The Unseen sounds the same everywhere; shoes take on the floor under them.
+    const clip: SampleName = role === 'entity' ? 'stepEntity' : at ? surfaceAt(this.ambienceMap, at.x, at.z) : 'stepConcrete';
+    this.playClip(clip, {
+      gain: (role === 'entity' ? 0.27 : options.position ? 0.62 : 0.4) * level, delay: d, spatial,
+      rate: (options.crouch ? 0.9 : options.sprint ? 1.06 : 1) * this.vary(0.06),
+      lowpass: options.crouch ? 1500 : options.sprint ? undefined : 7000,
+    });
   }
 
   /**
@@ -1005,7 +1049,7 @@ export class GameAudio {
     if (![position?.x, position?.y, position?.z].every(Number.isFinite)) return;
     const mix = emphasis
       ? this.mapWideMix(position, pose, AUDIO_TUNING.wardPulseEntityFloor, AUDIO_TUNING.wardPulseEntityGain)
-      : calculateSpatialAudioMix(position, pose);
+      : this.place(position, pose);
     if (!mix || mix.attenuation === 0) return;
     this.playCueWithMix('wardPulse', mix);
   }
@@ -1020,6 +1064,7 @@ export class GameAudio {
     if (distance > max) source = { x: pose.position.x + dx / distance * max, y: pose.position.y + dy / distance * max, z: pose.position.z + dz / distance * max };
     const mix = calculateSpatialAudioMix(source, pose);
     mix.attenuation = clampNumber(Math.max(mix.attenuation, floor) * gain, 0, 1.5);
+    this.occlude(mix, position, pose, false);
     return mix;
   }
 
@@ -1044,9 +1089,9 @@ export class GameAudio {
     const mix = motionBearingMix(bearing);
     if (!mix) { this.playCueWithMix('motionClear'); return; }
     const spatial: SpatialAudioMix = { pan: mix.pan, attenuation: mix.gain, distance: 0, lowpass: mix.lowpass };
-    this.playTone({ frequency: mix.frequency, duration: 0.16, gain: 0.12, attack: 0.004, spatial });
-    this.playTone({ frequency: mix.frequency * 1.5, duration: 0.09, gain: 0.04, type: 'triangle', attack: 0.004, spatial });
-    this.playTone({ frequency: mix.frequency * 0.75, duration: 0.28, gain: 0.05, attack: 0.01, delay: 0.18, spatial });
+    this.playTone({ frequency: mix.frequency, duration: 0.16, gain: 0.12, attack: 0.004, spatial, bus: 'dry' });
+    this.playTone({ frequency: mix.frequency * 1.5, duration: 0.09, gain: 0.04, type: 'triangle', attack: 0.004, spatial, bus: 'dry' });
+    this.playTone({ frequency: mix.frequency * 0.75, duration: 0.28, gain: 0.05, attack: 0.01, delay: 0.18, spatial, bus: 'dry' });
   }
 
   /** Containment stinger; escalates with each point (one toll per point, rising pitch and weight). */
@@ -1075,8 +1120,8 @@ export class GameAudio {
   reviveRelief(position?: AudioPosition): void {
     if (!this.canPlay()) return;
     if (position) { this.playCue('revive', position); return; }
-    this.playNoise({ duration: 0.9, gain: 0.07, center: 900, sweepTo: 1600, q: 1.4, attack: 0.6 });
-    this.playNoise({ duration: 1.8, gain: 0.06, center: 1300, sweepTo: 500, q: 1.2, attack: 0.08, delay: 1 });
+    this.playClip('gasp', { gain: 0.26, bus: 'dry' });
+    this.playClip('breath', { gain: 0.16, delay: 0.9, bus: 'dry' });
     for (const [f, gain] of [[196, 0.07], [293.7, 0.055], [392, 0.045]] as const) {
       this.playTone({ frequency: f, duration: 2.8, gain, attack: 0.6, delay: 0.9 });
     }
@@ -1108,7 +1153,7 @@ export class GameAudio {
     if (this.canPlay()) {
       const ranked = sources
         .filter(src => src && typeof src.id === 'string' && [src.position?.x, src.position?.y, src.position?.z].every(Number.isFinite))
-        .map(src => ({ source: src, mix: src.local || !pose ? { pan: 0, attenuation: src.local ? 1 : 0.5, distance: 0, lowpass: 18000 } : calculateSpatialAudioMix(src.position, pose) }))
+        .map(src => ({ source: src, mix: src.local || !pose ? { pan: 0, attenuation: src.local ? 1 : 0.5, distance: 0, lowpass: 18000 } : this.place(src.position, pose) }))
         .filter(entry => entry.mix.attenuation > 0)
         .sort((a, b) => (a.source.local ? -1 : 0) - (b.source.local ? -1 : 0) || a.mix.distance - b.mix.distance)
         .slice(0, AUDIO_TUNING.maxFireLoops);
@@ -1279,7 +1324,7 @@ export class GameAudio {
   noise(kind: 'disturb' | 'whisper' | 'footsteps' | string, sourcePosition?: AudioPosition, listener?: AudioListenerPose): void {
     if (!this.canPlay()) return;
     const pose = listener ?? this.listener;
-    const spatial = sourcePosition && pose ? calculateSpatialAudioMix(sourcePosition, pose) : undefined;
+    const spatial = sourcePosition && pose ? this.place(sourcePosition, pose) : undefined;
     if (spatial?.attenuation === 0) return;
     if (kind === 'whisper') this.playCueWithMix('whisper', spatial);
     else if (kind === 'footsteps' || kind === 'decoy') {
@@ -1331,39 +1376,18 @@ export class GameAudio {
     this.shotTimes[this.shotCursor] = now;
     this.shotCursor = (this.shotCursor + 1) % this.shotTimes.length;
     const lite = this.activeGraphs.size > MAX_VOICES - AUDIO_TUNING.shotVoiceReserve;
-    const v = this.vary(0.05);
-    const tail = now - this.lastShotTailAt > (kind === 'rifle' ? 0.2 : 0.05);
     if (distant) {
-      // A thud with a mid-range crack in it: 58 Hz alone vanished on laptop speakers.
-      this.playNoise({ duration: 0.16, gain: kind === 'shotgun' ? 0.46 : 0.36, center: 620 * v, q: 0.6, attack: 0.003, spatial });
-      if (lite) return;
-      this.playTone({ frequency: 58 * v, duration: 0.35, gain: kind === 'shotgun' ? 0.44 : 0.32, attack: 0.004, endFrequency: 36, spatial });
-      if (tail) {
-        this.lastShotTailAt = now;
-        this.playNoise({ duration: kind === 'shotgun' ? 1.8 : 1.3, gain: 0.16, center: 320, sweepTo: 160, filterType: 'lowpass', q: 0.6, attack: 0.03, delay: 0.05, spatial });
-      }
+      this.playClip('shotFar', { gain: kind === 'shotgun' ? 0.7 : 0.55, rate: kind === 'shotgun' ? 0.85 : kind === 'pistol' ? 1.15 : 1, spatial });
       return;
     }
-    if (kind === 'shotgun') {
-      this.playNoise({ duration: 0.1, gain: 0.46, center: 1700 * v, q: 0.5, attack: 0.002, spatial });
-      if (lite) return;
-      this.playTone({ frequency: 56 * v, duration: 0.34, gain: 0.46, attack: 0.003, endFrequency: 30, spatial });
-      this.playTone({ frequency: 120 * v, duration: 0.18, gain: 0.2, type: 'sawtooth', attack: 0.003, endFrequency: 45, spatial, lowpass: 1100 });
-      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 1.1, gain: 0.11, center: 700, sweepTo: 240, q: 0.6, attack: 0.02, delay: 0.04, spatial }); }
-      if (local) this.playNoise({ duration: 0.05, gain: 0.05, center: 2600, q: 3, attack: 0.003, delay: 0.42, spatial });
-    } else if (kind === 'pistol') {
-      this.playNoise({ duration: 0.05, gain: 0.36, center: 3400 * v, q: 0.8, attack: 0.002, spatial });
-      if (lite) return;
-      this.playTone({ frequency: 95 * v, duration: 0.09, gain: 0.27, attack: 0.003, endFrequency: 50, spatial });
-      this.playTone({ frequency: 240 * v, duration: 0.06, gain: 0.09, type: 'square', attack: 0.002, endFrequency: 110, spatial, lowpass: 2200 });
-      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.4, gain: 0.06, center: 1200, sweepTo: 500, q: 0.7, attack: 0.015, delay: 0.03, spatial }); }
-    } else {
-      this.playNoise({ duration: 0.06, gain: 0.42, center: 2600 * v, q: 0.6, attack: 0.002, spatial });
-      if (lite) return;
-      this.playTone({ frequency: 72 * v, duration: 0.13, gain: 0.34, attack: 0.003, endFrequency: 40, spatial });
-      this.playTone({ frequency: 150 * v, duration: 0.08, gain: 0.13, type: 'sawtooth', attack: 0.002, endFrequency: 60, spatial, lowpass: 1500 });
-      if (tail) { this.lastShotTailAt = now; this.playNoise({ duration: 0.55, gain: 0.08, center: 900, sweepTo: 380, q: 0.6, attack: 0.02, delay: 0.03, spatial }); }
+    this.playClip(kind, { gain: kind === 'pistol' ? 0.64 : 0.72, rate: this.vary(0.035), spatial });
+    if (lite) return;
+    // The slap off the surroundings, once per burst: it separates indoors from a firing range.
+    if (now - this.lastShotTailAt > (kind === 'rifle' ? 0.2 : 0.05)) {
+      this.lastShotTailAt = now;
+      this.playClip('shotFar', { gain: kind === 'pistol' ? 0.1 : 0.17, delay: 0.03, rate: 1.2, spatial });
     }
+    if (kind === 'shotgun') this.playClip('pump', { gain: 0.16, delay: 0.42, spatial });
   }
 
   /** Gunshot placement: ordinary panning, but one continuous falloff that reaches across the map. */
@@ -1372,7 +1396,8 @@ export class GameAudio {
     if (!mix) return undefined;
     const carry = 1 / (1 + Math.pow(Math.max(0, distance - 3) / AUDIO_TUNING.shotReference, 1.3));
     mix.attenuation = Math.max(AUDIO_TUNING.shotDistantFloor, carry);
-    mix.lowpass = clampNumber(Math.min(mix.lowpass ?? 18000, 17000 * Math.exp(-distance / 16)), 700, 18000);
+    // Walls dull a gunshot but never hide it: it must always give the shooter away.
+    mix.lowpass = clampNumber(Math.min(Math.max(mix.lowpass ?? 18000, 1600), 17000 * Math.exp(-distance / 16)), 700, 18000);
     return mix;
   }
 
@@ -1387,8 +1412,7 @@ export class GameAudio {
   /** Empty-magazine trigger click (local). */
   dryFire(): void {
     if (!this.canPlay()) return;
-    this.playNoise({ duration: 0.025, gain: 0.07, center: 3800, q: 2.5, attack: 0.002 });
-    this.playTone({ frequency: 1600, duration: 0.02, gain: 0.02, type: 'square', attack: 0.002, lowpass: 4000 });
+    this.playClip('click', { gain: 0.2, rate: 1.1, bus: 'dry' });
   }
 
   /** Reload foley timed to the weapon's reload: mag out, mag in, slide/bolt (shotgun: shells, pump). */
@@ -1397,28 +1421,23 @@ export class GameAudio {
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
     const span = clampNumber(reloadMs / 1000, 0.6, 2.9);
-    const click = (delay: number, center: number, gain: number) => {
-      this.playNoise({ duration: 0.035, gain, center, q: 2.2, attack: 0.002, delay, spatial });
-      this.playTone({ frequency: center / 3, duration: 0.03, gain: gain * 0.35, type: 'square', attack: 0.002, delay, spatial, lowpass: 3000 });
-    };
     if (kind === 'shotgun') {
-      for (let i = 0; i < 4; i++) click(0.25 + i * span * 0.17, 2200 * this.vary(0.08), 0.06);
-      click(span * 0.86, 1500, 0.08);
-      click(span * 0.93, 1900, 0.08);
+      for (let i = 0; i < 4; i++) this.playClip('shell', { gain: 0.16, delay: 0.25 + i * span * 0.17, spatial });
+      this.playClip('pump', { gain: 0.24, delay: span * 0.82, spatial });
     } else {
-      click(0.12, 1800, 0.06);
-      this.playNoise({ duration: 0.12, gain: 0.025, center: 1200, q: 1.2, attack: 0.01, delay: 0.16, spatial });
-      click(span * 0.55, 2400, 0.075);
-      click(span * 0.82, kind === 'pistol' ? 3000 : 1600, 0.08);
-      click(span * 0.86, kind === 'pistol' ? 3400 : 2100, 0.06);
+      const rate = kind === 'pistol' ? 1.2 : 1;
+      this.playClip('cloth', { gain: 0.07, spatial });
+      this.playClip('magOut', { gain: 0.18, rate, delay: 0.1, spatial });
+      this.playClip('magIn', { gain: 0.24, rate, delay: span * 0.5, spatial });
+      this.playClip('bolt', { gain: 0.22, rate, delay: span * 0.8, spatial });
     }
   }
 
   /** Weapon swap: cloth rustle and a latch. */
   weaponSwap(): void {
     if (!this.canPlay()) return;
-    this.playNoise({ duration: 0.16, gain: 0.03, center: 900, sweepTo: 1600, q: 0.9, attack: 0.02 });
-    this.playNoise({ duration: 0.03, gain: 0.05, center: 2800, q: 2, attack: 0.002, delay: 0.17 });
+    this.playClip('cloth', { gain: 0.14, bus: 'dry' });
+    this.playClip('click', { gain: 0.12, rate: 0.8, delay: 0.17, bus: 'dry' });
   }
 
   /** Unseen pounce: a tearing screech at launch. */
@@ -1426,9 +1445,8 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playTone({ frequency: 920 * this.vary(0.06), duration: 0.5, gain: 0.18, type: 'sawtooth', attack: 0.015, endFrequency: 300, spatial, lowpass: 3200 });
-    this.playTone({ frequency: 980, duration: 0.42, gain: 0.11, type: 'sawtooth', attack: 0.02, endFrequency: 340, spatial, lowpass: 2600 });
-    this.playNoise({ duration: 0.45, gain: 0.14, center: 3200, sweepTo: 900, q: 1.6, attack: 0.01, spatial });
+    this.playClip('screech', { gain: 0.3, spatial });
+    this.playClip('cloth', { gain: 0.2, rate: 0.6, spatial });
   }
 
   /** Pounce landing (and the knockdown it causes): a heavy body thud. */
@@ -1436,9 +1454,8 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playTone({ frequency: 74, duration: 0.3, gain: 0.26, attack: 0.003, endFrequency: 34, spatial });
-    this.playNoise({ duration: 0.14, gain: 0.08, center: 420, q: 0.8, attack: 0.003, spatial });
-    this.playNoise({ duration: 0.3, gain: 0.03, center: 1600, sweepTo: 700, q: 1, attack: 0.01, delay: 0.05, spatial });
+    this.playClip('pounceLand', { gain: 0.5, spatial });
+    this.playClip('growl', { gain: 0.16, delay: 0.15, length: 1, spatial });
   }
 
   /** The Unseen grips a wall: claws on plaster and a little falling grit. */
@@ -1446,9 +1463,7 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playNoise({ duration: 0.32, gain: 0.06, center: 2100, sweepTo: 800, q: 3, attack: 0.01, spatial });
-    for (const d of [0.02, 0.09, 0.15]) this.playNoise({ duration: 0.03, gain: 0.04, center: 3600 * this.vary(0.15), q: 3, attack: 0.002, delay: d, spatial });
-    this.playNoise({ duration: 0.6, gain: 0.015, center: 5200, q: 1.5, attack: 0.05, delay: 0.2, spatial });
+    this.playClip('claws', { gain: 0.22, spatial });
   }
 
   /** Instant camera: shutter clack, the flash pop and the capacitor's recharge whine. */
@@ -1456,10 +1471,7 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playNoise({ duration: 0.02, gain: 0.17, center: 5200, q: 2, attack: 0.001, spatial });
-    this.playNoise({ duration: 0.03, gain: 0.13, center: 3000, q: 2, attack: 0.001, delay: 0.06, spatial });
-    this.playNoise({ duration: 0.06, gain: 0.18, center: 1400, q: 0.7, attack: 0.002, delay: 0.01, spatial });
-    this.playTone({ frequency: 1700, duration: 1.3, gain: 0.022, attack: 0.25, endFrequency: 5400, delay: 0.15, spatial });
+    this.playClip('camera', { gain: 0.42, rate: 1, spatial });
   }
 
   /** Scanner sweep: rising chirp, then 3/2/1 return beeps for a near/mid/far contact (none: a dull blip). */
@@ -1477,16 +1489,15 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playNoise({ duration: 0.3, gain: 0.05, center: 2600, sweepTo: 4200, q: 2, attack: 0.01, spatial });
-    this.playNoise({ duration: 0.45, gain: 0.035, center: 6000, q: 0.8, attack: 0.03, delay: 0.35, spatial });
-    this.playTone({ frequency: 392, duration: 0.9, gain: 0.04, attack: 0.15, delay: 0.5, spatial });
+    this.playClip('medkit', { gain: 0.2, rate: 1, spatial });
+    this.playTone({ frequency: 392, duration: 0.9, gain: 0.04, attack: 0.15, delay: 0.9, spatial });
   }
 
   /** Spare battery: a snap-in click and the torch filament warming up. */
   batterySwap(): void {
     if (!this.canPlay()) return;
-    this.playNoise({ duration: 0.03, gain: 0.07, center: 2600, q: 2, attack: 0.002 });
-    this.playTone({ frequency: 100, duration: 0.5, gain: 0.03, type: 'sawtooth', attack: 0.2, delay: 0.08, lowpass: 900 });
+    this.playClip('magIn', { gain: 0.16, rate: 1.4, bus: 'dry' });
+    this.playTone({ frequency: 100, duration: 0.5, gain: 0.03, type: 'sawtooth', attack: 0.2, delay: 0.16, lowpass: 900, bus: 'dry' });
   }
 
   /** Feeding completed: wet, restrained, low. */
@@ -1494,10 +1505,7 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    for (const [d, c] of [[0, 260], [0.32, 340], [0.7, 220]] as const) {
-      this.playNoise({ duration: 0.2, gain: 0.05, center: c, q: 3, filterType: 'lowpass', attack: 0.02, delay: d, spatial });
-    }
-    this.playTone({ frequency: 62, duration: 0.8, gain: 0.07, attack: 0.05, endFrequency: 44, spatial });
+    this.playClip('feed', { gain: 0.32, spatial });
   }
 
   /** The Unseen dies (Purge): a long falling wail heard across the map, over a sub drop. */
@@ -1505,10 +1513,7 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const pose = listener ?? this.listener;
     const spatial = position && pose ? this.mapWideMix(position, pose, AUDIO_TUNING.wailFloor, 1) : undefined;
-    this.playTone({ frequency: 720, duration: 2.8, gain: 0.13, type: 'sawtooth', attack: 0.05, endFrequency: 170, spatial, lowpass: 2600 });
-    this.playTone({ frequency: 765, duration: 2.6, gain: 0.08, type: 'sawtooth', attack: 0.08, endFrequency: 150, spatial, lowpass: 2200 });
-    this.playNoise({ duration: 2.4, gain: 0.07, center: 4200, sweepTo: 300, q: 1.2, attack: 0.04, spatial });
-    this.playTone({ frequency: 62, duration: 3.2, gain: 0.2, attack: 0.1, endFrequency: 28, spatial });
+    this.playClip('wail', { gain: 0.5, rate: 1, spatial });
   }
 
   /** A deep bell toll (Bell omen), heard map-wide from its position. */
@@ -1516,30 +1521,19 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const pose = listener ?? this.listener;
     const spatial = position && pose ? this.mapWideMix(position, pose, AUDIO_TUNING.bellFloor, 1) : undefined;
-    const f0 = 98;
-    for (const [ratio, gain, length] of [[0.5, 0.1, 4], [1, 0.12, 3.8], [1.19, 0.06, 3], [1.5, 0.05, 2.6], [2, 0.05, 2.2], [2.74, 0.03, 1.6], [3.01, 0.02, 1.2]] as const) {
-      this.playTone({ frequency: f0 * ratio, duration: length, gain, attack: 0.004, spatial, lowpass: 3000 });
-    }
-    this.playNoise({ duration: 0.08, gain: 0.07, center: 1200, q: 1.2, attack: 0.002, spatial });
+    this.playClip('bell', { gain: 0.42, rate: 0.67, spatial });
   }
 
   /** Omen stinger as the omen begins (non-spatial; the banner shows at the same time). */
   omen(kind: OmenKind): void {
     if (!this.canPlay()) return;
-    // Shared: a low, held swell under a dissonant pair.
-    this.playTone({ frequency: 49, duration: 2.6, gain: 0.14, attack: 0.5, endFrequency: 46 });
-    this.playTone({ frequency: 233, duration: 2.2, gain: 0.03, type: 'triangle', attack: 0.6 });
-    this.playTone({ frequency: 247, duration: 2.2, gain: 0.025, type: 'triangle', attack: 0.6 });
-    if (kind === 'flicker') {
-      for (let i = 0; i < 6; i++) this.playNoise({ duration: 0.04, gain: 0.06, center: 4200 * this.vary(0.25), q: 1.5, attack: 0.002, delay: 0.1 + i * 0.09 * this.vary(0.4) });
-      this.playTone({ frequency: 120, duration: 0.9, gain: 0.04, type: 'square', attack: 0.01, lowpass: 1600 });
-    } else if (kind === 'bloodMoon') {
-      for (const f of [110, 130.8, 164.8]) this.playTone({ frequency: f, duration: 3.2, gain: 0.04, type: 'sawtooth', attack: 0.8, lowpass: 700 });
-    } else if (kind === 'coldWind') {
-      this.playNoise({ duration: 2.4, gain: 0.08, center: 500, sweepTo: 1800, q: 1.4, attack: 0.6 });
-    } else if (kind === 'hush') {
-      this.playNoise({ duration: 1.8, gain: 0.05, center: 2400, sweepTo: 300, q: 0.8, attack: 1.2 });
-    }
+    // Shared: a held, dark swell; then the omen's own voice over it.
+    this.playClip('choirDark', { gain: 0.15, rate: 0.9 });
+    this.playClip('boom', { gain: 0.2 });
+    if (kind === 'flicker') for (let i = 0; i < 4; i++) this.playClip('arc', { gain: 0.2, delay: 0.1 + i * 0.24 * this.vary(0.3) });
+    else if (kind === 'bloodMoon') this.playClip('growl', { gain: 0.28, rate: 0.8, delay: 0.5 });
+    else if (kind === 'coldWind') this.playClip('moan', { gain: 0.4, rate: 1.3 });
+    else if (kind === 'hush') this.playClip('whisper', { gain: 0.2, rate: 0.7, delay: 0.3 });
   }
 
   /**
@@ -1587,7 +1581,7 @@ export class GameAudio {
     this.fadingLayers.clear();
     this.fires.clear();
     this.fadingFires.clear();
-    for (const node of [this.sfxBus, this.ambienceBus, this.voiceBus, ...this.echoNodes, this.muffle, this.master, this.limiter]) {
+    for (const node of [this.sfxBus, this.ambienceBus, this.voiceBus, ...this.echoNodes, this.room, this.roomReturn, ...this.roomSends, this.muffle, this.master, this.limiter]) {
       try { node?.disconnect(); } catch { /* already disconnected */ }
     }
     this.master = undefined;
@@ -1599,6 +1593,11 @@ export class GameAudio {
     this.echoNodes = [];
     this.limiter = undefined;
     this.noiseBuffer = undefined;
+    this.bank?.dispose();
+    this.bank = undefined;
+    this.room = undefined;
+    this.roomReturn = undefined;
+    this.roomSends = [];
     this.context = undefined;
     if (context && context.state !== 'closed') void context.close().catch(() => undefined);
   }
@@ -1858,7 +1857,7 @@ export class GameAudio {
   private buildFire(): FireLoop | undefined {
     const context = this.context;
     const bus = this.sfxBus ?? this.master;
-    const buffer = this.getNoiseBuffer();
+    const buffer = this.bank?.fire();
     if (!context || !bus || !buffer) return undefined;
     const nodes: AudioNode[] = [];
     const sources: AudioScheduledSourceNode[] = [];
@@ -1876,19 +1875,8 @@ export class GameAudio {
       const sputterDepth = context.createGain(); sputterDepth.gain.value = 0; sputterDepth.connect(sputterGain.gain); nodes.push(sputterDepth);
       const sputterLfo = context.createOscillator(); sputterLfo.type = 'square'; sputterLfo.frequency.value = 1.5; sputterLfo.connect(sputterDepth);
       nodes.push(sputterLfo); sources.push(sputterLfo);
-      // Crackle: bright band-passed noise chopped by a fast LFO; body: low rumble.
-      const crackleGain = context.createGain(); crackleGain.gain.value = 0.55; crackleGain.connect(sputterGain); nodes.push(crackleGain);
-      const band = context.createBiquadFilter(); band.type = 'bandpass'; band.frequency.value = 1500; band.Q.value = 0.8; band.connect(crackleGain); nodes.push(band);
-      const chop = context.createOscillator(); chop.type = 'sawtooth'; chop.frequency.value = 17.3;
-      const chopDepth = context.createGain(); chopDepth.gain.value = 0.45; chop.connect(chopDepth); chopDepth.connect(crackleGain.gain);
-      nodes.push(chop, chopDepth); sources.push(chop);
-      const body = context.createBiquadFilter(); body.type = 'lowpass'; body.frequency.value = 280; body.Q.value = 0.7; nodes.push(body);
-      const bodyGain = context.createGain(); bodyGain.gain.value = 0.9; body.connect(bodyGain); bodyGain.connect(sputterGain); nodes.push(bodyGain);
-      const noiseSources: AudioBufferSourceNode[] = [];
-      for (const target of [band, body]) {
-        const s = context.createBufferSource(); s.buffer = buffer; s.loop = true; s.connect(target);
-        nodes.push(s); sources.push(s); noiseSources.push(s);
-      }
+      const flame = context.createBufferSource(); flame.buffer = buffer; flame.loop = true; flame.connect(sputterGain);
+      nodes.push(flame); sources.push(flame);
       loop = { output, muffle, panner, sputterGain, sputterLfo, sputterDepth, nodes, sources };
       const fire = loop;
       const ended = new Set<AudioScheduledSourceNode>();
@@ -1900,8 +1888,8 @@ export class GameAudio {
       }
       const now = context.currentTime;
       sputterLfo.start(now);
-      chop.start(now);
-      noiseSources.forEach((source, i) => source.start(now, Math.random() * (NOISE_BUFFER_SECONDS - 0.1) * (i ? 0.5 : 1)));
+      // Each flame reads the loop from its own place, so two lanterns never crackle in step.
+      flame.start(now, Math.random() * 4);
       return loop;
     } catch {
       if (loop) this.stopGraph(loop);
@@ -1929,53 +1917,128 @@ export class GameAudio {
 
   private spatialFor(position?: AudioPosition): SpatialAudioMix | undefined {
     if (!position || !this.listener) return undefined;
-    return calculateSpatialAudioMix(position, this.listener);
+    return this.place(position, this.listener);
+  }
+
+  /** Spatial mix including the walls in between: duller and a little quieter per wall, never silent. */
+  private place(position: AudioPosition, pose: AudioListenerPose): SpatialAudioMix {
+    const mix = calculateSpatialAudioMix(position, pose);
+    if (mix.attenuation > 0) this.occlude(mix, position, pose, true);
+    return mix;
+  }
+
+  private occlude(mix: SpatialAudioMix, position: AudioPosition, pose: AudioListenerPose, quieter: boolean): void {
+    const walls = wallsBetween(this.ambienceMap, pose.position, position);
+    if (!walls) return;
+    mix.lowpass = Math.min(mix.lowpass ?? 18000, AUDIO_TUNING.wallLowpass[walls - 1]);
+    if (quieter) mix.attenuation *= Math.pow(AUDIO_TUNING.wallGain, walls);
+    mix.walls = walls;
   }
 
   private heartbeat(level: number, delay: number): void {
     const gain = AUDIO_TUNING.heartbeatGain * (0.35 + 0.65 * level);
-    this.playTone({ frequency: 62, duration: 0.15, gain, attack: 0.006, endFrequency: 40, delay });
-    this.playNoise({ duration: 0.08, gain: 0.05 * level, center: 90, filterType: 'lowpass', q: 0.7, attack: 0.004, delay });
-    const dub = delay + 0.13 + 0.08 * (1 - level);
-    this.playTone({ frequency: 55, duration: 0.13, gain: gain * 0.7, attack: 0.006, endFrequency: 38, delay: dub });
+    this.playClip('heart', { gain: gain * 1.1, rate: 1, delay, bus: 'dry' });
+    this.playClip('heart', { gain: gain * 0.75, rate: 1.16, delay: delay + 0.13 + 0.08 * (1 - level), bus: 'dry' });
+  }
+
+  /** Another player's frightened heart, heard through walls by the Unseen. */
+  remoteHeart(level: number, position: AudioPosition): void {
+    if (!this.canPlay() || !this.listener) return;
+    const spatial = this.place(position, this.listener);
+    if (!spatial || spatial.attenuation === 0) return;
+    spatial.lowpass = Math.min(spatial.lowpass ?? 900, 900);
+    const gain = AUDIO_TUNING.remoteHeartGain * (0.4 + 0.6 * clampNumber(level, 0, 1));
+    this.playClip('heart', { gain, rate: 1.05, spatial });
+    this.playClip('heart', { gain: gain * 0.7, rate: 1.2, delay: 0.17, spatial });
+  }
+
+  /** A sound only this player hears (shared/fear.ts). It must pass for the real thing, so it uses the same clips. */
+  phantom(kind: PhantomKind, position: AudioPosition): void {
+    const pose = this.listener;
+    if (!this.canPlay() || !pose) return;
+    if (kind === 'steps') {
+      // Someone walks up behind you, and stops.
+      const steps = 7;
+      for (let i = 0; i < steps; i++) {
+        const k = i / (steps - 1) * 0.72;
+        this.footstep('human', {
+          position: { x: position.x + (pose.position.x - position.x) * k, y: position.y, z: position.z + (pose.position.z - position.z) * k },
+          delay: i * 0.4 * this.vary(0.05),
+        });
+      }
+      return;
+    }
+    const spatial = this.place(position, pose);
+    if (kind === 'whisper') this.playClip('whisper', { gain: 0.62, spatial });
+    else if (kind === 'breath') { this.playClip('breath', { gain: 0.34, rate: 0.85, spatial }); this.playClip('breath', { gain: 0.26, rate: 0.8, delay: 1.7, spatial }); }
+    else if (kind === 'knock') this.playClip('knock', { gain: 0.34, spatial });
+    else this.playClip('whisper', { gain: 0.12, rate: 0.7, length: 0.8, spatial });
   }
 
   private ambientEvent(mapId: AmbienceMap): void {
-    const spatial: SpatialAudioMix = { pan: this.randomBetween(-0.9, 0.9), attenuation: this.randomBetween(0.35, 0.85), distance: 15, lowpass: this.randomBetween(1200, 3200) };
-    const bus: Bus = 'ambient';
-    const pick = Math.floor(Math.random() * 3);
-    if (mapId === 'hollow-lane') {
-      if (pick === 0) {
-        this.playNoise({ duration: 0.04, gain: 0.07, center: 3400, q: 1, attack: 0.002, spatial, bus });
-        this.playNoise({ duration: 0.03, gain: 0.04, center: 2800, q: 1, attack: 0.002, delay: 0.07, spatial, bus });
-      } else if (pick === 1) {
-        this.playTone({ frequency: 520, duration: 3, gain: 0.03, attack: 1, endFrequency: 390, spatial, bus });
-        this.playTone({ frequency: 527, duration: 2.6, gain: 0.015, attack: 1.1, endFrequency: 380, spatial, bus });
-      } else {
-        this.playTone({ frequency: 330, duration: 1.4, gain: 0.025, type: 'sawtooth', attack: 0.3, endFrequency: 250, spatial, bus, lowpass: 1400 });
-      }
-    } else if (mapId === 'ashgrove-manor') {
-      if (pick === 0) {
-        this.playTone({ frequency: 150, duration: 1.1, gain: 0.04, type: 'sawtooth', attack: 0.2, endFrequency: 118, spatial, bus, lowpass: 900 });
-      } else if (pick === 1) {
-        for (const delay of [0, 0.42, 0.84]) {
-          this.playTone({ frequency: 90, duration: 0.12, gain: 0.12, attack: 0.002, endFrequency: 70, delay, spatial, bus });
-          this.playNoise({ duration: 0.06, gain: 0.03, center: 400, attack: 0.002, delay, spatial, bus });
-        }
-      } else {
-        this.playTone({ frequency: 523, duration: 3, gain: 0.025, type: 'triangle', attack: 0.004, spatial, bus });
-        this.playTone({ frequency: 659, duration: 2.6, gain: 0.015, attack: 0.004, delay: 0.02, spatial, bus });
-      }
-    } else {
-      if (pick === 0) {
-        this.playTone({ frequency: 180, duration: 0.5, gain: 0.06, type: 'square', attack: 0.002, endFrequency: 90, spatial, bus, lowpass: 1600 });
-        this.playNoise({ duration: 0.1, gain: 0.05, center: 2200, attack: 0.002, spatial, bus });
-      } else if (pick === 1) {
-        this.playTone({ frequency: 72, duration: 2.8, gain: 0.07, type: 'sawtooth', attack: 0.8, endFrequency: 54, spatial, bus, lowpass: 400 });
-      } else {
-        for (const delay of [0, 0.09, 0.21]) this.playNoise({ duration: 0.15, gain: 0.04, center: 5200, q: 3, attack: 0.002, delay, spatial, bus });
-      }
-    }
+    const choices = AMBIENT_EVENTS[mapId].filter((event) => event.kind !== this.lastAmbientEvent);
+    let draw = Math.random() * choices.reduce((sum, event) => sum + event.weight, 0);
+    const event = choices.find((candidate) => (draw -= candidate.weight) < 0) ?? choices[0];
+    this.playAmbientEvent(event.kind, event.gain);
+  }
+
+  /** Play one ambient event somewhere around the listener (also a debug hook). */
+  playAmbientEvent(kind: AmbientEventKind, gain = 0.3): void {
+    if (!this.canPlay()) return;
+    this.lastAmbientEvent = kind;
+    this.onAmbientEvent?.(kind);
+    const distance = this.randomBetween(12, 32);
+    const spatial: SpatialAudioMix = { pan: this.randomBetween(-0.95, 0.95), attenuation: this.randomBetween(0.45, 0.9), distance, lowpass: 7000 - distance * 150 };
+    if (kind === 'thunder') {
+      // The flash comes first; the further off, the longer the wait and the duller the roll.
+      const away = Math.random();
+      this.playClip('thunder', { gain: gain * (1 - 0.5 * away), delay: 0.7 + 2.2 * away, spatial: { ...spatial, pan: spatial.pan * 0.5, attenuation: 1, lowpass: 2600 - 1700 * away }, bus: 'ambient' });
+    } else if (kind === 'powerSag') {
+      this.playClip('groanMetal', { gain, rate: 0.8, spatial, bus: 'ambient' });
+      this.playClip('arc', { gain: gain * 0.4, delay: 0.1, spatial, bus: 'ambient' });
+    } else this.playClip(kind, { gain, spatial, bus: 'ambient' });
+  }
+
+  /** One slow bowed note, now and then two that disagree when the threat is close. */
+  private scoreNote(mapId: AmbienceMap): void {
+    const notes = SCORE_NOTES[mapId];
+    const note = notes[Math.floor(Math.random() * notes.length) % notes.length];
+    const gain = AUDIO_TUNING.scoreGain * (0.7 + 0.5 * this.tensionLevel);
+    this.playClip('pad', { gain, rate: Math.pow(2, note / 12), bus: 'ambient' });
+    if (Math.random() < 0.25 + 0.6 * this.tensionLevel) this.playClip('pad', { gain: gain * 0.6, rate: Math.pow(2, (note + (this.tensionLevel > 0.4 ? 13 : 7)) / 12), delay: 1.2, bus: 'ambient' });
+  }
+
+  /** A clip arrived from the worker: beds and rooms may be waiting for it. */
+  private onClipReady(key: string): void {
+    if (this.disposed) return;
+    if (!key || key === `room:${this.ambienceMap}`) this.applyRoom();
+    if ((!key || key === `bed:${this.ambienceMap}`) && this.ambient && !this.ambient.stopping && !this.ambient.air) this.addAirBed(this.ambient);
+  }
+
+  private applyRoom(): void {
+    const context = this.context;
+    if (!context || !this.room || !this.roomReturn || context.state === 'closed') return;
+    const response = this.bank?.room(this.ambienceMap);
+    try {
+      if (response) this.room.buffer = response;
+      this.roomReturn.gain.setTargetAtTime(response ? ROOM_ACOUSTICS[this.ambienceMap].wet : 0, context.currentTime, 0.1);
+    } catch { /* closing */ }
+  }
+
+  /** The rendered air of the place, looped under the drones. */
+  private addAirBed(graph: AmbientGraph): void {
+    const context = this.context;
+    const buffer = this.bank?.bed(graph.mapId);
+    if (!context || !buffer) return;
+    const source = context.createBufferSource();
+    source.buffer = buffer; source.loop = true;
+    const level = context.createGain();
+    level.gain.value = AUDIO_TUNING.airBed;
+    source.connect(level); level.connect(graph.output);
+    graph.nodes.push(source, level);
+    graph.air = source;
+    // Not a member of `sources` when it arrives late: the graph's own voices decide when it ends.
+    source.start(context.currentTime);
   }
 
   private startAmbientGraph(): void {
@@ -2032,49 +2095,43 @@ export class GameAudio {
         nodes.push(o, g); sources.push(o);
       };
 
+      // Drones only: the air itself is a rendered loop (see addAirBed).
       if (graph.mapId === 'hollow-lane') {
-        // Open-air dusk: gusting wind, a faint whistle, a sub drone underneath.
-        const wind = filter('bandpass', 520, 0.9, gainNode(0.5, output));
-        noiseLoop(wind);
-        lfo(0.07, 320, wind.frequency);
-        const gust = gainNode(0.55, output);
-        const gustBand = filter('bandpass', 1500, 3, gust);
+        const gust = gainNode(0.4, output);
+        const gustBand = filter('bandpass', 900, 1.6, gust);
         noiseLoop(gustBand);
-        lfo(0.11, 0.5, gust.gain);
+        lfo(0.11, 0.35, gust.gain);
+        lfo(0.043, 420, gustBand.frequency);
         const drone = filter('lowpass', 140, 0.7, output);
-        osc('sine', 41.2, 0.5, drone);
-        osc('triangle', 61.9, 0.18, drone);
+        osc('sine', 41.2, 0.42, drone);
+        osc('triangle', 61.9, 0.16, drone);
         lfo(0.03, 40, drone.frequency);
       } else if (graph.mapId === 'ashgrove-manor') {
-        // Old house: a minor, beating organ-like drone and dusty room tone.
+        // A minor, beating organ-like drone.
         const drone = filter('lowpass', 300, 0.8, output);
-        osc('sine', 65.41, 0.38, drone);
-        osc('sine', 65.8, 0.25, drone);
-        osc('sine', 77.78, 0.22, drone);
-        osc('triangle', 98, 0.07, drone);
+        osc('sine', 65.41, 0.3, drone);
+        osc('sine', 65.8, 0.2, drone);
+        osc('sine', 77.78, 0.16, drone);
+        osc('triangle', 98, 0.06, drone);
         lfo(0.03, 110, drone.frequency);
-        const room = filter('lowpass', 260, 0.7, gainNode(0.32, output));
-        noiseLoop(room);
       } else {
-        // Research facility: mains hum, ventilation, a flickering fluorescent buzz.
-        const hum = filter('lowpass', 170, 0.7, output);
-        osc('sawtooth', 50, 0.32, hum);
-        osc('sine', 100, 0.14, hum);
-        osc('triangle', 54.7, 0.22, hum);
+        // Two machines a few hertz apart, and a tired fluorescent tube.
+        const hum = filter('lowpass', 150, 0.7, output);
+        osc('sawtooth', 50, 0.2, hum);
+        osc('triangle', 54.7, 0.18, hum);
         lfo(0.035, 60, hum.frequency);
-        const vent = filter('lowpass', 420, 0.6, gainNode(0.4, output));
-        noiseLoop(vent);
-        lfo(0.05, 140, vent.frequency);
         const buzz = gainNode(0.012, output);
         osc('square', 120, 1, filter('bandpass', 2400, 8, buzz));
         lfo(0.6, 0.008, buzz.gain);
       }
 
-      // Shared dread layer: two close sines beating ~7 Hz, driven by setTension.
+      // Shared dread layer, driven by setTension: a low bowed semitone that beats against itself.
       const tension = gainNode(0, output);
-      osc('sine', 233.1, 0.5, tension);
-      osc('sine', 240.2, 0.5, tension);
-      osc('sawtooth', 58.3, 0.25, filter('lowpass', 220, 0.7, tension));
+      const bow = filter('lowpass', 520, 1, tension);
+      osc('sawtooth', 110, 0.3, bow);
+      osc('sawtooth', 116.6, 0.3, bow);
+      osc('sine', 58.3, 0.5, tension);
+      lfo(0.13, 180, bow.frequency);
       graph.tension = tension;
 
       const ambientGraph = graph;
@@ -2093,11 +2150,13 @@ export class GameAudio {
       }
       this.ambient = ambientGraph;
       this.nextAmbientEventAt = 0;
+      this.nextScoreAt = 0;
       const now = context.currentTime;
       output.gain.setValueAtTime(0, now);
       output.gain.linearRampToValueAtTime(AUDIO_TUNING.ambienceBed[ambientGraph.mapId], now + AUDIO_TUNING.ambienceFadeSeconds);
       tension.gain.setValueAtTime(this.tensionLevel * this.tensionLevel * AUDIO_TUNING.tensionMax, now);
       for (const source of ambientGraph.sources) source.start(now);
+      this.addAirBed(ambientGraph);
     } catch {
       if (graph) this.stopGraph(graph);
       if (this.ambient === graph) this.ambient = undefined;
@@ -2116,6 +2175,7 @@ export class GameAudio {
     for (const source of graph.sources) {
       try { source.stop(context.currentTime + seconds); } catch { /* already stopped */ }
     }
+    try { graph.air?.stop(context.currentTime + seconds); } catch { /* already stopped */ }
   }
 
   private getNoiseBuffer(): AudioBuffer | undefined {
@@ -2133,6 +2193,44 @@ export class GameAudio {
 
   private busFor(bus: Bus | undefined): AudioNode | undefined {
     return (bus === 'ambient' ? this.ambienceBus : this.sfxBus) ?? this.master;
+  }
+
+  /** Play a rendered clip as a one-shot voice. Clips are peak-normalised, so `gain` is the peak level. */
+  private playClip(name: SampleName, voice: ClipVoice): void {
+    const context = this.context;
+    const spatial = voice.spatial;
+    if (!context || context.state !== 'running' || spatial?.attenuation === 0) return;
+    if (this.activeGraphs.size >= MAX_VOICES) return;
+    let graph: ActiveGraph | undefined;
+    try {
+      const buffer = this.bank?.sample(name);
+      if (!buffer) return;
+      const source = context.createBufferSource();
+      const level = context.createGain();
+      graph = { nodes: [source, level], sources: [source] };
+      const start = context.currentTime + clampNumber(voice.delay ?? 0, 0, 3);
+      const peak = clampNumber(voice.gain * (spatial?.attenuation ?? 1), 0, CLIP_CAP);
+      source.buffer = buffer;
+      const rate = clampNumber(voice.rate ?? this.vary(0.05), 0.4, 3);
+      if (source.playbackRate) source.playbackRate.value = rate;
+      level.gain.setValueAtTime(peak, start);
+      if (voice.length) level.gain.setTargetAtTime(0.0001, start + voice.length * 0.6, voice.length * 0.1);
+      let head: AudioNode = level;
+      source.connect(level);
+      if (voice.lowpass) {
+        const lp = context.createBiquadFilter();
+        lp.type = 'lowpass'; lp.frequency.value = voice.lowpass; lp.Q.value = 0.5;
+        level.connect(lp);
+        graph.nodes.push(lp);
+        head = lp;
+      }
+      this.connectOutput(head, graph, spatial, voice.bus);
+      this.trackGraph(graph);
+      source.start(start);
+      source.stop(start + (voice.length ?? (buffer.duration || 1) / rate) + 0.04);
+    } catch {
+      if (graph) { this.stopGraph(graph); this.activeGraphs.delete(graph); }
+    }
   }
 
   private playTone(voice: ToneVoice): void {
@@ -2241,9 +2339,13 @@ export class GameAudio {
       head.connect(panner);
       panner.connect(destination);
       graph.nodes.push(panner);
+      source = panner;
     } else {
       source.connect(destination);
     }
+    if (bus === 'dry' || !this.roomSends.length) return;
+    const band = !spatialMix || spatialMix.distance < 5 ? 0 : spatialMix.distance < 16 ? 1 : 2;
+    source.connect(this.roomSends[Math.min(2, band + (spatialMix?.walls ? 1 : 0))]);
   }
 
   private stopGraph(graph: ActiveGraph): void {

@@ -122,6 +122,8 @@ export function scaleMap(map: GrayboxMap, s = LAYOUT_SCALE): GrayboxMap {
   originals.set(scaled, map);
   // Signs hang on walls: keep them on the same wall face.
   scaled.labels = map.labels.map(l => ({ ...l, position: { ...l.position, ...layoutPoint(scaled, l.position.x, l.position.z) } }));
+  if (map.signs) scaled.signs = map.signs.map(l => ({ ...l, position: { ...l.position, ...layoutPoint(scaled, l.position.x, l.position.z) } }));
+  if (map.decor) scaled.decor = map.decor.map(d => ({ ...d, ...(d.onWall ? layoutPoint(scaled, d.x, d.z) : { x: d.x * s, z: d.z * s }), ...(d.to ? { to: xz(d.to) } : {}) }));
   // Mirrors hang on walls too; their width stretches with the wall they hang on.
   if (map.mirrors) scaled.mirrors = map.mirrors.map(m => ({ ...m, width: m.width * s, position: { ...m.position, ...layoutPoint(scaled, m.position.x, m.position.z) } }));
   return scaled;

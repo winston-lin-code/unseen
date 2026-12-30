@@ -10,7 +10,8 @@ function player(id: string, role: 'human' | 'entity', x = 0, z = 0, extra: Parti
   return { id, name: id.toUpperCase(), role, alive: true, position: { x, y: 0, z }, ...extra };
 }
 
-function harness(ps: VoicePlayerLike[], opts: { hostId?: string; phase?: 'lobby' | 'playing' } = {}) {
+function harness(ps: VoicePlayerLike[], opts: { hostId?: string; phase?: 'lobby' | 'playing'; prey?: string } = {}) {
+  const nerves: { id: string; level: number }[] = [];
   let now = 1_000_000;
   const sent: { to: string; msg: ServerVoiceMessage }[] = [];
   const noises: NoiseState[] = [];
@@ -21,9 +22,10 @@ function harness(ps: VoicePlayerLike[], opts: { hostId?: string; phase?: 'lobby'
   const relay = createVoiceRelay({
     send: (to, msg) => sent.push({ to, msg }), getRoomState: id => (room.players.has(id) ? room : undefined),
     pushNoise: (_r, n) => noises.push(n), iceServers: DEFAULT_ICE_SERVERS, now: () => now,
+    preyPosition: (_r, id) => (id === opts.prey ? { x: 21, y: 0, z: 2 } : undefined), onNerve: (id, level) => nerves.push({ id, level }),
   });
   const h = {
-    relay, sent, noises, room,
+    relay, sent, noises, room, nerves,
     get now() { return now; },
     advance(ms: number, step = 50) { for (let t = 0; t < ms; t += step) { now += Math.min(step, ms - t); relay.tick(room, now); } },
     errors: (to: string) => sent.filter(s => s.to === to && s.msg.type === 'voice-error').map(s => (s.msg as Extract<ServerVoiceMessage, { type: 'voice-error' }>).code),
@@ -55,6 +57,32 @@ describe('mimic validation', () => {
     expect(h.noises[0]).toMatchObject({ kind: 'decoy', position: { x: 5, y: 0, z: 0 }, expiresAt: h.now + MIMIC_NOISE_MS });
     h.advance(MIMIC_CLIP_MS + 50);
     expect(h.fields().mimics).toEqual([]);
+  });
+
+  it('speaks to one terrified human alone: behind them, beyond the usual reach, with no ripple', () => {
+    const h = setup({ prey: 'h2' });
+    h.relay.handle('e', { ...mimicMsg(), targetId: 'h2' });
+    expect(h.errors('e')).toEqual([]);
+    expect(h.starts('e')[0].msg).toMatchObject({ onlyFor: 'h2' });
+    expect(h.fields().mimics).toEqual([expect.objectContaining({ id: 'e', position: { x: 21, y: 0, z: 2 }, onlyFor: 'h2' })]);
+    expect(h.noises).toEqual([]);
+  });
+
+  it('refuses a private voice for anyone the server does not call terrified', () => {
+    const h = setup({ prey: 'h2' });
+    for (const targetId of ['h1', 'e', 'nobody', 7]) h.relay.handle('e', { ...mimicMsg(), targetId });
+    expect(h.starts('e')).toEqual([]);
+    expect(h.fields().mimics).toEqual([]);
+  });
+
+  it('accepts voice strain only from living humans in a round, clamped', () => {
+    const h = setup();
+    h.relay.handle('h1', { type: 'voice-nerve', level: 9 });
+    h.relay.handle('e', { type: 'voice-nerve', level: 1 });
+    h.relay.handle('h2', { type: 'voice-nerve', level: NaN });
+    h.relay.handle('h2', { type: 'voice-nerve', level: '1' });
+    expect(h.nerves).toEqual([{ id: 'h1', level: 1 }]);
+    expect(h.errors('h2')).toEqual(['invalid', 'invalid']);
   });
 
   it('clamps the replay duration to the clip length', () => {

@@ -1,0 +1,114 @@
+<!doctype html><meta charset="utf-8"><title>Import recordings</title><pre id="log"></pre>
+<script type="module">
+const RATE = 48000;
+const log = (t) => { document.querySelector('#log').textContent += t + '\n'; };
+const db = (v) => +(20 * Math.log10(Math.max(1e-6, v))).toFixed(1);
+const cache = new Map();
+async function load(f) {
+  if (!cache.has(f)) cache.set(f, (async () => {
+    const bytes = await (await fetch('/raw?f=' + encodeURIComponent(f))).arrayBuffer();
+    const b = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(bytes);
+    const mono = new Float32Array(b.length);
+    for (let c = 0; c < b.numberOfChannels; c++) { const d = b.getChannelData(c); for (let i = 0; i < d.length; i++) mono[i] += d[i] / b.numberOfChannels; }
+    return mono;
+  })());
+  return cache.get(f);
+}
+/** Loudness envelope in 10 ms steps, and where separate sounds start and end. */
+function events(x, gate = 0.06, gap = 0.12) {
+  const h = 480, env = [];
+  for (let i = 0; i < x.length; i += h) { let e = 0; const n = Math.min(h, x.length - i); for (let j = 0; j < n; j++) e += x[i + j] ** 2; env.push(Math.sqrt(e / n)); }
+  const top = Math.max(...env), list = []; let start = -1, quiet = 0;
+  env.forEach((v, i) => { if (v > top * gate) { if (start < 0) start = i; quiet = 0; } else if (start >= 0 && ++quiet > gap * 100) { list.push([start / 100, (i - quiet + 1) / 100]); start = -1; } });
+  if (start >= 0) list.push([start / 100, env.length / 100]);
+  return list;
+}
+window.scan = async (re) => {
+  const rows = [];
+  for (const f of (await (await fetch('/list')).json()).filter((n) => re.test(n))) {
+    try {
+      const x = await load(f); let p = 0, e = 0, d = 0;
+      for (let i = 1; i < x.length; i++) { p = Math.max(p, Math.abs(x[i])); e += x[i] ** 2; d += (x[i] - x[i - 1]) ** 2; }
+      const hz = Math.round(RATE / Math.PI * Math.asin(Math.min(1, Math.sqrt(d / (e || 1)) / 2)));
+      const ev = events(x);
+      rows.push(`${f.split('/').pop()} ${(x.length / RATE).toFixed(2)}s pk${db(p)} rms${db(Math.sqrt(e / x.length))} ${hz}Hz n${ev.length} ${ev.slice(0, 5).map((v) => v.join('-')).join(' ')}`);
+    } catch { rows.push(f + ' UNDECODABLE'); }
+  }
+  return rows.join('\n');
+};
+
+// --- Export -------------------------------------------------------------------------------------
+const crcTable = Array.from({ length: 256 }, (_, i) => { let r = i << 24; for (let k = 0; k < 8; k++) r = r & 0x80000000 ? (r << 1) ^ 0x04c11db7 : r << 1; return r >>> 0; });
+function page(packets, serial, seq, granule, flags) {
+  const lacing = []; for (const p of packets) { let n = p.length; while (n >= 255) { lacing.push(255); n -= 255; } lacing.push(n); }
+  const size = 27 + lacing.length + packets.reduce((s, p) => s + p.length, 0), out = new Uint8Array(size), v = new DataView(out.buffer);
+  out.set([79, 103, 103, 83, 0, flags]); v.setBigInt64(6, BigInt(granule), true); v.setUint32(14, serial, true); v.setUint32(18, seq, true); out[26] = lacing.length; out.set(lacing, 27);
+  let at = 27 + lacing.length; for (const p of packets) { out.set(p, at); at += p.length; }
+  let crc = 0; for (const b of out) crc = ((crc << 8) ^ crcTable[((crc >>> 24) ^ b) & 255]) >>> 0;
+  v.setUint32(22, crc, true); return out;
+}
+async function encode(channels, bitrate) {
+  const packets = []; let head;
+  const enc = new AudioEncoder({ output: (chunk, meta) => { if (meta?.decoderConfig?.description) head = new Uint8Array(meta.decoderConfig.description).slice(); const b = new Uint8Array(chunk.byteLength); chunk.copyTo(b); packets.push(b); }, error: (e) => { throw e; } });
+  enc.configure({ codec: 'opus', sampleRate: RATE, numberOfChannels: channels.length, bitrate });
+  const n = channels[0].length, pre = 312, total = Math.ceil((n + pre) / 960) * 960, planar = new Float32Array(total * channels.length);
+  channels.forEach((c, i) => planar.set(c, i * total));
+  enc.encode(new AudioData({ format: 'f32-planar', sampleRate: RATE, numberOfFrames: total, numberOfChannels: channels.length, timestamp: 0, data: planar }));
+  await enc.flush(); enc.close();
+  if (!head) { head = new Uint8Array(19); head.set(new TextEncoder().encode('OpusHead')); head[8] = 1; head[9] = channels.length; new DataView(head.buffer).setUint16(10, pre, true); new DataView(head.buffer).setUint32(12, RATE, true); }
+  const skip = new DataView(head.buffer, head.byteOffset).getUint16(10, true);
+  const tags = new Uint8Array(20); tags.set(new TextEncoder().encode('OpusTags')); new DataView(tags.buffer).setUint32(8, 4, true); tags.set(new TextEncoder().encode('none'), 12);
+  const pages = [page([head], 7, 0, 0, 2), page([tags], 7, 1, 0, 0)];
+  for (let i = 0; i < packets.length; i += 40) { const last = i + 40 >= packets.length; pages.push(page(packets.slice(i, i + 40), 7, pages.length, last ? Math.min(n + skip, packets.length * 960) : (i + 40) * 960, last ? 4 : 0)); }
+  return new Blob(pages);
+}
+/** One pick -> one normalised clip. Layers let a thin recording borrow body from another. */
+async function make(pick, target) {
+  const layers = [];
+  for (const l of [pick, ...(pick.with ?? [])]) {
+    const x = await load(l.f), from = Math.floor((l.from ?? 0) * RATE), to = Math.min(x.length, Math.ceil((l.to ?? 1e9) * RATE));
+    const speed = l.speed ?? 1, n = Math.floor((to - from) / speed), at = Math.floor((l.at ?? 0) * RATE);
+    const ctx = new OfflineAudioContext(1, Math.max(1, n), RATE), src = ctx.createBufferSource(), buf = ctx.createBuffer(1, to - from, RATE);
+    buf.getChannelData(0).set(x.subarray(from, to)); src.buffer = buf; src.playbackRate.value = speed;
+    let head = src; for (const [type, hz] of [['highpass', l.hp ?? 30], ['lowpass', l.lp]]) if (hz) { const f = ctx.createBiquadFilter(); f.type = type; f.frequency.value = hz; f.Q.value = 0.6; head.connect(f); head = f; }
+    head.connect(ctx.destination); src.start();
+    const y = (await ctx.startRendering()).getChannelData(0); let p = 0; for (const v of y) p = Math.max(p, Math.abs(v));
+    layers.push({ y, at, g: (l.gain ?? 1) / (p || 1) });
+  }
+  let len = Math.max(...layers.map((l) => l.at + l.y.length)); const out = new Float32Array(len);
+  for (const l of layers) for (let i = 0; i < l.y.length; i++) out[l.at + i] += l.y[i] * l.g;
+  if (pick.loop) {
+    const k = Math.floor(pick.loop * RATE), r = out.slice(0, len - k);
+    for (let i = 0; i < k; i++) { const u = i / k; r[i] = out[i] * Math.sin(u * Math.PI / 2) + out[r.length + i] * Math.cos(u * Math.PI / 2); }
+    return level(r, target, pick.drive);
+  }
+  // Drop leading silence so every clip answers its trigger at once, and trailing silence for size.
+  let p = 0; for (const v of out) p = Math.max(p, Math.abs(v));
+  let a = 0, b = len - 1; while (a < b && Math.abs(out[a]) < p * 0.012) a++; while (b > a && Math.abs(out[b]) < p * 0.002) b--;
+  const r = out.slice(Math.max(0, a - 48), b + 1), fin = Math.min(48, r.length), fout = Math.min(Math.floor((pick.fade ?? 0.03) * RATE), r.length);
+  for (let i = 0; i < fin; i++) r[i] *= i / fin; for (let i = 0; i < fout; i++) r[r.length - 1 - i] *= i / fout;
+  return level(r, target, pick.drive);
+}
+/** Bring the loudest 60 ms to the synthesised clip's level; soft-limit peaks, at most `drive` times into the limiter. */
+function level(x, target, drive = 2.5) {
+  let p = 0; for (const v of x) p = Math.max(p, Math.abs(v));
+  const n = Math.floor(RATE * 0.06), loudest = (g) => { let s = 0, best = 0; const q = (v) => Math.tanh(v * g) ** 2; for (let i = 0; i < x.length; i++) { s += q(x[i]); if (i >= n) s -= q(x[i - n]); best = Math.max(best, s); } return Math.sqrt(best / n); };
+  let lo = 0.01 / p, hi = drive / p; for (let i = 0; i < 18; i++) { const g = Math.sqrt(lo * hi); if (loudest(g) < target) lo = g; else hi = g; }
+  for (let i = 0; i < x.length; i++) x[i] = Math.tanh(x[i] * lo);
+  return x;
+}
+window.build = async () => {
+  const picks = await (await fetch('/picks.json')).json(), targets = await (await fetch('/targets.json')).json(), short = []; let bytes = 0, count = 0;
+  for (const [name, takes] of Object.entries(picks)) {
+    for (const [i, take] of takes.entries()) {
+      const blob = await encode([await make(take, targets[name])], take.kbps ? take.kbps * 1000 : 64000); bytes += blob.size;
+      const back = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
+      const d = back.getChannelData(0), n = 2880; let s = 0, best = 0; for (let k = 0; k < d.length; k++) { s += d[k] ** 2; if (k >= n) s -= d[k - n] ** 2; best = Math.max(best, s); }
+      const off = db(Math.sqrt(best / n) / targets[name]); if (Math.abs(off) > 2) short.push(`${name}-${i} ${off}dB`); count++;
+      const r = await fetch(`/save?name=${name}-${i}.ogg`, { method: 'POST', body: blob }); if (!r.ok) throw new Error(await r.text());
+      log(`${name}-${i} ${back.duration.toFixed(2)}s ${blob.size}`);
+    }
+  }
+  return `${count} clips, ${(bytes / 1024).toFixed(0)} KB; more than 2 dB off target: ${short.join(', ') || 'none'}`;
+};
+</script>

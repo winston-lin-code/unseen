@@ -2,6 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { facilityMap } from '../shared/maps/facility';
 import { hollowLaneMap } from '../shared/maps/hollow-lane';
 import { ashgroveManorMap } from '../shared/maps/ashgrove-manor';
+import { starfallGalleriaMap } from '../shared/maps/starfall-galleria';
+import { grandAspenMap } from '../shared/maps/grand-aspen';
+import { merriweatherPierMap } from '../shared/maps/merriweather-pier';
 import { isWallLike, layoutPoint, scaleMap } from '../shared/maps/scale';
 import { mirrorWallFace } from '../src/visual/wave3Math';
 import { AUTHORED_PROPS } from '../shared/maps/props';
@@ -43,7 +46,7 @@ function touching(a: MapCollision, b: MapCollision, eps = 0.02) {
   return a.minX <= b.maxX + eps && b.minX <= a.maxX + eps && a.minZ <= b.maxZ + eps && b.minZ <= a.maxZ + eps;
 }
 
-const authored: Array<[MapId, GrayboxMap]> = [['research-facility', facilityMap], ['hollow-lane', hollowLaneMap], ['ashgrove-manor', ashgroveManorMap]];
+const authored: Array<[MapId, GrayboxMap]> = [['starfall-galleria', starfallGalleriaMap], ['grand-aspen', grandAspenMap], ['merriweather-pier', merriweatherPierMap], ['research-facility', facilityMap], ['hollow-lane', hollowLaneMap], ['ashgrove-manor', ashgroveManorMap]];
 
 describe.each(authored.map(([id, original]) => ({ id, original })))('$id spread layout', ({ id, original }) => {
   const map = scaleMap(original, S);

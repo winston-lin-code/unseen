@@ -6,7 +6,7 @@
  * message, `onJoin()` after `welcome`, `onLeave()` on close, `tick()` from the 50 ms loop,
  * and `...snapshotFields(room)` inside snapshot().
  */
-import type { BlackoutState, NoiseState } from '../shared/protocol.js';
+import type { BlackoutState, NoiseState, Vec3 } from '../shared/protocol.js';
 import { getMap } from '../shared/maps/registry.js';
 import { pointInBounds } from '../shared/maps/mapRules.js';
 import {
@@ -37,6 +37,10 @@ export interface VoiceRelayDeps<R extends VoiceRoomLike> {
   getRoomPeers?(playerId: string): Iterable<string> | undefined;
   /** Push a NoiseState into the room (the integrator appends to room.noises). */
   pushNoise(room: R, noise: NoiseState): void;
+  /** Where a voice for this terrified human should come from, or undefined if it cannot be aimed at them. */
+  preyPosition?(room: R, targetId: string): Vec3 | undefined;
+  /** A human's voice strain (0..1), as reported by their own client. */
+  onNerve?(playerId: string, level: number): void;
   /** ICE servers sent to clients; default parses process.env.VOICE_ICE_SERVERS. */
   iceServers?: VoiceIceServer[];
   now?: () => number;
@@ -118,16 +122,20 @@ export function createVoiceRelay<R extends VoiceRoomLike>(deps: VoiceRelayDeps<R
     const ps = playerState(senderId);
     if ((ps.mimicReady.get(msg.sourceId) ?? 0) > now) return error(senderId, 'mimic-cooldown', 'That voice is recovering');
     const map = getMap(room.mapId);
-    if (horizontalDistance(entity.position, msg.position) > MIMIC_RANGE || !pointInBounds(map, msg.position.x, msg.position.z, 0))
+    const prey = typeof msg.targetId === 'string' ? deps.preyPosition?.(room, msg.targetId) : undefined;
+    if (msg.targetId !== undefined && !prey) return error(senderId, 'mimic-range', 'They are too calm or too far to hear only you');
+    if (!prey && (horizontalDistance(entity.position, msg.position) > MIMIC_RANGE || !pointInBounds(map, msg.position.x, msg.position.z, 0)))
       return error(senderId, 'mimic-range', 'Too far to throw a voice there');
     const duration = Math.min(MIMIC_CLIP_MS, Math.max(MIMIC_MIN_MS, msg.durationMs));
-    const position = { x: msg.position.x, y: msg.position.y, z: msg.position.z };
+    const position = prey ? { ...prey } : { x: msg.position.x, y: msg.position.y, z: msg.position.z };
+    const only = prey ? { onlyFor: msg.targetId } : {};
     const until = now + duration;
     const cooldownUntil = now + MIMIC_COOLDOWN_MS;
-    rs.mimics.set(senderId, { id: senderId, sourceId: msg.sourceId, position, startedAt: now, until });
+    rs.mimics.set(senderId, { id: senderId, sourceId: msg.sourceId, position, startedAt: now, until, ...only });
     ps.mimicReady.set(msg.sourceId, cooldownUntil);
-    deps.pushNoise(room, makeMimicNoise(position, now));
-    deps.send(senderId, { type: 'voice-mimic-start', slot: msg.slot, sourceId: msg.sourceId, startedAt: now, until, cooldownUntil });
+    // A private voice leaves no ripple: nobody else may know it happened.
+    if (!prey) deps.pushNoise(room, makeMimicNoise(position, now));
+    deps.send(senderId, { type: 'voice-mimic-start', slot: msg.slot, sourceId: msg.sourceId, startedAt: now, until, cooldownUntil, ...only });
   }
 
   function handle(senderId: string, raw: unknown): boolean {
@@ -164,6 +172,12 @@ export function createVoiceRelay<R extends VoiceRoomLike>(deps: VoiceRelayDeps<R
       case 'voice-mimic':
         handleMimic(senderId, room, msg, now);
         return true;
+      case 'voice-nerve': {
+        if (typeof msg.level !== 'number' || !Number.isFinite(msg.level)) { error(senderId, 'invalid', 'Invalid voice level'); return true; }
+        const speaker = room.players.get(senderId);
+        if (speaker?.role === 'human' && speaker.alive && room.phase === 'playing') deps.onNerve?.(senderId, Math.max(0, Math.min(1, msg.level)));
+        return true;
+      }
       case 'voice-mimic-enabled': {
         if (room.hostId !== senderId) { error(senderId, 'not-allowed', 'Only the host can change Mimic'); return true; }
         if (typeof msg.enabled !== 'boolean') { error(senderId, 'invalid', 'Invalid setting'); return true; }
@@ -209,7 +223,7 @@ export function createVoiceRelay<R extends VoiceRoomLike>(deps: VoiceRelayDeps<R
       const ps = playerState(p.id);
       return { id: p.id, transmitting: ps.transmitting, battery: Math.round(ps.radioBattery / RADIO_BATTERY_MS * 1000) / 1000, jammed: ps.transmitting && insideAnyBlackout(p.position, room.blackouts, now) };
     });
-    const mimics = [...rs.mimics.values()].map(({ id, position, startedAt, until }) => ({ id, position: { ...position }, startedAt, until }));
+    const mimics = [...rs.mimics.values()].map(({ id, position, startedAt, until, onlyFor }) => ({ id, position: { ...position }, startedAt, until, ...(onlyFor ? { onlyFor } : {}) }));
     return { voice: { mimicEnabled: rs.mimicEnabled, roster, radio, mimics } };
   }
 

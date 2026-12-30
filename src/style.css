@@ -281,6 +281,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .containment.light .pip.on{background:var(--warn);border-color:var(--warn);box-shadow:0 0 8px rgba(233,181,92,.8)}
 .ward-list{list-style:none;margin:6px 0 0;padding:0;display:flex;flex-wrap:wrap;gap:4px 10px;font-size:11px}
 .ward{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;color:#b8c7c4}
+.ward-way{display:inline-flex;align-items:center;gap:3px;font:600 10px var(--mono);color:#e6efed;font-variant-numeric:tabular-nums}.ward-arrow{display:inline-block;font-size:12px;line-height:1}
 .ward-dot{width:8px;height:8px;border-radius:50%;border:1px solid #6c7c79;background:transparent}
 .ward-state{font:600 9px var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
 .ward-lit{color:#ffe2b0}.ward-lit .ward-dot{background:var(--warn);border-color:var(--warn);box-shadow:0 0 8px rgba(233,181,92,.9)}.ward-lit .ward-state{color:var(--warn)}

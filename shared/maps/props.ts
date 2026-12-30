@@ -6,6 +6,10 @@ type Placement = [x: number, y: number, z: number, kind: PropKind];
 
 /** Throwable props in authored (60x44) coordinates, 14 per map. */
 export const AUTHORED_PROPS: Record<MapId, Placement[]> = {
+  'starfall-galleria': [[-20.4,0,-7,'chair'],[-7.6,0,-9.2,'case'],[4.8,0,-15.4,'crate'],[9.8,0,-16.2,'chair'],[24.8,0,-8.8,'bottle'],[-15,0,-3.6,'barrier'],[-26.8,0,-2.4,'crate'],[2.6,0,6,'bottle'],[18.6,0,-0.4,'chair'],[23.8,0,6.6,'chair'],[-13.4,0,15.6,'bottle'],[3.4,0,16.6,'barrier'],[7,0,18.8,'case'],[13.6,0,-18.8,'crate']],
+  'grand-aspen': [[-21.6,0,8,'chair'],[-9.7,0,-3.6,'bottle'],[-25.4,0,-2.6,'chair'],[-13.2,0,-12.2,'case'],[-18.6,0,15.4,'chair'],[-6.4,0,-12.4,'crate'],[7,0,-16,'crate'],[2.8,0,-6,'chair'],[7.6,0,5.2,'bottle'],[-6.6,0,8.6,'chair'],[3.6,0,13.6,'bottle'],[11.9,0,-6,'barrier'],[11.9,0,5,'barrier'],[-12.4,0,19.4,'case']],
+  'merriweather-pier': [[-22,0,-3.6,'barrier'],[-16.6,0,4.2,'crate'],[-8.6,0,-2.6,'bottle'],[4.6,0,5.2,'chair'],[10,0,-7.6,'crate'],[-0.2,0,-13.8,'bottle'],[9.8,0,-19.6,'case'],[14.8,0,-14.6,'barrier'],[24.4,0,-4.6,'chair'],[17.4,0,5.4,'crate'],[-2.6,0,11.6,'chair'],[8.4,0,14.4,'case'],[-14.8,0,18.6,'crate'],[-19,0,12,'bottle']],
+  // The retired test range.
   'research-facility': [
   [-18,0,10,'chair'],[-14,0,12,'crate'],[-8,0,14,'barrier'],[-4,0,10,'bottle'],
   [2,0,12,'case'],[8,0,14,'chair'],[14,0,10,'crate'],[20,0,16,'bottle'],

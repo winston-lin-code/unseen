@@ -6,7 +6,7 @@ import { getMap, isMapId, MAP_IDS, type MapId } from '../shared/maps/registry';
 import { isSpawnClear, pointBlocked, pointInBounds, pointInsideCollision, roundTransition, safeSpawn } from '../shared/maps/mapRules';
 import type { GrayboxMap, MapLabel } from '../shared/maps/types';
 
-const GRAYBOXES = ['hollow-lane', 'ashgrove-manor'] as const;
+const GRAYBOXES = ['starfall-galleria', 'grand-aspen', 'merriweather-pier', 'hollow-lane', 'ashgrove-manor'] as const;
 // Deliberately fatter than the 0.38 server radius so narrow slivers do not count as routes.
 const TRAVERSAL_RADIUS = 0.8;
 const STEP = 0.25;
@@ -106,10 +106,11 @@ function propPositions(mapId: string): Array<[number, number, number, string]> {
 
 describe('iconic map integration',()=>{
   it('selects only known maps and falls back safely',()=>{
-    expect(MAP_IDS).toEqual(['research-facility','hollow-lane','ashgrove-manor']);
+    expect(MAP_IDS).toEqual(['starfall-galleria','grand-aspen','merriweather-pier','hollow-lane','ashgrove-manor']);
     expect(isMapId('hollow-lane')).toBe(true);
     expect(isMapId('unknown-map')).toBe(false);
-    expect(getMap('unknown-map').id).toBe('research-facility');
+    expect(getMap('unknown-map').id).toBe('starfall-galleria');
+    expect(isMapId('toString')).toBe(false);
   });
 
   it('returns role-aware map spawns that are in bounds and clear',()=>{
@@ -228,6 +229,9 @@ describe.each(GRAYBOXES)('%s layout data', mapId => {
   });
 
   const keyPairs: Record<(typeof GRAYBOXES)[number], Array<[string, string]>> = {
+    'starfall-galleria': [['harlow-floor', 'food-court'], ['starcade', 'orpheum-aisle'], ['records', 'lanes'], ['photo-lab', 'starcade'], ['food-court', 'pin-room'], ['chemist', 'cinema-lobby']],
+    'grand-aspen': [['room-209', 'kitchen'], ['corridor-one', 'ballroom'], ['north-hall', 'south-hall'], ['lounge', 'maze-east'], ['maze-north', 'maze-corner']],
+    'merriweather-pier': [['mirror-corner', 'gate'], ['ghost-back', 'ring'], ['midway-west', 'wheel-corner'], ['ring-west', 'dodgem-floor'], ['fortune', 'wagons']],
     'hollow-lane': [
       ['lane-west', 'backyards-east'],
       ['playground', 'cul-de-sac-south'],
@@ -265,7 +269,7 @@ describe.each([...MAP_IDS])('%s ward anchors', mapId => {
   const map = getMap(mapId);
 
   it('defines labeled, uniquely identified grounded wards scaled to map size', () => {
-    const expected = ({ 'research-facility': 5, 'hollow-lane': 6, 'ashgrove-manor': 4 } as Record<string, number>)[mapId];
+    const expected = ({ 'starfall-galleria': 5, 'grand-aspen': 5, 'merriweather-pier': 6, 'research-facility': 5, 'hollow-lane': 6, 'ashgrove-manor': 4 } as Record<string, number>)[mapId];
     expect(map.wards).toHaveLength(expected);
     expect(new Set(map.wards.map(w => w.id)).size).toBe(expected);
     for (const ward of map.wards) {

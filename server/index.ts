@@ -36,7 +36,11 @@ import {
   nearest, stepFlashlight, stepHunger, toggleFlashlight, updateAmbush,
   type AmbushState, type FlashlightState,
 } from '../shared/features.js';
-import { getMap, isMapId } from '../shared/maps/registry.js';
+import {
+  ALONE_RANGE, FEAR_SEND_MS, FEAR_SHAKEN, FEAR_TERRIFIED, PREY_RANGE, createFear, noteInput, noteShock, noteVoice, phantomDue, stepFear,
+  type FearState, type PhantomEvent, type PhantomKind,
+} from '../shared/fear.js';
+import { DEFAULT_MAP_ID, getMap, isMapId } from '../shared/maps/registry.js';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { propLayout } from '../shared/maps/props.js';
 import { planRoundSpawns, pointBlocked, spawnForArrival } from '../shared/maps/mapRules.js';
@@ -74,6 +78,7 @@ interface Room {
   shotSeq: number;
   /** Humans who left while down this round. The next joiners take their place, still down. */
   fallen: number;
+  fearSentAt: number;
 }
 
 /** Server-only per-player feature state. Never serialized. */
@@ -101,11 +106,14 @@ interface PlayerExtra {
   lanternBonus: boolean;
   /** Purge: fed on by the Unseen; out for the rest of the round (not revivable). */
   out: boolean;
+  fear: FearState;
+  /** Last fear message sent to this player (resent only when it changes). */
+  fearSent: string;
 }
 const extras = new Map<string, PlayerExtra>();
 function freshExtra(): PlayerExtra {
   return { flashlight: { wanted: true, battery: 1 }, ambush: { windowUntil: 0 }, burstUntil: 0, lastMovedAt: 0, focusHeld: false, veil: { veil: 1, lastBurnAt: 0, immuneUntil: 0 }, lastHumanBurnAt: 0, staggerUntil: 0,
-    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false };
+    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, fear: createFear(), fearSent: '' };
 }
 function extraFor(id: string): PlayerExtra {
   let extra = extras.get(id);
@@ -160,6 +168,8 @@ const sessions = new Map<WsType, ClientSession>();
 const voice = createVoiceRelay<Room>({
   send: (playerId, msg) => sendToPlayer(playerId, msg as ServerMessage),
   getRoomState: (id) => { for (const r of rooms.values()) if (r.players.has(id)) return r; return undefined; },
+  preyPosition: (room, targetId) => preyPosition(room, targetId),
+  onNerve: (id, level) => noteVoice(extraFor(id).fear, level, Date.now()),
   pushNoise: (room, noise) => {
     room.noises.push(noise);
     // The relay only pushes noises for a validated Mimic: a reel highlight.
@@ -175,14 +185,14 @@ if (existsSync('dist')) {
   app.use((_req, res) => res.sendFile(`${process.cwd()}/dist/index.html`));
 }
 
-function makeProps(mapId: MapId = 'research-facility'): PropState[] {
+function makeProps(mapId: MapId = DEFAULT_MAP_ID): PropState[] {
   return propLayout(mapId).map(({ x, y, z, kind }, i) => ({ id:`prop-${i+1}`, kind, position:{x,y,z}, rotation:i*0.71, velocity:{x:0,y:0,z:0} }));
 }
 
 const HUNT_ROUND_MS = 900000;
 function newRoom(code: string, hostId: string): Room {
-  return { code, hostId, mode:'hunt', mapId:'research-facility', phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), noises:[], settings:{roundLength:HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
-    roundLengthCustom:false, history:new Map(), shotSeq:0, fallen:0 };
+  return { code, hostId, mode:'hunt', mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), noises:[], settings:{roundLength:HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
+    roundLengthCustom:false, history:new Map(), shotSeq:0, fallen:0, fearSentAt:0 };
 }
 
 function code(): string { return Math.random().toString(36).slice(2,8).toUpperCase().padEnd(6,'X'); }
@@ -315,7 +325,9 @@ function endRound(room: Room, text: string, winner: RoundWinner = 'none') {
   room.lanterns=[];
   room.blackouts=[];
   room.omens=undefined;
-  broadcast(room,{type:'event',kind:'roundEnd',text,winner});
+  const rattled=[...room.players.values()].filter(p=>p.role==='human').map(p=>({id:p.id,name:p.name,peak:Math.round(extraFor(p.id).fear.peak*100)/100}))
+    .sort((a,b)=>b.peak-a.peak)[0];
+  broadcast(room,{type:'event',kind:'roundEnd',text,winner,...(room.mode!=='sandbox' && rattled && rattled.peak>=FEAR_TERRIFIED ? {rattled} : {})});
   const recorder=room.reel; room.reel=undefined;
   if (recorder) {
     recorder.sample(now,reelSubjects(room),true);
@@ -665,14 +677,73 @@ function handleEcho(room: Room, player: PlayerState, msg: ClientMessage) {
 // Wave 3: loadouts, tools, wall-cling + pounce, Purge weapons, feeding, omens, reveal reel.
 // ---------------------------------------------------------------------------------------------
 
+// ---- Fear and paranoia (shared/fear.ts) ----
+
+const yawAhead=(yaw: number)=>({x:-Math.sin(yaw),z:-Math.cos(yaw)});
+const frightened=(room: Room)=>[...room.players.values()].filter(p=>p.role==='human' && p.alive && extraFor(p.id).fear.level>=FEAR_SHAKEN)
+  .sort((a,b)=>extraFor(b.id).fear.level-extraFor(a.id).fear.level);
+
+/** Just behind a terrified human in reach of the Unseen, or undefined. */
+function preyPosition(room: Room, targetId: string): Vec3 | undefined {
+  const target=room.players.get(targetId), entity=entityFor(room);
+  if (!entity || !target || target.role!=='human' || !target.alive || extraFor(targetId).fear.level<FEAR_TERRIFIED
+    || horizontalDistance(entity.position,target.position)>PREY_RANGE) return undefined;
+  return walkableAlong(getMap(room.mapId),target.position,yawAhead(target.rotation+Math.PI),2.5);
+}
+
+/** A trick for one player's senses, placed where it could really have happened. */
+function makePhantom(room: Room, victim: PlayerState): PhantomEvent | undefined {
+  const map=getMap(room.mapId);
+  const at=(turn: number, reach: number)=>walkableAlong(map,victim.position,yawAhead(victim.rotation+turn),reach);
+  const friends=[...room.players.values()].filter(p=>p.id!==victim.id && p.role==='human' && p.alive && horizontalDistance(p.position,victim.position)>=ALONE_RANGE);
+  const kinds: PhantomKind[]=['steps','steps','whisper','breath','knock'];
+  // In Purge soldiers would shoot at it, so nobody gets a false friend there.
+  if (friends.length && room.mode!=='purge') kinds.push('friend','friend');
+  const kind=kinds[Math.floor(Math.random()*kinds.length)];
+  const side=Math.random()<0.5 ? -1 : 1;
+  if (kind==='friend') {
+    const friend=friends[Math.floor(Math.random()*friends.length)];
+    const position=at(side*(0.35+0.4*Math.random()),13);
+    if (horizontalDistance(position,victim.position)>=8) return {kind,position,sourceId:friend.id};
+    return {kind:'steps',position:at(Math.PI,9)};
+  }
+  return {kind,position:kind==='steps' ? at(Math.PI+side*0.4,9) : kind==='knock' ? at(side*(1.2+Math.random()),9) : at(Math.PI+side*0.5,1.6)};
+}
+
+function updateFear(room: Room, now: number, dt: number) {
+  const humans=[...room.players.values()].filter(p=>p.role==='human');
+  for (const human of humans) {
+    const fear=extraFor(human.id).fear;
+    if (!human.alive) { fear.level=0; fear.panic=0; fear.voice=0; fear.phantomAt=0; continue; }
+    const alone=!humans.some(p=>p.id!==human.id && p.alive && horizontalDistance(p.position,human.position)<=ALONE_RANGE);
+    const lit=!!human.flashlightOn || !!human.lantern || lightRegionAt(human.position,room.wards);
+    stepFear(fear,dt,now,{alone,dark:!lit || insideBlackout(human.position,room.blackouts,now)});
+  }
+  const scared=frightened(room);
+  for (const human of humans) if (phantomDue(extraFor(human.id).fear,now,Math.random) && human===scared[0]) {
+    const phantom=makePhantom(room,human);
+    if (phantom) sendToPlayer(human.id,{type:'phantom',phantom});
+  }
+  if (now-room.fearSentAt<FEAR_SEND_MS) return;
+  room.fearSentAt=now;
+  const level=(p: PlayerState)=>Math.round(extraFor(p.id).fear.level*20)/20;
+  for (const player of room.players.values()) {
+    const message: ServerMessage=player.role==='human' ? {type:'fear',self:level(player)} : {type:'fear',prey:scared.map(p=>({id:p.id,level:level(p)}))};
+    const text=JSON.stringify(message), extra=extraFor(player.id);
+    if (text!==extra.fearSent) { extra.fearSent=text; sendToPlayer(player.id,message); }
+  }
+}
+
 /** Damage a living human; at 0 they go down (Echo in Hunt, revivable soldier in Purge). Returns true if downed. */
 function damageHuman(room: Room, target: PlayerState, damage: number, now: number): boolean {
   target.health=Math.max(0,target.health-damage);
   target.channel=undefined;
+  noteShock(extraFor(target.id).fear,0.7);
   dropLantern(room,target,now);
   if (target.health>0) return false;
   target.alive=false;
   target.downedAt=now;
+  for (const other of room.players.values()) if (other.role==='human' && other.alive) noteShock(extraFor(other.id).fear,0.35);
   target.echo=room.mode==='hunt' && !room.settings.respawn;
   target.flashlightOn=false;
   target.knockedUntil=undefined;
@@ -980,7 +1051,7 @@ wss.on('connection', (ws, req) => {
       if (!room.hostId || !room.players.has(room.hostId)) room.hostId=id;
       send(ws,{type:'welcome',id});
       voice.onJoin(id);
-      broadcast(room,{type:'event',kind:'joined',text:`${name} entered the facility`});
+      broadcast(room,{type:'event',kind:'joined',text:`${name} slipped in`});
       broadcast(room,{type:'snapshot',snapshot:snapshot(room)});
       return;
     }
@@ -1060,6 +1131,7 @@ wss.on('connection', (ws, req) => {
       const intent=normalizeMovementIntent(msg);
       const extra=extraFor(player.id);
       extra.pitch=clampPitch((msg as { pitch?: unknown }).pitch);
+      if (player.role==='human') noteInput(extra.fear,intent.yaw,intent.sprint,now);
       // Clinging, mid-pounce or knocked down: aim only, no movement or jumps.
       if (player.cling || player.pounce || (player.knockedUntil??0)>now) {
         player.lastInputAt=now; player.rotation=intent.yaw; player.crouching=false;
@@ -1177,8 +1249,13 @@ wss.on('connection', (ws, req) => {
           }
         }
         if(msg.ability==='whisper' && checkCooldown(player.id,'whisper',7000,now)) {
-          const angle=player.rotation; const p={x:player.position.x-Math.sin(angle)*8,y:0,z:player.position.z-Math.cos(angle)*8};
-          room.noises.push({id:`n-${now}-${++noiseSeq}`,position:p,kind:'whisper',expiresAt:now+4000});
+          // A terrified human in reach hears it at their back, and nobody else hears it at all.
+          const prey=frightened(room)[0], behind=prey && preyPosition(room,prey.id);
+          if (behind) sendToPlayer(prey.id,{type:'phantom',phantom:{kind:'whisper',position:behind}});
+          else {
+            const angle=player.rotation; const p={x:player.position.x-Math.sin(angle)*8,y:0,z:player.position.z-Math.cos(angle)*8};
+            room.noises.push({id:`n-${now}-${++noiseSeq}`,position:p,kind:'whisper',expiresAt:now+4000});
+          }
         }
         if(msg.ability==='disturb' && checkCooldown(player.id,'disturb',6000,now)) {
           const prop=room.props.filter(p=>p.carrierId===undefined).sort((a,b)=>distance(player.position,a.position)-distance(player.position,b.position))[0];
@@ -1221,12 +1298,12 @@ wss.on('connection', (ws, req) => {
         // Revives aimed at the departing player end; their own channel leaves with them.
         for (const other of room.players.values()) if (other.channel?.targetId===session.id) other.channel=undefined;
         if(room.hostId===session.id) room.hostId=nextHost(room.players,session.id);
-        broadcast(room,{type:'event',kind:'left',text:`${departing.name} left the facility`});
+        broadcast(room,{type:'event',kind:'left',text:`${departing.name} is gone`});
         if(room.players.size===0){rooms.delete(room.code);continue;}
         ensureOneEntity([...room.players.values()].map(p=>p));
         room.history.delete(session.id);
-        if(room.phase==='playing' && (room.mode==='hunt' || room.mode==='purge') && departing.role==='entity') endRound(room,'The Unseen left the facility');
-        else if(room.phase==='playing' && (room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn)) && humanCount(room)===0) endRound(room,'Every human left the facility');
+        if(room.phase==='playing' && (room.mode==='hunt' || room.mode==='purge') && departing.role==='entity') endRound(room,'The Unseen left');
+        else if(room.phase==='playing' && (room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn)) && humanCount(room)===0) endRound(room,'Every human left');
       }
     }
   });
@@ -1259,6 +1336,7 @@ setInterval(() => {
     room.noises=room.noises.filter(n=>n.expiresAt>now);
     if (room.phase === 'playing') updateFeatures(room, now, featureDt);
     if (room.phase === 'playing') updateWave3(room, now);
+    if (room.phase === 'playing') updateFear(room, now, featureDt);
     if(room.phase==='playing' && room.mode==='hunt' && room.roundEndsAt>0 && now>=room.roundEndsAt) {
       const lit=room.wards.filter(w=>w.lit).length;
       const winner=timerWinner(lit);

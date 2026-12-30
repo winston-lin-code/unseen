@@ -12,6 +12,8 @@ export interface ReelOptions {
   localId?: string;
   /** Room mode, for the headline ("THE SOLDIERS WIN" in Purge). */
   mode?: string;
+  /** The most frightened human, named under the headline. */
+  rattled?: { name: string; peak: number };
   /** Start playing immediately (default true). */
   autoplay?: boolean;
   /** Defaults to the prefers-reduced-motion media query. Disables zoom animation. */
@@ -57,7 +59,7 @@ export function showReel(container: HTMLElement, reel: RoundReel, opts: ReelOpti
   overlay.setAttribute('aria-modal', 'true');
   overlay.setAttribute('aria-labelledby', 'reelHeadline');
   overlay.innerHTML = `<div class="reel-panel">
-<header class="reel-head"><div class="reel-head-text"><div class="brand">The reveal · where the Unseen really was</div><h2 id="reelHeadline" class="reel-headline ${winnerClass}">${escapeHtml(reelHeadline(reel.winner, opts.mode))}</h2><p class="reel-sub">${escapeHtml(map.name)} · ${formatReelTime(duration)} round${moments.length ? ` · ${moments.length} highlight${moments.length === 1 ? '' : 's'}` : ''}</p></div><button type="button" class="primary reel-close">Back to lobby</button></header>
+<header class="reel-head"><div class="reel-head-text"><div class="brand">The reveal · where the Unseen really was</div><h2 id="reelHeadline" class="reel-headline ${winnerClass}">${escapeHtml(reelHeadline(reel.winner, opts.mode))}</h2><p class="reel-sub">${escapeHtml(map.name)} · ${formatReelTime(duration)} round${moments.length ? ` · ${moments.length} highlight${moments.length === 1 ? '' : 's'}` : ''}${opts.rattled ? ` · Most rattled: ${escapeHtml(opts.rattled.name)} (${Math.round(opts.rattled.peak * 100)}% fear)` : ''}</p></div><button type="button" class="primary reel-close">Back to lobby</button></header>
 <div class="reel-body">
 <div class="reel-stage"><canvas class="reel-canvas" role="img" aria-label="Top-down replay of the round on ${escapeHtml(map.name)}"></canvas><div class="reel-caption hidden" aria-live="polite"></div><ul class="reel-legend" aria-label="Players">${tracks.map((t) => `<li class="${t.role === 'entity' ? 'is-entity' : ''}${t.id === opts.localId ? ' is-you' : ''}"><span class="reel-swatch" style="background:${t.colour}"></span>${escapeHtml(t.name)}${t.role === 'entity' ? ' · the Unseen' : ''}${t.id === opts.localId ? ' (you)' : ''}</li>`).join('')}</ul></div>
 <aside class="reel-side" aria-labelledby="reelMomentsHeading"><div class="section-title" id="reelMomentsHeading">Highlights</div>${moments.length ? `<ol class="reel-moments">${moments.map((m, i) => `<li><button type="button" class="reel-moment tone-${MOMENT_TONE[m.kind] ?? 'neutral'}" data-moment="${i}"><span class="reel-moment-time">${formatReelTime(m.t)}</span><span class="reel-moment-text">${escapeHtml(m.text)}</span></button></li>`).join('')}</ol>` : '<p class="muted small">A quiet round. Nobody came close.</p>'}</aside>

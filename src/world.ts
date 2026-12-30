@@ -4,6 +4,7 @@ import { getMap } from '../shared/maps/registry';
 import { calculateRenderPixelRatio, shouldReplaceCachedKind } from './clientVisuals';
 import { type Avatar, createAvatar, type AvatarContext } from './visual/avatars';
 import { BeamDust, EffectsSystem, type EffectKind, type NoiseVisual, NoiseVisuals } from './visual/effects';
+import { Atmosphere, installGroundMist, type PlaceEvent } from './visual/atmosphere';
 import { applyLightStutter, type BuiltLight, type BuiltMap, buildMapVisuals, disposeMapVisuals, updateMapLights } from './visual/mapBuilder';
 import type { GrayboxMap } from '../shared/maps/types';
 import type { OmenState, PhotoEvent, WeaponKind } from '../shared/wave3';
@@ -122,6 +123,9 @@ export class FacilityWorld {
   private readonly noiseVisuals = new NoiseVisuals();
   private readonly effects: EffectsSystem;
   private readonly dust = new BeamDust(QUALITY_PROFILES.high.dustMotes);
+  private readonly atmosphere = new Atmosphere();
+  private skyMaterial?: THREE.MeshBasicMaterial;
+  private lightningLit = false;
   private readonly post: PostFX;
   private readonly hemisphereLight = new THREE.HemisphereLight(0xffffff, 0x000000, 0.4);
   private readonly moonLight = new THREE.DirectionalLight(0xffffff, 0.2);
@@ -221,6 +225,7 @@ export class FacilityWorld {
   constructor(container: HTMLElement) {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     installToneMapping();
+    installGroundMist();
     this.renderer.toneMapping = THREE.CustomToneMapping;
     this.renderer.transmissionResolutionScale = 0.5;
     this.renderer.shadowMap.enabled = false;
@@ -231,6 +236,7 @@ export class FacilityWorld {
     this.scene.add(this.hemisphereLight);
     this.moonLight.position.set(-12, 24, 16);
     this.scene.add(this.moonLight);
+    this.scene.add(this.atmosphere.group);
 
     this.flashlight.map = this.textures.flashlightCookie();
     this.flashlight.shadow.camera.near = 0.1;
@@ -315,6 +321,7 @@ export class FacilityWorld {
       this.flashlight.shadow.map = null;
     }
     this.dust.setCount(profile.dustMotes);
+    this.atmosphere.setRich(profile.postProcessing);
     this.post.configure(profile);
     if (previous.refraction !== profile.refraction || this.avatarContext.refraction !== profile.refraction) {
       this.avatarContext.refraction = profile.refraction;
@@ -343,6 +350,7 @@ export class FacilityWorld {
     this.effects.setPixelScale(bufferHeight);
     this.combat.setPixelScale(bufferHeight);
     this.dust.material.uniforms.uScale.value = bufferHeight * 0.5;
+    this.atmosphere.setPixelScale(bufferHeight);
   }
 
   private handleFrameVerdict(now: number) {
@@ -382,6 +390,8 @@ export class FacilityWorld {
     const built = buildMapVisuals(map, this.textures, MAP_POINT_LIGHTS);
     this.built = built;
     this.scene.add(built.group);
+    this.atmosphere.setTheme(built.theme, built.mood.fogColor);
+    this.skyMaterial = (built.group.getObjectByName('sky') as THREE.Mesh<THREE.BufferGeometry, THREE.MeshBasicMaterial> | undefined)?.material;
     this.activeMap = map;
     this.collisionTops.clear();
     for (const box of map.geometry) if (box.collisionId) this.collisionTops.set(box.collisionId, box.position.y + box.size.y / 2);
@@ -709,6 +719,24 @@ export class FacilityWorld {
       }
       this.mirrors.update(dt, time, entityShown ? this.mirrorEntity : undefined, this.camera.position);
     }
+  }
+
+  /** The place acts up (called with the sound): distant lightning, or a sag in the mains. */
+  playPlaceEvent(event: PlaceEvent) {
+    if (this.reducedMotion) return;
+    this.atmosphere.trigger(event, this.clock.getElapsedTime());
+  }
+
+  private updatePlaceEvents(time: number) {
+    this.atmosphere.update(time);
+    if (this.built && this.atmosphere.sagging(time)) applyLightStutter(this.built.lights, time, (t, seed) => this.atmosphere.sag(t, seed));
+    const flash = this.atmosphere.lightning(time);
+    // One extra frame after the flash puts the moon and sky back exactly.
+    if (flash <= 0.002 && !this.lightningLit) return;
+    this.lightningLit = flash > 0.002;
+    this.moonLight.intensity = this.mood.moonIntensity * (1 + this.omenLevels.blood * 1.2) + flash * 4.5;
+    this.hemisphereLight.intensity *= 1 + flash * 1.1;
+    this.skyMaterial?.color.setScalar(1 + flash * 5);
   }
 
   /** Current omen grade (diagnostics; HUD/audio derive their own from the snapshot). */
@@ -1122,6 +1150,7 @@ export class FacilityWorld {
     this.echoVision += ((echo ? 1 : 0) - this.echoVision) * Math.min(1, dt * 3);
     this.avatarContext.echoVision = this.echoVision;
     this.hemisphereLight.intensity = this.mood.hemiIntensity * (1 + this.entityVision * 0.6 + this.echoVision * 0.4) * regionFill;
+    this.updatePlaceEvents(time);
     this.effects.lowHealth = local && local.role === 'human' && local.alive && local.health < 45 ? (45 - Math.max(0, local.health)) / 45 : 0;
     this.effects.update(dt, time);
     this.hazeTexture.offset.set(time * 0.06, -time * 0.14);

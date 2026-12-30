@@ -3,6 +3,37 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Real places (2026-12-29)
+
+- Three new maps, chosen in the lobby: **Starfall Galleria** (a dead mall on Christmas Eve 1986, the new default), **Grand Aspen Hotel** (snowbound hotel with guest corridors, kitchen, ballroom and an open-air hedge maze) and **Merriweather Pier** (fairground with a mirror maze, ghost train, big top, dodgems and a Ferris wheel). They nod to 1980s mall horror and haunted-hotel films; layouts, names, signs and patterns are our own. Hollow Lane and Ashgrove Manor stay. The research facility left the lobby but is kept in `MAPS` as a test range.
+- Room-name signs are gone from every map: `labels` are never drawn. What hangs on walls is what the place would really have (shop neon, room numbers, a road-closed notice).
+- Wayfinding moved to the HUD: each ward in the list has an arrow and a distance, for both roles.
+- `src/visual/placeDressing.ts` draws `map.decor` and `map.signs` as a few merged meshes. Render only; collision is still the map's boxes.
+- `shared/maps/kit.ts` builds walls with doors and seeded mazes; `npx tsx tools/map-plan.ts <mapId>` prints a floor plan.
+- Fixed: "Most rattled" was wiped by the automatic return to the lobby; it now shows on the reveal and in the lobby.
+- Checked: 558 unit and 24 live-server tests pass (routes, spawns, second routes, reachability); all five maps opened in the browser; 96-127 draw calls on the new maps against 92-97 on the old ones.
+- Limits: not played by real people yet, so balance on the new maps is unknown. The mirror maze has three working mirrors; its other panels are metal with lit frames. The two moving rides are decoration. Each new map borrows one of the three existing room-sound characters.
+
+## Real recordings and fear (2026-12-29)
+Recordings were chosen by name, length, loudness and spectrum, not by ear.
+- **Recordings**: 38 of the 71 sounds now use CC0 recordings (121 clips, about 750 KB): guns, reloads, footsteps, impacts, doors, creaks, glass, snarls, screeches, heartbeats. Sources in `src/soundscape/recordings/CREDITS.md`; cuts in `tools/audio/picks.json`; rebuild with `tools/audio/import-server.mjs`. Each matches the loudness of the synthesised clip it replaces, which stays as the fallback. Still synthesised: whispers, breaths, bells, choirs, thunder, owls, fire, wind and room beds.
+- **Fear** (`shared/fear.ts`, server-owned, 0-1 per human): rises with whip-turns, stuttering sprints, a strained voice, being hurt, a friend going down, and being alone or in the dark; falls faster with a friend in the light. It never reads how near the Unseen is.
+- **Voice strain** (`src/voice/nerves.ts`): the speaker's own browser compares loudness and pitch with their normal voice and sends only a number. Lobby tick box, on by default, only active with the mic on. A modified client can lie about it, so voice alone can never reach "terrified".
+- **The Unseen** hears frightened hearts through walls and sees who is most afraid. Within 30 m of a terrified human, 2 puts the stolen voice (or a whisper) right behind them, and nobody else hears it.
+- **Phantoms**: only the most frightened player gets footsteps, breath, whispers, knocks, or a teammate who is not there and vanishes when lit or approached (no false friends in Purge). The round result names the most rattled player.
+- 511/511 tests pass. Not tested: the voice reading with a real microphone, a private Mimic between real voice connections, the balance of any of this with real players.
+
+## Sound and atmosphere (2026-12-29)
+Still fully synthesised: no recordings, licences or downloads. Levels were measured, not judged by ear; mix by listening before tuning further (`AUDIO_TUNING` in `src/audio.ts`).
+- **Sound library** (`src/soundscape/`): 60+ clips with 1-6 takes each, built from modelled parts (heel + toe + grit, crack + body + mechanism, a jittered throat for the Unseen, stick-slip creaks) replace most oscillator beeps. Rendered once in a Web Worker (about 3 s of work, off the main thread). `npx tsx tools/audio/measure.ts` prints level, brightness and cost.
+- **Rooms**: a generated reverb per map (tight facility, open lane with slap echoes, long dark manor); far and walled-off sounds arrive wetter.
+- **Walls muffle** what is behind them (duller, about 2 dB quieter per wall). Gunshots are dulled less, so they still give the shooter away.
+- **Footsteps** follow the floor (tile, wood, grass, gravel, concrete) and now sit above the ambience; before they were about 10 dB under it. Real and decoy steps share one path. The Unseen sounds the same on every floor.
+- **Ambience**: stereo air per map (crickets and leaves, ventilation and transformer hum, a humming flue), 5-7 random distant events per map, sparse bowed notes that thicken with danger, a tension layer that is finally audible, and your own breathing when the heart races.
+- **Visuals** (`src/visual/atmosphere.ts`): drifting ground mist, leaves outdoors and ash indoors, a redrawn sky, lightning before thunder, light sags in the facility. About 0.4 ms per frame at high quality. Low quality keeps only the leaves/ash; reduced motion turns off lightning and sags.
+- All three maps checked in the browser with no shader or console errors.
+- Limitations: distant events are cosmetic and differ per player; occlusion counts walls and ignores doors as openings; the Unseen itself gets no mist tint.
+
 ## Tuning swarm (2026-12-29)
 Balance figures come from simulations (`tools/balance/`), not playtests.
 - Hunt: slower flame supply and kindling, weaker flares and beams, light and snuff speed scaled by team size. Mid-skill humans went from about 100% wins to 39-79%. In the Long Dark a ward can now be relit by hand (E, 15 s); before, it was impossible to escape.

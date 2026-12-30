@@ -4,15 +4,16 @@
  *    colour plus a cheap floor-contact occlusion gradient; textures use world-space UVs),
  *  - practical lights from atmosphere cues (plus lamp posts detected from geometry) with fixtures,
  *    halos, fake volumetric cones and flicker; only the first N get real point lights,
- *  - labels, grime decals, a ceiling for indoor maps, sky/treeline/ground for outdoor maps,
+ *  - set dressing and in-world signs (placeDressing.ts), grime decals, a ceiling for indoor maps, sky/treeline/ground for outdoor maps,
  *    portraits on long manor walls, road dashes and puddles on asphalt.
  * Nothing here affects collision; the server stays authoritative for the map.
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { GrayboxMap, MapBox, MapFloor, MapLabel } from '../../shared/maps/types';
+import type { GrayboxMap, MapBox, MapFloor } from '../../shared/maps/types';
 import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
-import { addFacilityDecor, facilityDressingBoxes, facilityDressingLabels, facilityDressingLights } from './facilityDressing';
+import { addFacilityDecor, facilityDressingBoxes, facilityDressingLights } from './facilityDressing';
+import { dressPlace } from './placeDressing';
 import type { SurfaceKind, TextureLibrary } from './textures';
 
 interface SurfaceSpec { tile: number; roughness: number; metalness: number; bump: number }
@@ -27,6 +28,7 @@ const SURFACES: Record<SurfaceKind, SurfaceSpec> = {
   vegetation: { tile: 1.6, roughness: 0.95, metalness: 0, bump: 1.2 },
   brick: { tile: 2, roughness: 0.9, metalness: 0, bump: 0.8 },
   tile: { tile: 2.56, roughness: 0.55, metalness: 0, bump: 0.4 },
+  carpet: { tile: 3.2, roughness: 0.98, metalness: 0, bump: 0.25 },
   ceiling: { tile: 2.4, roughness: 0.95, metalness: 0, bump: 0.4 },
   grass: { tile: 3, roughness: 0.97, metalness: 0, bump: 0.8 },
 };
@@ -82,6 +84,7 @@ function floorHeight(surface: SurfaceKind) {
   if (surface === 'asphalt') return 0.012;
   if (surface === 'concrete') return 0.018;
   if (surface === 'wood') return 0.024;
+  if (surface === 'carpet') return 0.026;
   return 0.022;
 }
 
@@ -149,21 +152,14 @@ function planeGeometry(x: number, y: number, z: number, width: number, depth: nu
   return geometry;
 }
 
-function surfaceMaterial(kind: SurfaceKind, theme: MapTheme, textures: TextureLibrary) {
+function surfaceMaterial(kind: SurfaceKind, theme: MapTheme, textures: TextureLibrary, carpet?: MapMood['carpet']) {
   const spec = SURFACES[kind];
-  const map = textures.surface(kind, theme);
+  const map = kind === 'carpet' ? textures.carpet(carpet ?? 'hotel') : textures.surface(kind, theme);
   return new THREE.MeshStandardMaterial({
     color: 0xffffff, vertexColors: true, map,
     bumpMap: spec.bump > 0 ? map : null, bumpScale: spec.bump,
     roughness: spec.roughness, metalness: spec.metalness,
   });
-}
-
-function facingRotation(facing: MapLabel['facing']) {
-  if (facing === 'south') return Math.PI;
-  if (facing === 'east') return Math.PI / 2;
-  if (facing === 'west') return -Math.PI / 2;
-  return 0;
 }
 
 export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPointLights: number): BuiltMap {
@@ -175,11 +171,9 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   const lids = mood.indoor ? ceilingPlanes(map) : [];
 
   const boxes: MapBox[] = [...map.geometry, ...doorHeaders(map)];
-  const labels: MapLabel[] = [...map.labels];
   let planned = planMapLights(map, theme, mood);
   if (theme === 'facility' && map.id === 'research-facility') {
     boxes.push(...facilityDressingBoxes(map, ceiling));
-    labels.push(...facilityDressingLabels(map));
     planned = [...facilityDressingLights(map, ceiling ?? 4, mood.practicalScale), ...planned];
     addFacilityDecor(group, map);
   }
@@ -230,7 +224,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     const merged = mergeGeometries(entry.geometries, false);
     for (const g of entry.geometries) g.dispose();
     if (!merged) continue;
-    const mesh = new THREE.Mesh(merged, surfaceMaterial(entry.kind, theme, textures));
+    const mesh = new THREE.Mesh(merged, surfaceMaterial(entry.kind, theme, textures, mood.carpet));
     mesh.name = key;
     mesh.castShadow = !entry.floor;
     mesh.receiveShadow = true;
@@ -256,28 +250,15 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   glassMesh(litGlass, true);
   glassMesh(darkGlass, false);
 
-  // ---- Labels -------------------------------------------------------------------------------
-  const signGeometry = new THREE.PlaneGeometry(3.6, 0.9);
-  for (const label of labels) {
-    const texture = textures.sign(label.text, theme);
-    // Front-sided faces back to back, so the text reads correctly from both sides (never mirrored).
-    const material = new THREE.MeshStandardMaterial({ map: texture, emissiveMap: texture, emissive: 0xffffff, emissiveIntensity: 0.32, roughness: 0.75, side: THREE.FrontSide, polygonOffset: true, polygonOffsetFactor: -1 });
-    const sign = new THREE.Group();
-    sign.add(new THREE.Mesh(signGeometry, material));
-    const back = new THREE.Mesh(signGeometry, material);
-    back.rotation.y = Math.PI;
-    sign.add(back);
-    sign.position.set(label.position.x, label.position.y, label.position.z);
-    sign.rotation.y = facingRotation(label.facing);
-    group.add(sign);
-  }
+  // ---- Set dressing and the signs a real place would have (area labels are never drawn) ------
+  dressPlace(group, map);
 
   // ---- Lights --------------------------------------------------------------------------------
   const lights = buildLights(group, planned, textures, theme, maxPointLights);
 
   // ---- Decals --------------------------------------------------------------------------------
   addGrime(group, map, floors, textures, theme);
-  if (theme === 'suburb') addOutdoor(group, map, mood, textures);
+  if (theme === 'suburb' || map.floors.some((floor) => floor.openSky)) addOutdoor(group, map, mood, textures);
   for (const floor of map.floors) if (floor.material === 'asphalt') addRoadDetail(group, floor, textures);
   if (theme === 'manor') addPortraits(group, map, textures);
 
@@ -520,6 +501,7 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
     new THREE.MeshBasicMaterial({ map: textures.sky(0x05070e, mood.fogColor), side: THREE.BackSide, fog: false, depthWrite: false }),
   );
   sky.position.set(cx, 0, cz);
+  sky.name = 'sky';
   sky.renderOrder = -10;
   group.add(sky);
   const moonDir = new THREE.Vector3(mood.moonDirection.x, mood.moonDirection.y * 0.55, mood.moonDirection.z).normalize();
@@ -532,19 +514,36 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
   }
 
   // Ground beyond the playable floors so the horizon is not a void.
+  const sea = map.id === 'merriweather-pier';
+  const snow = map.floors.some((floor) => floor.openSky);
+  const grass = textures.surface('grass', 'suburb');
   const ground = new THREE.Mesh(
     new THREE.PlaneGeometry(320, 320).rotateX(-Math.PI / 2),
-    new THREE.MeshStandardMaterial({ color: 0x1a2118, roughness: 1, map: textures.surface('grass', 'suburb') }),
+    sea
+      ? new THREE.MeshStandardMaterial({ color: 0x0c1c2a, roughness: 0.32, metalness: 0.3, bumpMap: grass, bumpScale: 1.4 })
+      : new THREE.MeshStandardMaterial({ color: snow ? 0x8a96a8 : 0x1a2118, roughness: 1, map: grass }),
   );
   ground.position.set(cx, -0.01, cz);
   ground.receiveShadow = true;
-  const groundTexture = (ground.material as THREE.MeshStandardMaterial).map;
-  if (groundTexture) {
+  if (grass) {
     // Shared texture: scale via UVs instead of mutating its repeat.
     const uv = ground.geometry.getAttribute('uv') as THREE.BufferAttribute;
     for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 100, uv.getY(i) * 100);
   }
   group.add(ground);
+
+  if (sea) {
+    // A pier has water round it, and the lights of a town too far away to help.
+    const shore = new THREE.InstancedMesh(new THREE.BoxGeometry(0.5, 0.5, 0.5), new THREE.MeshBasicMaterial({ color: 0xffc98a, fog: false, transparent: true, opacity: 0.55 }), 60);
+    const lamp = new THREE.Matrix4();
+    for (let i = 0; i < 60; i++) {
+      const a = Math.PI * (0.62 + hash01(`shore:${i}`) * 0.75), r = 112 + hash01(`far:${i}`) * 8;
+      shore.setMatrixAt(i, lamp.makeTranslation(cx + Math.cos(a) * r, 1 + hash01(`up:${i}`) ** 2 * 7, cz + Math.sin(a) * r));
+    }
+    shore.name = 'far-shore';
+    group.add(shore);
+    return;
+  }
 
   // A dark treeline ring just outside the bounds: silhouettes against the fog.
   const rand = seeded(Math.floor(hash01(`${map.id}:trees`) * 1e9));

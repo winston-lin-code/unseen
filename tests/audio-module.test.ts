@@ -437,7 +437,7 @@ describe('GameAudio feature cues', () => {
     };
     const real = await record('footsteps');
     const decoy = await record('decoy');
-    expect(real.sources.length).toBe(AUDIO_TUNING.footstepTrailSteps * 2);
+    expect(real.sources.length).toBe(AUDIO_TUNING.footstepTrailSteps);
     expect(decoy).toEqual(real);
   });
 

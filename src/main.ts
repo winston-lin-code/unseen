@@ -4,6 +4,7 @@ import { GameAudio } from './audio';
 import { VoiceClient } from './voice/VoiceClient';
 import { renderVoiceControls } from './voice/ui';
 import { mimicTargetFromAim } from '../shared/voiceProtocol';
+import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
 import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, resolveSpaceAction, shouldBlockBrowserKey } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
@@ -30,10 +31,27 @@ const lobbyEl=document.querySelector<HTMLDivElement>('#lobby')!;
 const hudEl=document.querySelector<HTMLDivElement>('#hud')!;
 const world=new FacilityWorld(gameEl);
 const audio=new GameAudio();
+audio.onAmbientEvent=kind=>{if(kind==='thunder'||kind==='powerSag')world.playPlaceEvent(kind);};
 const voice=new VoiceClient(audio);
 let voiceControls:{destroy():void}|undefined;
-function tryMimic():boolean{const me=localPlayer();if(!me)return false;const clips=[...voice.getStolenVoices()].sort((a,b)=>b.capturedAt-a.capturedAt);for(const c of clips){if(voice.mimic(c.slot,mimicTargetFromAim(me.position,yaw,8)))return true;}return false;}
-if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,get snapshot(){return snapshot;}};
+let ownFear=0;
+let prey:Array<{id:string;level:number}>=[];
+/** The most frightened human, if terrified and in reach: what the Unseen says next is for them alone. */
+function terrifiedPrey():PlayerState|undefined{
+  const me=localPlayer(),top=prey[0];
+  const target=top&&top.level>=FEAR_TERRIFIED?snapshot?.players.find(p=>p.id===top.id):undefined;
+  return me&&target?.alive&&Math.hypot(target.position.x-me.position.x,target.position.z-me.position.z)<=PREY_RANGE?target:undefined;
+}
+function tryMimic():boolean{
+  const me=localPlayer();if(!me)return false;
+  const target=terrifiedPrey();
+  // A friend's voice frightens more than your own; otherwise the newest clip.
+  const clips=[...voice.getStolenVoices()].sort((a,b)=>Number(a.sourceId===target?.id)-Number(b.sourceId===target?.id)||b.capturedAt-a.capturedAt);
+  for(const c of clips)if(voice.mimic(c.slot,mimicTargetFromAim(me.position,yaw,8),target?.id))return true;
+  return false;
+}
+function clearFear(){ownFear=0;prey=[];feel.setFear(0,[]);}
+if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,get feel(){return feel;},get snapshot(){return snapshot;}};
 const wave3=createWave3Hud(hudEl);
 let reelView:{destroy():void}|undefined;
 const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches});
@@ -57,6 +75,9 @@ const keys=new Set<string>();
 let lobbySignature='';
 let hudRoleSignature='';
 let lastRoundStatus='';
+/** When the last round ended: the reset event right behind it must not wipe the result. */
+let roundEndedAt=-Infinity;
+let lastRattled:{name:string;peak:number}|undefined;
 const eventHistory: Array<{text:string;important:boolean;at:number}>=[];
 // UI-only state (presentation; never sent to the server).
 let lastJoinCode='';
@@ -196,6 +217,8 @@ function handleServerMessage(msg:ServerMessage) {
     if(wasPlaying&&snapshot.phase!=='playing'&&document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
     if(joined) renderLobbyState();
   }
+  if(msg.type==='fear'){ownFear=msg.self??0;prey=msg.prey??[];feel.setFear(ownFear,prey);}
+  if(msg.type==='phantom')feel.onPhantom(msg.phantom);
   if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,true);audio.ui();}
   if(msg.type==='photo'){
     feel.onPhoto(msg.photo);
@@ -204,16 +227,17 @@ function handleServerMessage(msg:ServerMessage) {
   if(msg.type==='reel'){
     reelView?.destroy();
     if(document.pointerLockElement)document.exitPointerLock();
-    reelView=showReel(document.body,msg.reel,{localId,mode:snapshot?.mode,onClose:()=>{reelView=undefined;}});
+    reelView=showReel(document.body,msg.reel,{localId,mode:snapshot?.mode,rattled:lastRattled,onClose:()=>{reelView=undefined;}});
   }
   if(msg.type==='event'){
     if(msg.kind==='roundStart')fedOn.clear();
+    if(msg.kind==='roundStart'||msg.kind==='roundEnd')clearFear();
     if(msg.kind==='feed'&&msg.targetId)fedOn.add(msg.targetId);
     if(msg.text)addEvent(msg.text,false,msg);
     feel.onEvent(msg);
     wave3.onEvent(msg,localId);
-    if(msg.kind==='roundStart'){lastRoundStatus='';lobbySignature='';}
-    if(msg.kind==='roundEnd'){lastRoundStatus=msg.text;lobbySignature='';if(snapshot?.phase==='lobby')renderLobbyState();}
+    if(msg.kind==='roundStart'){if(performance.now()-roundEndedAt>1000){lastRoundStatus='';lastRattled=undefined;}lobbySignature='';}
+    if(msg.kind==='roundEnd'){roundEndedAt=performance.now();lastRattled=msg.rattled;lastRoundStatus=msg.rattled?`${msg.text}. Most rattled: ${msg.rattled.name} (${Math.round(msg.rattled.peak*100)}% fear)`:msg.text;lobbySignature='';if(snapshot?.phase==='lobby')renderLobbyState();}
   }
   if(msg.type==='error'){
     if(!snapshot||snapshot.phase==='lobby')showConnectionFailure(msg.text);
@@ -433,7 +457,7 @@ function updateGameInfo(local:PlayerState) {
       if(rose)pulseClass(containment,'bump');
     }
   }
-  updateWardList();
+  updateWardList(local);
 
   const chips:Array<[string,string]>=[];
   if(local.role==='entity'){
@@ -441,6 +465,8 @@ function updateGameInfo(local:PlayerState) {
     const lighting=activeWardChannels(snapshot,'human');
     for(const channel of lighting)if(!seenWardChannels.has(channel.key)){seenWardChannels.add(channel.key);addEvent(`Ward being lit at ${channel.label}!`,true);}
     if(seenWardChannels.size>lighting.length*2+8)for(const key of [...seenWardChannels])if(!lighting.some(c=>c.key===key))seenWardChannels.delete(key);
+    const target=prey[0]&&prey[0].level>=FEAR_TERRIFIED?snapshot.players.find(p=>p.id===prey[0].id):undefined;
+    if(target)chips.push(['good',`Most afraid: ${target.name} ${bearingArrow(directionToPoint(local.position,yaw,target.position).bearing)}${terrifiedPrey()?' · 2: only they hear you':''}`]);
     if(lighting.length)chips.push(['danger',`Ward being lit: ${[...new Set(lighting.map(c=>c.label))].join(', ')}`]);
   }else if(entityPlayer){
     if(entityPlayer.markedUntil>now)chips.push(['good','The Unseen is marked']);
@@ -454,6 +480,7 @@ function updateGameInfo(local:PlayerState) {
     if(snuffing.length)chips.push(['danger',`Snuffing: ${[...new Set(snuffing.map(c=>c.label))].join(', ')}`]);
   }
   if(local.role==='human'&&local.alive&&snapshot.blackouts?.some(b=>b.until>now&&Math.hypot(b.position.x-local.position.x,b.position.z-local.position.z)<b.radius))chips.push(['danger','Blackout: lights are dead here']);
+  if(local.role==='human'&&local.alive&&ownFear>=FEAR_TERRIFIED)chips.push(['warn','Terrified: the Unseen hears your heart']);
   if(snapshot.mode==='hunt'){
     const humans=snapshot.players.filter(p=>p.role==='human');
     if(humans.length)chips.push(['calm',`${humans.filter(p=>p.alive).length}/${humans.length} humans standing`]);
@@ -493,7 +520,7 @@ function updateKeycaps(local:PlayerState,now:number){
   });
 }
 
-function updateWardList(){
+function updateWardList(local:PlayerState){
   if(!snapshot)return;
   const list=hudEl.querySelector<HTMLElement>('#wardList');
   if(!list)return;
@@ -504,6 +531,15 @@ function updateWardList(){
     list.dataset.key=key;
     list.innerHTML=renderWardListMarkup(rows);
     list.classList.toggle('hidden',!rows.length);
+  }
+  // No room names on the walls: the arrow is how you find a ward.
+  for(const way of list.querySelectorAll<HTMLElement>('[data-ward-way]')){
+    const ward=wards.find(w=>w.id===way.dataset.wardWay);
+    if(!ward)continue;
+    const dir=directionToPoint(local.position,yaw,ward.position);
+    (way.firstElementChild as HTMLElement).style.transform=`rotate(${dir.angle.toFixed(2)}rad)`;
+    const metres=`${Math.round(dir.distance)} m`;
+    if(way.lastElementChild!.textContent!==metres)way.lastElementChild!.textContent=metres;
   }
 }
 

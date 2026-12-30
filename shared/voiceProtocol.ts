@@ -49,10 +49,11 @@ export const VOICE_GATE_STOP_MARGIN = 6;
 
 export const DEFAULT_ICE_SERVERS: VoiceIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
 export const VOICE_CONSENT_STORAGE_KEY = 'unseen.voice.allowMimic';
+export const VOICE_FEAR_STORAGE_KEY = 'unseen.voice.readFear';
 
 /** Exact lobby disclosure text (shown wherever the mic / consent controls appear). */
 export const VOICE_DISCLOSURE_TEXT =
-  'Voice is optional. In this game the Unseen can record short clips of your voice and replay them to others in this room. Clips stay in that player\'s browser and are deleted at round end.';
+  'Voice is optional. In this game the Unseen can record short clips of your voice and replay them to others in this room. Clips stay in that player\'s browser and are deleted at round end. If you allow it, your own browser also judges how frightened you sound and sends the game a number, never the sound itself; the Unseen can then sense it.';
 /** HUD control hints (30-second onboarding: every control readable in the HUD). */
 export const VOICE_HUD_HINTS = {
   human: 'Hold V: radio to all humans (30 s battery, dies in blackouts)',
@@ -80,7 +81,10 @@ export type ClientVoiceMessage =
   /** Walkie-talkie push-to-talk edge (V down = true, V up = false). */
   | { type: 'voice-radio'; active: boolean }
   /** Entity asks to replay stolen voice `slot` (taken from `sourceId`) at `position`. */
-  | { type: 'voice-mimic'; slot: number; sourceId: string; position: Vec3; durationMs: number }
+  /** With `targetId` (a terrified human in reach) it plays right behind them, and only they hear it. */
+  | { type: 'voice-mimic'; slot: number; sourceId: string; position: Vec3; durationMs: number; targetId?: string }
+  /** Strain in the sender's own voice, 0..1, worked out in their browser (src/voice/nerves.ts). */
+  | { type: 'voice-nerve'; level: number }
   /** Host room setting "Mimic enabled". */
   | { type: 'voice-mimic-enabled'; enabled: boolean };
 
@@ -88,7 +92,7 @@ export type ServerVoiceMessage =
   | { type: 'voice-config'; iceServers: VoiceIceServer[] }
   | { type: 'voice-signal'; from: string; signal: VoiceSignal }
   /** Sent only to the entity whose mimic was granted. Server clock times. */
-  | { type: 'voice-mimic-start'; slot: number; sourceId: string; startedAt: number; until: number; cooldownUntil: number }
+  | { type: 'voice-mimic-start'; slot: number; sourceId: string; startedAt: number; until: number; cooldownUntil: number; onlyFor?: string }
   | { type: 'voice-error'; code: VoiceErrorCode; text: string };
 
 export type VoiceErrorCode =
@@ -97,7 +101,7 @@ export type VoiceErrorCode =
 
 export interface VoiceRosterEntry { id: string; consent: boolean }
 export interface RadioState { id: string; transmitting: boolean; /** 0..1 */ battery: number; /** Transmitter is inside an active blackout. */ jammed: boolean }
-export interface MimicState { id: string; position: Vec3; startedAt: number; until: number }
+export interface MimicState { id: string; position: Vec3; startedAt: number; until: number; /** Only this player hears it. */ onlyFor?: string }
 /** Merged into RoomSnapshot as `voice` by `voiceRelay.snapshotFields(room)`. */
 export interface VoiceSnapshotFields {
   mimicEnabled: boolean;
