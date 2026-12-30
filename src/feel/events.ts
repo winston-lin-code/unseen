@@ -210,7 +210,8 @@ export class SnapshotEventDetector {
   }
 
   private diffPlayer(before: PlayerState, player: PlayerState, local: boolean, events: FeelEvent[], prevNow: number, now: number): void {
-    if (player.health < before.health && player.alive) {
+    // A new role has a new health pool: that is not a wound.
+    if (player.role === before.role && player.health < before.health && player.alive) {
       events.push(local ? { kind: 'localHit', amount: before.health - player.health } : { kind: 'remoteHit', playerId: player.id, position: { ...player.position } });
     }
     if (before.alive && !player.alive) {

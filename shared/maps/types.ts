@@ -29,6 +29,8 @@ export interface MapBox {
   material?: MapMaterial;
   /** Omit for render-only detail. Otherwise references a collision footprint ID. */
   collisionId?: string;
+  /** Solid but not drawn: set dressing stands there instead. */
+  hidden?: boolean;
 }
 
 /** Horizontal, axis-aligned server collision footprint in room units. */
@@ -68,6 +70,8 @@ export type DecorKind =
   | 'shopWindow' | 'poster' | 'garments' | 'stock' | 'tableSet' | 'seats' | 'cans' | 'stripes'
   | 'mannequin' | 'christmasTree' | 'giftPile' | 'escalator' | 'arcadeCabinet' | 'palm' | 'lights' | 'screen' | 'pins'
   | 'bed' | 'bathtub' | 'door' | 'tricycle' | 'fireplace' | 'typewriter' | 'bottles' | 'statue' | 'wallLamp'
+  | 'kiosk' | 'gazebo' | 'grandfatherClock' | 'helterSkelter' | 'beachHut' | 'schoolBus' | 'boxTruck' | 'iceCreamVan' | 'pumpkin' | 'scarecrow'
+  | 'santaThrone' | 'grottoHut' | 'organPipes' | 'grandChandelier' | 'candles' | 'dustSheet'
   | 'carousel' | 'ferrisWheel' | 'clownMouth' | 'tentRoof' | 'bumperCar' | 'awning' | 'animatronic' | 'fortuneTeller' | 'prizes';
 
 /** Render-only set dressing, drawn by src/visual/placeDressing.ts. Collision always comes from `geometry`. */
@@ -115,6 +119,33 @@ export interface AtmosphereCue {
   description: string;
 }
 
+/**
+ * Raised floor you can stand on: a stage, a terrace, a hill. Solid underneath (nobody walks below it).
+ * `ramp` slopes it from `y` at one end down to `low` at the other, drawn as steps or as a bank of earth.
+ * You can walk up a ramp or drop off an edge, but not climb a side (see `STEP_UP`).
+ */
+export interface MapRise {
+  id: string;
+  minX: number; maxX: number; minZ: number; maxZ: number;
+  y: number;
+  ramp?: { /** The side the high end is on. */ up: 'north' | 'south' | 'east' | 'west'; low: number; smooth?: boolean };
+  color: number;
+  material: MapMaterial;
+}
+
+/** The one great machine of a place. Humans start it for light; the Unseen can wreck it. */
+export interface MapMachine {
+  id: string;
+  /** Finishes "Start the ...". */
+  label: string;
+  /** The switch. */
+  position: MapPoint;
+  /** Middle of the light it throws, and its reach in metres (not scaled with the layout). */
+  center: MapPoint;
+  radius: number;
+  color: number;
+}
+
 /** Ward anchor humans channel to light during a Hunt (server data, drawn by the client). */
 export interface MapWard {
   id: string;
@@ -140,6 +171,8 @@ export interface GrayboxMap {
   decor?: MapDecor[];
   /** Spread-out, reachable ward anchors clear of collision footprints; count scales with map size (4–6). */
   wards: MapWard[];
+  rises?: MapRise[];
+  machine?: MapMachine;
   /** Wall mirrors (client-only effect: a mirror shows the Unseen as a solid shape). 1-3 per map. */
   mirrors?: MapMirror[];
   atmosphere: {

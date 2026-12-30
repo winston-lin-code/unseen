@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { getMap, MAP_IDS, soundPlace } from '../shared/maps/registry';
+import { TUNES } from '../src/soundscape/tunes';
+import { getMap, MAP_IDS } from '../shared/maps/registry';
 import type { MapId } from '../shared/protocol';
 import { surfaceAt, wallsBetween } from '../src/soundscape/mapAcoustics';
 import { ROOM_ACOUSTICS, renderBed, renderFireLoop, renderImpulse, renderSample, SAMPLE_NAMES, sampleVariants } from '../src/soundscape/samples';
@@ -25,7 +26,7 @@ describe('sound library', () => {
   });
 
   it('loops beds and fire without a seam, at a matched level', () => {
-    for (const id of ['research-facility', 'hollow-lane', 'ashgrove-manor'] as const) {
+    for (const id of MAP_IDS as readonly MapId[]) {
       const [left, right] = renderBed(id, RATE);
       expect(left).not.toEqual(right);
       const rms = Math.sqrt(left.reduce((sum, v) => sum + v * v, 0) / left.length);
@@ -40,9 +41,14 @@ describe('sound library', () => {
 });
 
 describe('map acoustics', () => {
-  it('gives every map one of the three sound characters', () => {
-    for (const id of MAP_IDS) expect(Object.keys(ROOM_ACOUSTICS)).toContain(soundPlace(id));
-    expect(soundPlace('merriweather-pier')).toBe('hollow-lane');
+  it('gives every map its own sound character', () => {
+    for (const id of MAP_IDS) expect(Object.keys(ROOM_ACOUSTICS)).toContain(id);
+    expect(new Set(Object.values(ROOM_ACOUSTICS).map((room) => JSON.stringify(room))).size).toBe(Object.keys(ROOM_ACOUSTICS).length);
+    // Notes are repitched clips: anything past the playback range would play the wrong note.
+    for (const id of MAP_IDS as readonly MapId[]) for (const [note, beats, low] of TUNES[id].notes) {
+      for (const n of low === undefined ? [note] : [note, low]) { expect(n).toBeGreaterThanOrEqual(-15); expect(n).toBeLessThanOrEqual(19); }
+      expect(beats).toBeGreaterThan(0);
+    }
   });
 
   it('reads the floor that is drawn on top of the others', () => {
@@ -51,7 +57,7 @@ describe('map acoustics', () => {
     }
     const lane = getMap('hollow-lane').floors;
     const at = (floorId: string) => { const f = lane.find((x) => x.id === floorId)!; return surfaceAt('hollow-lane', f.x, f.z); };
-    expect(at('lane-asphalt')).toBe('stepGravel');
+    expect(at('lane-asphalt')).toBe('stepConcrete');
     expect(at('shed-floor')).toBe('stepWood');
     expect(surfaceAt('research-facility', 0, 0)).toBe('stepStone');
   });

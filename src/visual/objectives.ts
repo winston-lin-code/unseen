@@ -136,12 +136,13 @@ uniform float uFade;
 uniform float uTime;
 varying vec2 vUv;
 varying vec3 vNormalV;
+uniform float uFront;
 varying vec3 vView;
 void main() {
   float rim = pow(1.0 - abs(dot(normalize(vNormalV), normalize(vView))), 1.5);
   float fall = pow(1.0 - vUv.y, 1.6);
   float swirl = 0.55 + 0.45 * sin(vUv.x * 75.0 + uTime * 2.2 + vUv.y * 9.0) * sin(vUv.x * 31.0 - uTime * 1.3);
-  float a = (0.18 + rim * 0.5) * fall * swirl * uFade;
+  float a = min(0.95, (0.18 + rim * 0.5 + uFront * 0.55) * fall * swirl) * uFade;
   gl_FragColor = vec4(vec3(0.03, 0.0, 0.05), a);
 }`;
 
@@ -163,6 +164,8 @@ void main() {
 
 // ---------------------------------------------------------------------------------------------
 
+/** Seconds for a blackout to reach its full radius. */
+const BLACKOUT_SPREAD = 0.55;
 const WARM = new THREE.Color(0xffb15e);
 const COLD = new THREE.Color(0x63b3a8);
 const ARC = new THREE.Color(0xffd79a);
@@ -195,7 +198,7 @@ const LANTERN_POOL = 6;
 interface PingPillar { mesh: THREE.Mesh; material: THREE.ShaderMaterial; halo: THREE.Sprite; haloMat: THREE.SpriteMaterial; age: number }
 const PING_SECONDS = 4;
 
-interface BlackoutVisual { wall: THREE.Mesh; floor: THREE.Mesh; wallMat: THREE.ShaderMaterial; floorMat: THREE.ShaderMaterial; fade: number; target: number; id: string }
+interface BlackoutVisual { wall: THREE.Mesh; floor: THREE.Mesh; wallMat: THREE.ShaderMaterial; floorMat: THREE.ShaderMaterial; fade: number; target: number; id: string; radius: number; age: number }
 interface ReviveRing { mesh: THREE.Mesh; material: THREE.ShaderMaterial }
 
 const BLACKOUT_POOL = 3;
@@ -233,7 +236,7 @@ export class ObjectiveVisuals {
     });
     for (let i = 0; i < BLACKOUT_POOL; i++) {
       const wallMat = new THREE.ShaderMaterial({
-        uniforms: { uFade: { value: 0 }, uTime: { value: 0 } },
+        uniforms: { uFade: { value: 0 }, uTime: { value: 0 }, uFront: { value: 0 } },
         vertexShader: wallVertex, fragmentShader: blackoutFragment,
         transparent: true, depthWrite: false, side: THREE.DoubleSide,
       });
@@ -247,7 +250,7 @@ export class ObjectiveVisuals {
       wall.visible = floor.visible = false;
       wall.renderOrder = floor.renderOrder = 6;
       this.root.add(wall, floor);
-      this.blackouts.push({ wall, floor, wallMat, floorMat, fade: 0, target: 0, id: '' });
+      this.blackouts.push({ wall, floor, wallMat, floorMat, fade: 0, target: 0, id: '', radius: 1, age: 0 });
     }
     for (let i = 0; i < 2; i++) {
       const material = new THREE.ShaderMaterial({
@@ -346,12 +349,11 @@ export class ObjectiveVisuals {
     for (const zone of blackouts) {
       if (zone.until <= serverNow || slot >= this.blackouts.length) continue;
       const visual = this.blackouts[slot++];
-      if (visual.id !== zone.id) { visual.id = zone.id; visual.fade = 0; }
+      if (visual.id !== zone.id) { visual.id = zone.id; visual.fade = 0; visual.age = 0; }
       visual.target = Math.min(1, (zone.until - serverNow) / 600);
       visual.wall.position.set(zone.position.x, 0, zone.position.z);
-      visual.wall.scale.set(zone.radius, 3.4, zone.radius);
+      visual.radius = zone.radius;
       visual.floor.position.set(zone.position.x, 0.035, zone.position.z);
-      visual.floor.scale.set(zone.radius * 2, 1, zone.radius * 2);
     }
   }
 
@@ -451,10 +453,16 @@ export class ObjectiveVisuals {
       ward.pillarMesh.scale.set(1, 1.5 + 6.5 * (ward.lit ? 1 : ward.progress), 1);
     }
     for (const b of this.blackouts) {
-      b.fade += (b.target - b.fade) * Math.min(1, dt * (b.target > b.fade ? 4 : 2));
+      b.fade += (b.target - b.fade) * Math.min(1, dt * (b.target > b.fade ? 9 : 2));
       const visible = b.fade > 0.01;
       b.wall.visible = b.floor.visible = visible;
       if (!visible) continue;
+      // The dark rolls outward from the Unseen rather than appearing everywhere at once.
+      b.age += dt;
+      const spread = reducedMotion ? 1 : 1 - (1 - Math.min(1, b.age / BLACKOUT_SPREAD)) ** 3;
+      b.wall.scale.set(b.radius * spread, 3.4, b.radius * spread);
+      b.floor.scale.set(b.radius * 2 * spread, 1, b.radius * 2 * spread);
+      b.wallMat.uniforms.uFront.value = 1 - spread;
       b.wallMat.uniforms.uFade.value = b.fade;
       b.floorMat.uniforms.uFade.value = b.fade;
       b.wallMat.uniforms.uTime.value = reducedMotion ? 0 : time;

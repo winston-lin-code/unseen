@@ -1,4 +1,4 @@
-import { pointBlocked, pointInBounds } from './maps/mapRules.js';
+import { groundAt, pointBlocked, pointInBounds, STEP_UP } from './maps/mapRules.js';
 import type { GrayboxMap } from './maps/types.js';
 import type { PropState } from './protocol.js';
 
@@ -24,6 +24,7 @@ export function requestJump(
   jumpPressed: boolean,
   role: 'human' | 'entity',
   y: number,
+  ground = 0,
 ): number {
   if (!jumpPressed) {
     state.jumpHeld = false;
@@ -32,7 +33,7 @@ export function requestJump(
   if (state.jumpHeld) return state.velocityY;
 
   state.jumpHeld = true;
-  if (y <= 0.001 && state.grounded) {
+  if (y <= ground + 0.001 && state.grounded) {
     state.velocityY = role === 'entity' ? 9.2 : 7.2;
   }
   return state.velocityY;
@@ -42,24 +43,27 @@ export function stepVertical(
   state: VerticalState,
   y: number,
   dtSeconds: number,
+  ground = 0,
 ): { y: number; velocityY: number; grounded: boolean } {
   const dt = Number.isFinite(dtSeconds) ? Math.max(0, Math.min(0.1, dtSeconds)) : 0;
   let velocityY = Number.isFinite(state.velocityY) ? state.velocityY : 0;
   let nextY = y;
 
-  if (nextY > 0 || velocityY > 0) {
+  // Walking down a slope or a stair keeps your feet on it; a bigger drop is a fall.
+  if (state.grounded && velocityY <= 0 && nextY - ground <= STEP_UP) nextY = ground;
+  if (nextY > ground || velocityY > 0) {
     velocityY -= GRAVITY * dt;
     nextY += velocityY * dt;
   }
 
-  if (nextY <= 0) {
-    nextY = 0;
+  if (nextY <= ground) {
+    nextY = ground;
     velocityY = 0;
   }
 
-  nextY = Math.max(0, Math.min(2.8, nextY));
-  if (nextY >= 2.8) velocityY = Math.min(velocityY, 0);
-  const grounded = nextY === 0;
+  nextY = Math.max(ground, Math.min(ground + 2.8, nextY));
+  if (nextY >= ground + 2.8) velocityY = Math.min(velocityY, 0);
+  const grounded = nextY === ground;
   state.velocityY = velocityY;
   state.grounded = grounded;
   state.lastStepAt = 0;
@@ -82,7 +86,7 @@ export function carriedPropOffset(yaw: number, distance = 1.2): { x: number; z: 
 export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number): void {
   if (prop.carrierId || !Number.isFinite(dtSeconds) || dtSeconds <= 0) return;
   const { position, velocity } = prop;
-  if (position.y === 0 && velocity.y === 0 && velocity.x === 0 && velocity.z === 0) return;
+  if (position.y === groundAt(map, position.x, position.z) && velocity.y === 0 && velocity.x === 0 && velocity.z === 0) return;
 
   // Keep wall checks at most 50 ms apart, even after a delayed server tick.
   const elapsed = Math.min(dtSeconds, 0.1);
@@ -92,7 +96,7 @@ export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number
   for (let i = 0; i < steps; i++) {
     const x = position.x + velocity.x * dt;
     const z = position.z + velocity.z * dt;
-    if (pointInBounds(map, x, z, 0) && !pointBlocked(map, x, z)) {
+    if (pointInBounds(map, x, z, 0) && !pointBlocked(map, x, z) && groundAt(map, x, z) <= position.y + 0.1) {
       position.x = x;
       position.z = z;
     } else {
@@ -106,8 +110,9 @@ export function stepFreeProp(prop: PropState, map: GrayboxMap, dtSeconds: number
     // Integrate constant acceleration even if horizontal speed is zero or the prop is falling.
     position.y += velocity.y * dt - 0.5 * GRAVITY * dt * dt;
     velocity.y -= GRAVITY * dt;
-    if (position.y <= 0) {
-      position.y = 0;
+    const ground = groundAt(map, position.x, position.z);
+    if (position.y <= ground) {
+      position.y = ground;
       velocity.x = velocity.y = velocity.z = 0;
       return;
     }

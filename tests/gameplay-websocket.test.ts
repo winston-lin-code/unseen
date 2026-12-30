@@ -1,3 +1,4 @@
+import { pathBetween } from './support/path';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type WebSocket from 'ws';
 import {
@@ -6,7 +7,7 @@ import {
 import { getMap } from '../shared/maps/registry.js';
 import { spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId, Mode, PropState } from '../shared/protocol.js';
-import { HANG_GUARD_MS, Peer, player, startRound, startServer, walk, type LiveServer } from './support/live-server.js';
+import { HANG_GUARD_MS, Peer, player, startRound, startServer, route, walk, type LiveServer } from './support/live-server.js';
 
 /** Mirrors SANDBOX_RECOVERY_MS in server/index.ts (not exported: importing it would start a server). */
 const SANDBOX_RECOVERY_MS = 1500;
@@ -160,7 +161,7 @@ describe('authoritative gameplay over real WebSockets', () => {
   ] as const)('resolves lethal damage in $mode with respawn=$respawn', async ({ mode, respawn }) => {
     const { host, humans: [human], initial } = await start(mode, 1, 'hollow-lane', respawn);
     const target = player(initial, human);
-    const near = await walk(host, initial, target.position.x, target.position.z);
+    const near = await route(host, initial, pathBetween(getMap('hollow-lane'), player(initial, host).position, target.position));
     const expected = spawnForArrival(getMap(near.mapId), 'human', [player(near, host)]);
     expect(expected).toBeDefined();
     host.send({ type: 'ability', ability: 'attack' });

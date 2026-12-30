@@ -327,7 +327,7 @@ export interface WeaponFeel {
   kickPitch: number;
   /** Spring recovery rate (1/s). */
   recover: number;
-  /** Muzzle flash sprite size and light peak. */
+  /** Muzzle flash sprite size (m, as seen on another soldier) and light peak. The torch is 38: a gun never outshines it. */
   flashSize: number;
   flashLight: number;
   /** Camera trauma per local shot (shake grows with its square, so this alone is barely felt). */
@@ -337,10 +337,38 @@ export interface WeaponFeel {
 }
 
 export const WEAPON_FEEL: Record<WeaponKind, WeaponFeel> = {
-  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.55, flashLight: 22, trauma: 0.05, climb: 0.005 },
-  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.95, flashLight: 40, trauma: 0.28, climb: 0.034 },
-  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.45, flashLight: 18, trauma: 0.08, climb: 0.012 },
+  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.32, flashLight: 5, trauma: 0.05, climb: 0.005 },
+  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.46, flashLight: 9, trauma: 0.28, climb: 0.034 },
+  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.26, flashLight: 4.5, trauma: 0.08, climb: 0.012 },
 };
+
+/** How fast the eye "recovers" from gunfire (1/s) and how strongly earlier shots dim the next flash. */
+const HEAT_DECAY = 4;
+const HEAT_DIMMING = 0.8;
+
+/**
+ * Dims repeated muzzle light: a lone shot gets its full flash, sustained rifle fire settles at under
+ * half, so holding the trigger never strobes the room. One instance covers every shooter in view.
+ */
+export class MuzzleHeat {
+  private heat = 0;
+  private at = 0;
+  /** Register a shot at `now` (ms). Returns its brightness share, 0..1. */
+  fire(now: number): number {
+    const before = this.heat * Math.exp(-HEAT_DECAY * Math.max(0, now - this.at) / 1000);
+    this.heat = before + 1;
+    this.at = now;
+    return 1 / (1 + HEAT_DIMMING * before);
+  }
+  reset(): void { this.heat = 0; }
+}
+
+/** Which rounds draw a tracer. Your own are rarer: a streak from your own gun crosses your sights. */
+export function drawsTracer(kind: WeaponKind, own: boolean, shot: number, pellet: number): boolean {
+  if (kind === 'shotgun') return pellet % (own ? 4 : 3) === 1;
+  if (kind === 'pistol') return !own;
+  return shot % (own ? 4 : 2) === 0;
+}
 
 /** Reload animation phase 0..1 from the server's reloadUntil, or -1 when not reloading. */
 export function reloadPhase(serverNow: number, reloadUntil: number | undefined, reloadMs: number): number {

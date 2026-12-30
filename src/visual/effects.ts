@@ -2,39 +2,71 @@
  * Short-lived visual effects. Everything is pooled and allocated once:
  *  - 2 effect point lights (always in the scene at intensity 0, so the light count never changes
  *    and no shader recompiles happen when an effect fires),
- *  - additive glow sprites, expanding shockwave shells, one particle system,
+ *  - additive glow sprites, ground ripples, claw slashes, a thrown flare,
+ *  - two particle clouds: glowing sparks, and unlit smoke/dust that darkens what is behind it,
  *  - camera-attached overlays for damage and flash (works with or without post-processing).
  * The system also exposes screen-space terms (pulse, desaturate, damage) for the final pass.
  */
 import * as THREE from 'three';
 import type { TextureLibrary } from './textures';
 
-export type EffectKind = 'flare' | 'attack' | 'hit' | 'incapacitated' | 'reveal' | 'throw' | 'whisper' | 'disturb';
+export type EffectKind = 'flare' | 'attack' | 'hit' | 'incapacitated' | 'reveal' | 'throw' | 'whisper' | 'disturb' | 'blackout' | 'decoy' | 'motion';
 
 interface PooledLight { light: THREE.PointLight; age: number; duration: number; peak: number; flicker: boolean }
 interface PooledSprite { sprite: THREE.Sprite; material: THREE.SpriteMaterial; age: number; duration: number; from: number; to: number; peak: number }
-interface PooledShell { mesh: THREE.Mesh; material: THREE.ShaderMaterial; age: number; duration: number; radius: number }
+interface PooledQuad { mesh: THREE.Mesh; material: THREE.ShaderMaterial; age: number; duration: number; size: number }
 
-const MAX_PARTICLES = 320;
+const SPARKS = 320;
+const SMOKE = 160;
+/** A thrown flare: speed (m/s), how long it flies at most and how long it burns where it lands (s). */
+const FLARE_SPEED = 15, FLARE_FLIGHT = 0.55, FLARE_BURN = 2.6;
 
-const shellVertex = /* glsl */ `
-varying vec3 vNormalV;
-varying vec3 vView;
+const quadVertex = /* glsl */ `
+varying vec2 vUv;
 void main() {
-  vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  vNormalV = normalize(normalMatrix * normal);
-  vView = -mv.xyz;
-  gl_Position = projectionMatrix * mv;
+  vUv = uv;
+  gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
 }`;
 
-const shellFragment = /* glsl */ `
+/** One soft, broken wavefront running out over the floor. */
+const rippleFragment = /* glsl */ `
 uniform vec3 uColor;
+uniform float uT;
 uniform float uOpacity;
-varying vec3 vNormalV;
-varying vec3 vView;
+varying vec2 vUv;
 void main() {
-  float rim = pow(1.0 - abs(dot(normalize(vNormalV), normalize(vView))), 2.2);
-  gl_FragColor = vec4(uColor * rim * uOpacity, rim * uOpacity);
+  vec2 p = vUv * 2.0 - 1.0;
+  float r = length(p);
+  if (r > 1.0) discard;
+  float a = atan(p.y, p.x);
+  float front = 1.0 - pow(1.0 - uT, 2.4);
+  float ragged = r + 0.018 * sin(a * 9.0 + 2.0) + 0.012 * sin(a * 23.0);
+  float lead = smoothstep(front, front - 0.015, ragged) * smoothstep(front - 0.26, front, ragged);
+  float grain = 0.6 + 0.4 * sin(a * 57.0 + r * 31.0) * sin(a * 21.0 - r * 47.0);
+  float k = lead * grain * uOpacity * (1.0 - uT) * smoothstep(1.0, 0.8, r);
+  gl_FragColor = vec4(uColor * k, k);
+}`;
+
+/** Four curved rents opened by a swipe, tapering behind the claw tips. */
+const slashFragment = /* glsl */ `
+uniform vec3 uColor;
+uniform float uT;
+uniform float uOpacity;
+varying vec2 vUv;
+void main() {
+  vec2 p = vUv * 2.0 - 1.0;
+  float head = mix(-1.1, 1.25, min(1.0, uT * 3.6));
+  float k = 0.0;
+  for (int i = 0; i < 4; i++) {
+    float f = float(i);
+    float x = p.x * (1.0 + 0.09 * abs(f - 1.4)) + 0.06 * f;
+    float line = (f - 1.5) * (0.27 - 0.05 * x) + 0.24 * (1.0 - x * x) + 0.004 * sin(x * 17.0 + f * 5.0);
+    float width = (0.045 + 0.02 * step(0.5, f) * step(f, 2.5)) * max(0.0, 1.0 - x * x) * (1.0 - 0.75 * uT);
+    float d = abs(p.y - line);
+    k += (smoothstep(width, width * 0.25, d) + 0.18 * smoothstep(width * 4.0, 0.0, d)) * step(0.001, width) * smoothstep(head, head - 0.12, x);
+  }
+  k *= uOpacity * (1.0 - smoothstep(0.28, 1.0, uT));
+  gl_FragColor = vec4(uColor * k, k);
 }`;
 
 const particleVertex = /* glsl */ `
@@ -45,42 +77,133 @@ varying vec4 vColor;
 void main() {
   vColor = aColor;
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
-  gl_PointSize = aSize * uScale / max(0.1, -mv.z);
+  gl_PointSize = min(uScale * 1.2, aSize * uScale / max(0.1, -mv.z));
+  // A puff the camera walks into thins out instead of filling the screen.
+  vColor.a *= smoothstep(0.25, 1.1, -mv.z + step(aSize, 0.12) * 2.0);
   gl_Position = projectionMatrix * mv;
 }`;
 
 const particleFragment = /* glsl */ `
+uniform float uSoft;
 varying vec4 vColor;
 void main() {
   vec2 p = gl_PointCoord * 2.0 - 1.0;
   float d = dot(p, p);
   if (d > 1.0) discard;
   float a = (1.0 - d) * (1.0 - d) * vColor.a;
-  gl_FragColor = vec4(vColor.rgb * a, a);
+  gl_FragColor = vec4(vColor.rgb * mix(a, 1.0, uSoft), a);
 }`;
+
+export interface BurstOptions { speed: number; up: number; life: number; size: number; gravity: number; drag: number; jitter?: number; alpha?: number; /** Growth in radius over its life (1 = doubles). */ grow?: number }
+
+/** Ring-buffered points, struct of arrays, no allocation after construction. */
+class ParticleCloud {
+  readonly points: THREE.Points;
+  readonly material: THREE.ShaderMaterial;
+  private readonly geometry = new THREE.BufferGeometry();
+  private readonly pos: Float32Array;
+  private readonly vel: Float32Array;
+  private readonly col: Float32Array;
+  private readonly base: Float32Array;
+  private readonly size: Float32Array;
+  private readonly sizeBase: Float32Array;
+  private readonly grow: Float32Array;
+  private readonly life: Float32Array;
+  private readonly max: Float32Array;
+  private readonly gravity: Float32Array;
+  private readonly drag: Float32Array;
+  private readonly color = new THREE.Color();
+  private cursor = 0;
+  private active = false;
+
+  constructor(private readonly count: number, additive: boolean) {
+    const f = (k: number) => new Float32Array(count * k);
+    this.pos = f(3); this.vel = f(3); this.col = f(4); this.base = f(4); this.size = f(1); this.sizeBase = f(1);
+    this.grow = f(1); this.life = f(1); this.max = f(1); this.gravity = f(1); this.drag = f(1);
+    this.geometry.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.geometry.setAttribute('aColor', new THREE.BufferAttribute(this.col, 4).setUsage(THREE.DynamicDrawUsage));
+    this.geometry.setAttribute('aSize', new THREE.BufferAttribute(this.size, 1).setUsage(THREE.DynamicDrawUsage));
+    this.material = new THREE.ShaderMaterial({
+      uniforms: { uScale: { value: 500 }, uSoft: { value: additive ? 0 : 1 } },
+      vertexShader: particleVertex, fragmentShader: particleFragment,
+      transparent: true, depthWrite: false, blending: additive ? THREE.AdditiveBlending : THREE.NormalBlending,
+    });
+    this.points = new THREE.Points(this.geometry, this.material);
+    this.points.frustumCulled = false;
+    this.points.visible = false;
+  }
+
+  clear() { this.life.fill(0); this.active = false; this.points.visible = false; }
+
+  burst(position: { x: number; y: number; z: number }, count: number, color: number, opts: BurstOptions) {
+    this.color.set(color);
+    const jitter = opts.jitter ?? 0.05;
+    for (let n = 0; n < count; n++) {
+      const i = this.cursor;
+      this.cursor = (this.cursor + 1) % this.count;
+      const theta = Math.random() * Math.PI * 2, phi = Math.acos(2 * Math.random() - 1);
+      const speed = opts.speed * (0.35 + Math.random() * 0.65);
+      this.pos[i * 3] = position.x + (Math.random() - 0.5) * jitter;
+      this.pos[i * 3 + 1] = position.y + (Math.random() - 0.5) * jitter;
+      this.pos[i * 3 + 2] = position.z + (Math.random() - 0.5) * jitter;
+      this.vel[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
+      this.vel[i * 3 + 1] = Math.abs(Math.cos(phi)) * speed * 0.6 + opts.up * (0.5 + Math.random() * 0.5);
+      this.vel[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
+      this.base[i * 4] = this.color.r; this.base[i * 4 + 1] = this.color.g; this.base[i * 4 + 2] = this.color.b;
+      this.base[i * 4 + 3] = opts.alpha ?? 1;
+      this.sizeBase[i] = this.size[i] = opts.size * (0.6 + Math.random() * 0.8);
+      this.grow[i] = opts.grow ?? 0;
+      this.life[i] = this.max[i] = opts.life * (0.6 + Math.random() * 0.6);
+      this.gravity[i] = opts.gravity;
+      this.drag[i] = opts.drag;
+    }
+    this.active = this.points.visible = true;
+  }
+
+  update(dt: number) {
+    if (!this.active) return;
+    let alive = 0;
+    for (let i = 0; i < this.count; i++) {
+      const life = this.life[i];
+      if (life <= 0) { this.col[i * 4 + 3] = 0; continue; }
+      alive++;
+      const next = this.life[i] = life - dt, drag = Math.max(0, 1 - this.drag[i] * dt), a = i * 3, c = i * 4;
+      this.vel[a] *= drag;
+      this.vel[a + 1] = this.vel[a + 1] * drag - this.gravity[i] * dt;
+      this.vel[a + 2] *= drag;
+      this.pos[a] += this.vel[a] * dt;
+      this.pos[a + 1] = Math.max(0.02, this.pos[a + 1] + this.vel[a + 1] * dt);
+      this.pos[a + 2] += this.vel[a + 2] * dt;
+      const fade = Math.max(0, next / this.max[i]);
+      this.size[i] = this.sizeBase[i] * (1 + this.grow[i] * (1 - fade));
+      this.col[c] = this.base[c]; this.col[c + 1] = this.base[c + 1]; this.col[c + 2] = this.base[c + 2];
+      this.col[c + 3] = this.base[c + 3] * fade * Math.min(1, (this.max[i] - next) * 12);
+    }
+    (this.geometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.getAttribute('aColor') as THREE.BufferAttribute).needsUpdate = true;
+    (this.geometry.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
+    if (alive === 0) this.active = this.points.visible = false;
+  }
+}
 
 export class EffectsSystem {
   readonly root = new THREE.Group();
   private lights: PooledLight[] = [];
   private sprites: PooledSprite[] = [];
-  private shells: PooledShell[] = [];
-  private readonly shellGeometry = new THREE.SphereGeometry(1, 24, 16);
-
-  // Particles (struct of arrays).
-  private readonly pPos = new Float32Array(MAX_PARTICLES * 3);
-  private readonly pVel = new Float32Array(MAX_PARTICLES * 3);
-  private readonly pCol = new Float32Array(MAX_PARTICLES * 4);
-  private readonly pBase = new Float32Array(MAX_PARTICLES * 4);
-  private readonly pSize = new Float32Array(MAX_PARTICLES);
-  private readonly pLife = new Float32Array(MAX_PARTICLES);
-  private readonly pMax = new Float32Array(MAX_PARTICLES);
-  private readonly pGravity = new Float32Array(MAX_PARTICLES);
-  private readonly pDrag = new Float32Array(MAX_PARTICLES);
-  private particleCursor = 0;
-  private activeParticles = 0;
-  private readonly particleGeometry = new THREE.BufferGeometry();
-  readonly particleMaterial: THREE.ShaderMaterial;
-  private readonly points: THREE.Points;
+  private ripples: PooledQuad[] = [];
+  private slashes: PooledQuad[] = [];
+  /** The swipe seen by whoever makes it or takes it: fixed to the view. */
+  private readonly viewSlash: PooledQuad;
+  private readonly quad = new THREE.PlaneGeometry(1, 1);
+  private readonly sparks = new ParticleCloud(SPARKS, true);
+  private readonly smoke = new ParticleCloud(SMOKE, false);
+  readonly particleMaterial = this.sparks.material;
+  private readonly flareAt = new THREE.Vector3();
+  private readonly flareVel = new THREE.Vector3();
+  private readonly flareSprite: THREE.Sprite;
+  private flareFlight = 0;
+  private flareBurn = 0;
+  private flareEmit = 0;
 
   // Overlays.
   private readonly damageOverlay: THREE.Mesh<THREE.PlaneGeometry, THREE.MeshBasicMaterial>;
@@ -96,7 +219,7 @@ export class EffectsSystem {
   lowHealth = 0;
 
   private readonly scratch = new THREE.Vector3();
-  private readonly scratchColor = new THREE.Color();
+  private readonly scratch2 = new THREE.Vector3();
 
   constructor(private readonly scene: THREE.Scene, private readonly camera: THREE.PerspectiveCamera, private readonly textures: TextureLibrary) {
     scene.add(this.root);
@@ -113,30 +236,27 @@ export class EffectsSystem {
       this.root.add(sprite);
       this.sprites.push({ sprite, material, age: 1, duration: 0, from: 1, to: 1, peak: 1 });
     }
-    for (let i = 0; i < 3; i++) {
+    const pooledQuad = (fragmentShader: string, parent: THREE.Object3D): PooledQuad => {
       const material = new THREE.ShaderMaterial({
-        uniforms: { uColor: { value: new THREE.Color(0xff2a48) }, uOpacity: { value: 0 } },
-        vertexShader: shellVertex, fragmentShader: shellFragment,
-        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+        uniforms: { uColor: { value: new THREE.Color() }, uT: { value: 0 }, uOpacity: { value: 1 } },
+        vertexShader: quadVertex, fragmentShader, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
       });
-      const mesh = new THREE.Mesh(this.shellGeometry, material);
+      const mesh = new THREE.Mesh(this.quad, material);
       mesh.visible = false;
-      this.root.add(mesh);
-      this.shells.push({ mesh, material, age: 1, duration: 0, radius: 1 });
-    }
-
-    this.particleGeometry.setAttribute('position', new THREE.BufferAttribute(this.pPos, 3).setUsage(THREE.DynamicDrawUsage));
-    this.particleGeometry.setAttribute('aColor', new THREE.BufferAttribute(this.pCol, 4).setUsage(THREE.DynamicDrawUsage));
-    this.particleGeometry.setAttribute('aSize', new THREE.BufferAttribute(this.pSize, 1).setUsage(THREE.DynamicDrawUsage));
-    this.particleMaterial = new THREE.ShaderMaterial({
-      uniforms: { uScale: { value: 500 } },
-      vertexShader: particleVertex, fragmentShader: particleFragment,
-      transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    });
-    this.points = new THREE.Points(this.particleGeometry, this.particleMaterial);
-    this.points.frustumCulled = false;
-    this.points.visible = false;
-    this.root.add(this.points);
+      parent.add(mesh);
+      return { mesh, material, age: 1, duration: 0, size: 1 };
+    };
+    for (let i = 0; i < 3; i++) { const r = pooledQuad(rippleFragment, this.root); r.mesh.rotation.x = -Math.PI / 2; r.mesh.renderOrder = 3; this.ripples.push(r); }
+    for (let i = 0; i < 2; i++) this.slashes.push(pooledQuad(slashFragment, this.root));
+    this.viewSlash = pooledQuad(slashFragment, camera);
+    this.viewSlash.material.depthTest = false;
+    this.viewSlash.mesh.renderOrder = 23;
+    this.viewSlash.mesh.frustumCulled = false;
+    this.viewSlash.mesh.position.set(0, 0, -0.6);
+    this.flareSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures.glow(), color: 0xff8a58, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false }));
+    this.flareSprite.visible = false;
+    this.smoke.points.renderOrder = 4;
+    this.root.add(this.sparks.points, this.smoke.points, this.flareSprite);
 
     const overlayGeometry = new THREE.PlaneGeometry(1, 1);
     this.damageOverlay = new THREE.Mesh(overlayGeometry, new THREE.MeshBasicMaterial({
@@ -158,14 +278,15 @@ export class EffectsSystem {
   clear() {
     for (const l of this.lights) { l.age = l.duration; l.light.intensity = 0; }
     for (const s of this.sprites) { s.age = s.duration; s.sprite.visible = false; }
-    for (const s of this.shells) { s.age = s.duration; s.mesh.visible = false; }
-    this.pLife.fill(0);
-    this.activeParticles = 0;
-    this.points.visible = false;
+    for (const q of [...this.ripples, ...this.slashes, this.viewSlash]) { q.age = q.duration; q.mesh.visible = false; }
+    this.sparks.clear();
+    this.smoke.clear();
+    this.flareFlight = this.flareBurn = 0;
+    this.flareSprite.visible = false;
   }
 
   setPixelScale(drawingBufferHeight: number) {
-    this.particleMaterial.uniforms.uScale.value = drawingBufferHeight * 0.5;
+    this.sparks.material.uniforms.uScale.value = this.smoke.material.uniforms.uScale.value = drawingBufferHeight * 0.5;
   }
 
   private distanceToCamera(position: THREE.Vector3) {
@@ -197,114 +318,163 @@ export class EffectsSystem {
     slot.sprite.visible = true;
   }
 
-  private shell(position: THREE.Vector3, color: number, radius: number, duration: number) {
-    let slot = this.shells[0];
-    for (const s of this.shells) if (s.duration - s.age < slot.duration - slot.age) slot = s;
-    slot.mesh.position.copy(position);
+  private start(slot: PooledQuad, color: number, size: number, duration: number, opacity: number) {
     (slot.material.uniforms.uColor.value as THREE.Color).set(color);
-    slot.age = 0;
-    slot.duration = duration;
-    slot.radius = radius;
+    slot.material.uniforms.uOpacity.value = opacity;
+    slot.material.uniforms.uT.value = 0;
+    slot.age = 0; slot.duration = duration; slot.size = size;
     slot.mesh.visible = true;
   }
 
-  /** Spawns `count` particles. `spread` = initial velocity magnitude, `up` = upward bias. */
-  burst(position: THREE.Vector3, count: number, color: number, opts: { speed: number; up: number; life: number; size: number; gravity: number; drag: number; jitter?: number; alpha?: number }) {
-    this.scratchColor.set(color);
-    for (let n = 0; n < count; n++) {
-      const i = this.particleCursor;
-      this.particleCursor = (this.particleCursor + 1) % MAX_PARTICLES;
-      const theta = Math.random() * Math.PI * 2;
-      const phi = Math.acos(2 * Math.random() - 1);
-      const speed = opts.speed * (0.35 + Math.random() * 0.65);
-      const jitter = opts.jitter ?? 0.05;
-      this.pPos[i * 3] = position.x + (Math.random() - 0.5) * jitter;
-      this.pPos[i * 3 + 1] = position.y + (Math.random() - 0.5) * jitter;
-      this.pPos[i * 3 + 2] = position.z + (Math.random() - 0.5) * jitter;
-      this.pVel[i * 3] = Math.sin(phi) * Math.cos(theta) * speed;
-      this.pVel[i * 3 + 1] = Math.abs(Math.cos(phi)) * speed * 0.6 + opts.up * (0.5 + Math.random() * 0.5);
-      this.pVel[i * 3 + 2] = Math.sin(phi) * Math.sin(theta) * speed;
-      const alpha = opts.alpha ?? 1;
-      this.pBase[i * 4] = this.scratchColor.r;
-      this.pBase[i * 4 + 1] = this.scratchColor.g;
-      this.pBase[i * 4 + 2] = this.scratchColor.b;
-      this.pBase[i * 4 + 3] = alpha;
-      this.pSize[i] = opts.size * (0.6 + Math.random() * 0.8);
-      this.pMax[i] = opts.life * (0.6 + Math.random() * 0.6);
-      this.pLife[i] = this.pMax[i];
-      this.pGravity[i] = opts.gravity;
-      this.pDrag[i] = opts.drag;
+  /** A wavefront over the floor reaching `radius`. */
+  ripple(position: { x: number; z: number }, color: number, radius: number, duration: number, opacity = 0.5) {
+    let slot = this.ripples[0];
+    for (const r of this.ripples) if (r.duration - r.age < slot.duration - slot.age) slot = r;
+    slot.mesh.position.set(position.x, 0.05, position.z);
+    slot.mesh.scale.setScalar(radius * 2);
+    this.start(slot, color, radius, duration, opacity);
+  }
+
+  /** Claw marks torn across the whole view. */
+  private slashView(color: number, opacity: number, duration: number) {
+    const s = this.viewSlash;
+    s.mesh.rotation.z = (Math.random() < 0.5 ? 1 : Math.PI - 1) + (Math.random() - 0.5) * 0.3 - 1.6;
+    s.mesh.scale.set(1.05, 0.62, 1);
+    this.start(s, color, 1, duration, opacity);
+  }
+
+  private slashAt(position: THREE.Vector3, color: number) {
+    const slot = this.slashes[0].age >= this.slashes[1].age ? this.slashes[0] : this.slashes[1];
+    slot.mesh.position.copy(position);
+    slot.mesh.quaternion.copy(this.camera.quaternion);
+    slot.mesh.rotateZ(-0.7 + Math.random() * 0.4);
+    slot.mesh.scale.set(1.3, 0.8, 1);
+    this.start(slot, color, 1, 0.5, 1);
+  }
+
+  /** Glowing sparks. `speed` = initial velocity magnitude, `up` = upward bias. */
+  burst(position: { x: number; y: number; z: number }, count: number, color: number, opts: BurstOptions) { this.sparks.burst(position, count, color, opts); }
+  /** Unlit smoke or dust: keep colours dark, it does not take the room's light. */
+  puff(position: { x: number; y: number; z: number }, count: number, color: number, opts: BurstOptions) { this.smoke.burst(position, count, color, opts); }
+
+  /** Throw a flare along the view; `travel` is the free distance before it hits something. */
+  throwFlare(travel: number) {
+    this.flareAt.set(-0.06, -0.04, -0.4).applyMatrix4(this.camera.matrixWorld);
+    this.flareVel.set(0, 0.1, -1).applyQuaternion(this.camera.quaternion).normalize().multiplyScalar(FLARE_SPEED);
+    this.flareFlight = Math.min(FLARE_FLIGHT, Math.max(0.03, (travel - 0.5) / FLARE_SPEED));
+    this.flareBurn = FLARE_BURN;
+    this.flareEmit = 0;
+    this.flareSprite.visible = true;
+    this.flashLight(this.flareAt, 0xff9468, 15, this.flareFlight + FLARE_BURN, 13, true);
+  }
+
+  private updateFlare(dt: number, time: number) {
+    if (this.flareBurn <= 0) return;
+    const at = this.flareAt;
+    if (this.flareFlight > 0) {
+      this.flareFlight -= dt;
+      this.flareVel.y -= 7 * dt;
+      at.addScaledVector(this.flareVel, dt);
+      if (at.y < 0.12) { at.y = 0.12; this.flareFlight = 0; }
+      if (this.flareFlight <= 0) this.sparks.burst(at, 14, 0xffb080, { speed: 3, up: 1.4, life: 0.5, size: 0.03, gravity: 8, drag: 1.6 });
+    } else {
+      // Landed: drops to the floor and burns out there.
+      this.flareBurn -= dt;
+      at.y = Math.max(0.12, at.y - dt * 5);
     }
-    this.activeParticles = MAX_PARTICLES;
-    this.points.visible = true;
+    const left = Math.max(0, Math.min(1, this.flareBurn / 0.8));
+    for (const l of this.lights) if (l.flicker && l.age < l.duration) l.light.position.set(at.x, at.y + 0.25, at.z);
+    this.flareSprite.position.copy(at);
+    this.flareSprite.scale.setScalar((0.55 + 0.1 * Math.sin(time * 57)) * (0.4 + 0.6 * left));
+    this.flareSprite.material.opacity = left;
+    this.flareEmit -= dt;
+    if (this.flareEmit <= 0) {
+      this.flareEmit = this.flareFlight > 0 ? 0.03 : 0.09;
+      this.sparks.burst(at, 1, 0xffb488, { speed: 1.3, up: 1.2, life: 0.45, size: 0.022, gravity: 5, drag: 1.5 });
+      this.smoke.burst(at, 1, 0x4a3029, { speed: 0.15, up: 0.75, life: 1.7, size: 0.22, gravity: -0.1, drag: 0.7, alpha: 0.2 * left, grow: 2.4 });
+    }
+    if (this.flareBurn <= 0) this.flareSprite.visible = false;
   }
 
   play(kind: EffectKind, position?: { x: number; y: number; z: number }) {
     const p = this.scratch;
     if (position) p.set(position.x, position.y, position.z);
-    else {
-      // In front of the camera, slightly low: where hands would be.
-      p.set(0.12, -0.18, -0.9).applyMatrix4(this.camera.matrixWorld);
-    }
-    const near = this.distanceToCamera(p) < 3.2;
+    // In front of the camera, slightly low: where hands would be.
+    else p.set(0.12, -0.18, -0.9).applyMatrix4(this.camera.matrixWorld);
+    const distance = this.distanceToCamera(p);
     switch (kind) {
       case 'flare': {
-        const at = position ? p.clone().setY(Math.max(p.y, 1.2)) : p;
-        this.flashLight(at, 0xffb48c, 60, 1.25, 16, true);
-        this.glow(at, 0xffc2a0, 0.4, 3.2, 0.9, 1);
-        this.glow(at, 0xff6a50, 1.2, 5.5, 0.6, 0.6);
-        this.burst(at, 46, 0xffc89a, { speed: 6.5, up: 1.6, life: 0.9, size: 0.06, gravity: 7, drag: 2.2, jitter: 0.1 });
-        if (near) this.flash = Math.max(this.flash, 0.32);
+        // Burning light on something: a caught Unseen, a ward taking flame.
+        if (position) p.y = Math.max(p.y, 1.2);
+        this.flashLight(p, 0xffb48c, 22, 0.9, 12, true);
+        this.glow(p, 0xffa878, 0.3, 1.7, 0.55, 0.8);
+        this.burst(p, 18, 0xffc89a, { speed: 4, up: 1.4, life: 0.7, size: 0.035, gravity: 7, drag: 2.2, jitter: 0.2 });
+        this.puff(p, 5, 0x3a2822, { speed: 0.5, up: 0.7, life: 1.5, size: 0.3, gravity: -0.1, drag: 1, jitter: 0.4, alpha: 0.28, grow: 1.6 });
         break;
       }
-      case 'attack': {
-        const at = position ? p.clone().setY(Math.max(p.y, 1.1)) : p;
-        this.glow(at, 0xff2038, 0.3, 1.8, 0.35, 0.8);
-        this.burst(at, 20, 0x9a0a1c, { speed: 3.5, up: 0.4, life: 0.5, size: 0.05, gravity: 3, drag: 3 });
-        if (near) this.damage = Math.max(this.damage, 0.45);
+      case 'attack':
+        // Your own swipe: pale scratches in the air, no flash of light.
+        this.slashView(0x8a6a64, 0.5, 0.36);
         break;
-      }
       case 'hit': {
-        this.damage = 1;
         this.damageHold = 0.12;
         this.pulse = Math.max(this.pulse, 0.6);
-        if (position) this.burst(p.clone().setY(Math.max(p.y, 1.1)), 18, 0x7a0614, { speed: 2.4, up: 0.2, life: 0.6, size: 0.05, gravity: 6, drag: 2 });
+        if (!position) { this.damage = 1; this.slashView(0xc4142a, 1, 0.75); break; }
+        p.y = Math.max(p.y, 1.2);
+        if (distance < 2) this.damage = Math.max(this.damage, 0.4);
+        this.slashAt(p, 0xb01226);
+        this.puff(p, 9, 0x2a0306, { speed: 1.9, up: 0.3, life: 0.55, size: 0.09, gravity: 5, drag: 2, jitter: 0.25, alpha: 0.85 });
         break;
       }
-      case 'incapacitated': {
+      case 'incapacitated':
         this.damage = 1;
         this.damageHold = 0.8;
         this.desaturate = 1;
         this.pulse = 1;
-        if (position) this.shell(p.clone().setY(0.4), 0x7a0614, 2.4, 0.9);
+        if (position) this.ripple(p, 0x5a0610, 2.2, 0.9, 0.7);
+        break;
+      case 'reveal':
+        // The dark comes off it like smoke, and there it stands.
+        this.puff(p.setY(p.y + 1.1), 40, 0x050305, { speed: 2.6, up: 0.3, life: 1.5, size: 0.75, gravity: -0.2, drag: 2.6, jitter: 0.9, alpha: 0.7, grow: 1.5 });
+        this.ripple(p, 0x5c1420, 8, 0.9, 0.55);
+        this.flashLight(p, 0xb02030, 6, 0.7, 9);
+        this.pulse = Math.max(this.pulse, distance < 14 ? 1 : 0.4);
+        break;
+      case 'blackout':
+        // Darkness rolls out over the floor from where it stood.
+        this.puff(p.setY(p.y + 0.5), 48, 0x030204, { speed: 6, up: 0.25, life: 1.6, size: 1.1, gravity: -0.05, drag: 1.7, jitter: 0.8, alpha: 0.6, grow: 1.7 });
+        this.ripple(p, 0x4a3a66, 9, 0.8, 0.5);
+        if (distance < 9) this.pulse = Math.max(this.pulse, 0.5);
+        break;
+      case 'decoy': {
+        // The Unseen's own view only: the lie walks off ahead of you, step by step.
+        const f = this.scratch2.set(0, 0, -1).applyQuaternion(this.camera.quaternion).setY(0).normalize();
+        for (let i = 0; i < 5; i++) {
+          const side = i % 2 ? 0.14 : -0.14, d = 1 + i * 0.75;
+          p.set(this.camera.position.x + f.x * d - f.z * side, 0.08, this.camera.position.z + f.z * d + f.x * side);
+          this.burst(p, 5, 0x5e4a86, { speed: 0.1, up: 0.16, life: 0.7 + i * 0.22, size: 0.05, gravity: 0, drag: 1.5, jitter: 0.16, alpha: 0.6 });
+        }
         break;
       }
-      case 'reveal': {
-        const at = position ? p.clone().setY(Math.max(p.y, 1.2)) : p;
-        this.shell(at, 0xff2a48, 9, 1.0);
-        this.flashLight(at, 0xff2a48, 26, 0.9, 14);
-        this.glow(at, 0xff2a48, 0.6, 4.5, 0.8, 0.7);
-        this.burst(at, 34, 0xff3050, { speed: 4, up: 0.4, life: 1.1, size: 0.05, gravity: -0.4, drag: 1.4, jitter: 0.6 });
-        this.pulse = Math.max(this.pulse, this.distanceToCamera(at) < 14 ? 1 : 0.4);
+      case 'motion':
+        this.ripple(p, 0x6fae9c, 9, 1.1, 0.45);
         break;
-      }
-      case 'throw': {
-        this.burst(p, 12, 0xbfb6a6, { speed: 1.6, up: 0.3, life: 0.6, size: 0.06, gravity: 0.6, drag: 3, alpha: 0.45 });
+      case 'throw':
+        this.puff(p, 5, 0x3c3831, { speed: 0.9, up: 0.2, life: 0.6, size: 0.12, gravity: 0.4, drag: 3, alpha: 0.3, grow: 1 });
         break;
-      }
-      case 'whisper': {
-        const at = position ? p.clone().setY(Math.max(p.y, 1.0)) : p;
-        this.burst(at, 22, 0x8a1a3a, { speed: 0.6, up: 0.5, life: 2.4, size: 0.09, gravity: -0.15, drag: 0.6, jitter: 1.4, alpha: 0.7 });
-        this.glow(at, 0x6a0a28, 0.8, 2.6, 1.6, 0.35);
-        if (this.distanceToCamera(at) < 9) this.pulse = Math.max(this.pulse, 0.45);
+      case 'whisper':
+        // Breath with nobody behind it: dark wisps at head height.
+        if (position) p.y = Math.max(p.y, 1.35);
+        this.puff(p, 22, 0x050407, { speed: 0.35, up: 0.1, life: 3, size: 0.42, gravity: -0.05, drag: 0.5, jitter: 1, alpha: 0.75, grow: 1.4 });
+        this.puff(p, 6, 0x4c4650, { speed: 0.3, up: 0.15, life: 2.2, size: 0.2, gravity: -0.05, drag: 0.5, jitter: 0.7, alpha: 0.22, grow: 1.8 });
+        if (distance < 9) this.pulse = Math.max(this.pulse, 0.45);
         break;
-      }
-      case 'disturb': {
-        const at = position ? p.clone().setY(Math.max(p.y, 0.3)) : p;
-        this.burst(at, 26, 0xb8b0a0, { speed: 2.2, up: 0.8, life: 1.4, size: 0.08, gravity: 0.8, drag: 2.2, jitter: 0.8, alpha: 0.4 });
-        this.shell(at.clone().setY(0.2), 0x9fb6c4, 2.2, 0.6);
+      case 'disturb':
+        // Something heavy is flung: dust jumps off the floor.
+        if (position) p.y = Math.max(p.y, 0.3);
+        this.puff(p, 24, 0x6e6556, { speed: 2.6, up: 1, life: 1.5, size: 0.32, gravity: 0.6, drag: 2.4, jitter: 0.7, alpha: 0.42, grow: 1.5 });
+        this.ripple(p, 0x8a9498, 2.8, 0.6, 0.9);
         break;
-      }
     }
   }
 
@@ -325,41 +495,11 @@ export class EffectsSystem {
       s.material.opacity = s.peak * (1 - t) * (1 - t);
       if (t >= 1) s.sprite.visible = false;
     }
-    for (const s of this.shells) {
-      if (!s.mesh.visible) continue;
-      s.age += dt;
-      const t = Math.min(1, s.age / s.duration);
-      s.mesh.scale.setScalar(0.2 + s.radius * (1 - Math.pow(1 - t, 2.5)));
-      s.material.uniforms.uOpacity.value = 1.4 * (1 - t);
-      if (t >= 1) s.mesh.visible = false;
-    }
-
-    if (this.activeParticles > 0) {
-      let alive = 0;
-      for (let i = 0; i < MAX_PARTICLES; i++) {
-        const life = this.pLife[i];
-        if (life <= 0) { this.pCol[i * 4 + 3] = 0; continue; }
-        alive++;
-        const next = life - dt;
-        this.pLife[i] = next;
-        const drag = Math.max(0, 1 - this.pDrag[i] * dt);
-        this.pVel[i * 3] *= drag;
-        this.pVel[i * 3 + 1] = this.pVel[i * 3 + 1] * drag - this.pGravity[i] * dt;
-        this.pVel[i * 3 + 2] *= drag;
-        this.pPos[i * 3] += this.pVel[i * 3] * dt;
-        this.pPos[i * 3 + 1] = Math.max(0.02, this.pPos[i * 3 + 1] + this.pVel[i * 3 + 1] * dt);
-        this.pPos[i * 3 + 2] += this.pVel[i * 3 + 2] * dt;
-        const fade = Math.max(0, next / this.pMax[i]);
-        this.pCol[i * 4] = this.pBase[i * 4];
-        this.pCol[i * 4 + 1] = this.pBase[i * 4 + 1];
-        this.pCol[i * 4 + 2] = this.pBase[i * 4 + 2];
-        this.pCol[i * 4 + 3] = this.pBase[i * 4 + 3] * fade * Math.min(1, (this.pMax[i] - next) * 12);
-      }
-      (this.particleGeometry.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
-      (this.particleGeometry.getAttribute('aColor') as THREE.BufferAttribute).needsUpdate = true;
-      (this.particleGeometry.getAttribute('aSize') as THREE.BufferAttribute).needsUpdate = true;
-      if (alive === 0) { this.activeParticles = 0; this.points.visible = false; }
-    }
+    this.updateFlare(dt, time);
+    for (const list of [this.ripples, this.slashes]) for (const q of list) this.updateQuad(q, dt);
+    this.updateQuad(this.viewSlash, dt);
+    this.sparks.update(dt);
+    this.smoke.update(dt);
 
     // Screen-space terms.
     if (this.damageHold > 0) this.damageHold -= dt;
@@ -381,12 +521,21 @@ export class EffectsSystem {
     this.flashOverlay.visible = this.flash > 0.005;
   }
 
+  private updateQuad(q: PooledQuad, dt: number) {
+    if (!q.mesh.visible) return;
+    q.age += dt;
+    const t = Math.min(1, q.age / q.duration);
+    q.material.uniforms.uT.value = t;
+    if (t >= 1) q.mesh.visible = false;
+  }
+
   /** Hide the camera-attached overlays (offscreen renders such as polaroids). Returns a restore function. */
   hideOverlays(): () => void {
-    const damage = this.damageOverlay.visible, flash = this.flashOverlay.visible;
+    const damage = this.damageOverlay.visible, flash = this.flashOverlay.visible, slash = this.viewSlash.mesh.visible;
+    this.viewSlash.mesh.visible = false;
     this.damageOverlay.visible = false;
     this.flashOverlay.visible = false;
-    return () => { this.damageOverlay.visible = damage; this.flashOverlay.visible = flash; };
+    return () => { this.damageOverlay.visible = damage; this.flashOverlay.visible = flash; this.viewSlash.mesh.visible = slash; };
   }
 
   /** White screen flash (camera flash, point-blank muzzle). 0..1, fades on its own. */
@@ -432,8 +581,8 @@ void main() {
     float rr = fract(uAge * 0.65 + float(i) / 3.0);
     rings += smoothstep(0.07, 0.0, abs(r - rr)) * (1.0 - rr);
   }
-  float core = smoothstep(0.4, 0.0, r) * 0.2;
-  float a = (rings + core) * uFade;
+  rings *= 0.55 + 0.45 * sin(angle * 41.0) * sin(angle * 17.0 + 1.3);
+  float a = rings * 0.6 * uFade;
   gl_FragColor = vec4(uColor * a, a);
 }`;
 

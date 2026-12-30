@@ -3,7 +3,8 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { getMap, isMapId, MAP_IDS, type MapId } from '../shared/maps/registry';
-import { isSpawnClear, pointBlocked, pointInBounds, pointInsideCollision, roundTransition, safeSpawn } from '../shared/maps/mapRules';
+import { groundAt, STEP_UP, isSpawnClear, pointBlocked, pointInBounds, pointInsideCollision, roundTransition, safeSpawn } from '../shared/maps/mapRules';
+import { scaleMap } from '../shared/maps/scale';
 import type { GrayboxMap, MapLabel } from '../shared/maps/types';
 
 const GRAYBOXES = ['starfall-galleria', 'grand-aspen', 'merriweather-pier', 'hollow-lane', 'ashgrove-manor'] as const;
@@ -16,13 +17,16 @@ class WalkGrid {
   readonly nx: number;
   readonly nz: number;
   private readonly open: Uint8Array;
+  private readonly height: Float32Array;
 
   constructor(readonly map: GrayboxMap, readonly radius = TRAVERSAL_RADIUS) {
     this.nx = Math.round((map.bounds.maxX - map.bounds.minX) / STEP) + 1;
     this.nz = Math.round((map.bounds.maxZ - map.bounds.minZ) / STEP) + 1;
     this.open = new Uint8Array(this.nx * this.nz);
+    this.height = new Float32Array(this.nx * this.nz);
     for (let j = 0; j < this.nz; j++) for (let i = 0; i < this.nx; i++) {
       const x = this.x(i), z = this.z(j);
+      this.height[j * this.nx + i] = groundAt(map, x, z);
       this.open[j * this.nx + i] = Number(pointInBounds(map, x, z, radius)
         && !map.collisions.some(c => pointInsideCollision(x, z, c, radius)));
     }
@@ -58,6 +62,8 @@ class WalkGrid {
         if (a < 0 || b < 0 || a >= this.nx || b >= this.nz) continue;
         const next = b * this.nx + a;
         if (parent[next] !== -1 || !this.open[next] || closed?.[next]) continue;
+        // A raised floor is entered by its steps or not at all; dropping off it is always allowed.
+        if (this.height[next] - this.height[cell] > STEP_UP) continue;
         parent[next] = cell;
         queue.push(next);
       }
@@ -162,10 +168,10 @@ describe.each(GRAYBOXES)('%s layout data', mapId => {
   const map = getMap(mapId);
   const grid = new WalkGrid(map);
 
-  it('keeps the shared map envelope and a single ground plane', () => {
+  it('keeps the shared map envelope and every start standing on its floor', () => {
     expect(map.bounds).toEqual({ minX: -30, maxX: 30, minZ: -22, maxZ: 22 });
     expect(map.floors.length).toBeGreaterThan(0);
-    for (const spawn of map.spawns) expect(spawn.position.y).toBe(0);
+    for (const spawn of map.spawns) expect(spawn.position.y).toBe(groundAt(map, spawn.position.x, spawn.position.z));
   });
 
   it('uses unique ids and resolves every collisionId to a rendered footprint', () => {
@@ -248,20 +254,37 @@ describe.each(GRAYBOXES)('%s layout data', mapId => {
     ],
   };
 
+  it('can climb onto every raised floor and find the machine', () => {
+    const live = scaleMap(map, 1.6), walk = new WalkGrid(live, 0.5), reached = walk.search(walk.snap(live.spawns[0].position.x, live.spawns[0].position.z)!);
+    for (const r of live.rises ?? []) {
+      const cell = walk.snap((r.minX + r.maxX) / 2, (r.minZ + r.maxZ) / 2, 3);
+      expect(cell !== undefined && reached[cell] !== -1, r.id).toBe(true);
+    }
+    expect(live.machine).toBeDefined();
+    const { position, center, radius } = live.machine!;
+    expect(pointBlocked(live, position.x, position.z)).toBe(false);
+    expect(reached[walk.snap(position.x, position.z, 1)!]).not.toBe(-1);
+    // You work the switch inside its own light, and it never covers most of the place.
+    expect(Math.hypot(position.x - center.x, position.z - center.z)).toBeLessThan(radius);
+    expect(Math.PI * radius ** 2 / ((live.bounds.maxX - live.bounds.minX) * (live.bounds.maxZ - live.bounds.minZ))).toBeLessThan(0.2);
+  });
+
+  // Judged at the size people play it: furniture keeps its real size there, so gaps are wider.
+  const live = scaleMap(map, 1.6), liveGrid = new WalkGrid(live);
   it.each(keyPairs[mapId])('offers a second, separate route from %s to %s', (fromId, toId) => {
     const find = (id: string) => {
-      const spawn = map.spawns.find(s => s.id === id);
+      const spawn = live.spawns.find(s => s.id === id);
       if (!spawn) throw new Error(`Unknown spawn ${id}`);
-      const cell = grid.snap(spawn.position.x, spawn.position.z);
+      const cell = liveGrid.snap(spawn.position.x, spawn.position.z);
       if (cell === undefined) throw new Error(`${id} has no open floor`);
       return cell;
     };
     const from = find(fromId), to = find(toId);
-    const first = grid.search(from);
+    const first = liveGrid.search(from);
     expect(first[to]).not.toBe(-1);
-    // Seal a 3-unit-wide band along the shortest route; a different doorway or loop must remain.
-    const closed = grid.band(grid.path(first, to), 1.5, 3);
-    expect(grid.search(from, closed)[to]).not.toBe(-1);
+    // Seal a band almost 5 m wide along the shortest route; a different doorway or loop must remain.
+    const closed = liveGrid.band(liveGrid.path(first, to), 2.4, 4.8);
+    expect(liveGrid.search(from, closed)[to]).not.toBe(-1);
   });
 });
 
@@ -274,7 +297,7 @@ describe.each([...MAP_IDS])('%s ward anchors', mapId => {
     expect(new Set(map.wards.map(w => w.id)).size).toBe(expected);
     for (const ward of map.wards) {
       expect(ward.label.trim().length).toBeGreaterThan(0);
-      expect(ward.position.y).toBe(0);
+      expect(ward.position.y).toBe(groundAt(map, ward.position.x, ward.position.z));
     }
   });
 

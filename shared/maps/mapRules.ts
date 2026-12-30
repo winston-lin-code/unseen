@@ -10,6 +10,31 @@ export function pointBlocked(map: GrayboxMap, x: number, z: number, extra: reado
     || extra.some(collision => pointInsideCollision(x, z, collision));
 }
 
+/** Tallest lip you walk up without a jump: a stair, a kerb. */
+export const STEP_UP = 0.5;
+
+/** Height of the floor under a point. */
+export function groundAt(map: Pick<GrayboxMap, 'rises'>, x: number, z: number): number {
+  let best = 0;
+  for (const r of map.rises ?? []) {
+    if (x < r.minX || x > r.maxX || z < r.minZ || z > r.maxZ) continue;
+    let y = r.y;
+    if (r.ramp) {
+      const { up, low } = r.ramp;
+      const t = up === 'east' ? (x - r.minX) / (r.maxX - r.minX) : up === 'west' ? (r.maxX - x) / (r.maxX - r.minX)
+        : up === 'south' ? (z - r.minZ) / (r.maxZ - r.minZ) : (r.maxZ - z) / (r.maxZ - r.minZ);
+      y = low + (r.y - low) * t;
+    }
+    if (y > best) best = y;
+  }
+  return best;
+}
+
+/** Can a body at height `y` move onto (x, z)? Walls stop it, and so does a ledge it cannot step onto. */
+export function canStandAt(map: GrayboxMap, x: number, z: number, y: number): boolean {
+  return !pointBlocked(map, x, z) && groundAt(map, x, z) - y <= STEP_UP;
+}
+
 export function pointInBounds(map: GrayboxMap, x: number, z: number, margin = 0.38): boolean {
   return x - margin >= map.bounds.minX && x + margin <= map.bounds.maxX && z - margin >= map.bounds.minZ && z + margin <= map.bounds.maxZ;
 }

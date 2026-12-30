@@ -7,6 +7,7 @@
  * the parallax of a real reflection but the depth of the glass (walls in front still occlude it),
  * and the fragment shader clips it to the glass rectangle.
  */
+import { unseenBodyGeometry } from './unseenBody';
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { MapMirror } from '../../shared/wave3';
@@ -23,25 +24,10 @@ let silhouetteEyes: THREE.BufferGeometry | undefined;
  */
 export function unseenSilhouetteGeometry(): { body: THREE.BufferGeometry; eyes: THREE.BufferGeometry } {
   if (!silhouetteBody || !silhouetteEyes) {
-    const parts: THREE.BufferGeometry[] = [];
-    const place = (g: THREE.BufferGeometry, x: number, y: number, z: number, rx = 0, rz = 0, sx = 1, sy = 1, sz = 1) => {
-      g.scale(sx, sy, sz);
-      g.rotateX(rx); g.rotateZ(rz);
-      g.translate(x, y, z);
-      // mergeGeometries needs matching attributes: drop uvs.
-      g.deleteAttribute('uv');
-      parts.push(g);
-    };
-    place(new THREE.CapsuleGeometry(0.17, 0.62, 4, 10), 0, 1.5, 0, -0.28, 0, 1, 1, 0.7);
-    place(new THREE.SphereGeometry(0.13, 12, 10), 0, 1.98, -0.2, 0, 0, 0.82, 1.4, 1);
-    place(new THREE.CapsuleGeometry(0.052, 0.98, 3, 6).translate(0, -0.54, 0), -0.25, 1.76, -0.1, -0.15, -0.14);
-    place(new THREE.CapsuleGeometry(0.052, 0.98, 3, 6).translate(0, -0.54, 0), 0.25, 1.76, -0.1, -0.15, 0.14);
-    place(new THREE.CapsuleGeometry(0.07, 0.92, 3, 6).translate(0, -0.52, 0), -0.1, 1.08, 0.04);
-    place(new THREE.CapsuleGeometry(0.07, 0.92, 3, 6).translate(0, -0.52, 0), 0.1, 1.08, 0.04);
-    silhouetteBody = mergeGeometries(parts, false)!;
-    for (const p of parts) p.dispose();
+    // The creature itself, at the size its avatar has, so glass and photographs show what is really there.
+    silhouetteBody = unseenBodyGeometry().clone().scale(1.1, 1.1, 1.1);
     const eyes = [-1, 1].map((side) => {
-      const g = new THREE.SphereGeometry(0.024, 8, 6).translate(side * 0.045, 2.0, -0.31);
+      const g = new THREE.SphereGeometry(0.012, 8, 6).translate(side * 0.032, 2.048, -0.313);
       g.deleteAttribute('uv');
       return g;
     });

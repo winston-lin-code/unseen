@@ -4,7 +4,7 @@
  "stepWood": 0.3495,
  "stepGrass": 0.2693,
  "stepGravel": 0.3114,
- "stepEntity": 0.4407,
+ "stepEntity": 0.4382,
  "attack": 0.4741,
  "screech": 0.4899,
  "shriek": 0.4109,
@@ -69,5 +69,8 @@
  "musicBox": 0.4741,
  "scurry": 0.1507,
  "moan": 0.4436,
- "pad": 0.4429
+ "pad": 0.4429,
+ "stepCarpet": 0.3162,
+ "roar": 0.371,
+ "blip": 0.4182
 }

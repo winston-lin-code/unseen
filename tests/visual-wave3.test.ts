@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { MapMirror, PhotoEvent, PounceState } from '../shared/wave3';
-import { CAMERA_CONE, CAMERA_RANGE } from '../shared/wave3';
+import { CAMERA_CONE, CAMERA_RANGE, WEAPONS } from '../shared/wave3';
 import {
-  SlotPool, SOUND_SIGHT, flashFalloff, inferShotWeapon, mirrorFrame, mirrorNormal, mirrorReflectionStrength, mirrorSignedDistance,
+  MuzzleHeat, SlotPool, SOUND_SIGHT, WEAPON_FEEL, drawsTracer, flashFalloff, inferShotWeapon, mirrorFrame, mirrorNormal, mirrorReflectionStrength, mirrorSignedDistance,
   mirrorWallFace, omenEnvelope, omenGrade, omenStutter, polaroidSubjectPosition, pounceArc, pounceProgress, projectToPolaroid,
   reflectAcrossMirror, reflectYaw, reloadPhase, reloadPose, soundSightAlpha, soundSightColor, soundSightEligible, viewForward,
 } from '../src/visual/wave3Math';
@@ -30,6 +30,40 @@ describe('slot pool (tracers, flashes, rings, decals)', () => {
     for (let t = 0; t < 10_000; t += 110) pool.acquire(t, 120);
     expect(pool.activeCount(10_000)).toBeLessThanOrEqual(32);
     expect(pool.bornAt.length).toBe(32);
+  });
+});
+
+describe('gunfire stays readable', () => {
+  it('gives a lone shot its full light and dims a held trigger', () => {
+    const heat = new MuzzleHeat();
+    expect(heat.fire(1000)).toBe(1);
+    let gain = 1;
+    for (let i = 1; i <= 30; i++) gain = heat.fire(1000 + i * WEAPONS.rifle.interval);
+    expect(gain).toBeLessThan(0.5);
+    expect(gain).toBeGreaterThan(0.2);
+    // A breath later the next shot is bright again.
+    expect(heat.fire(1000 + 30 * WEAPONS.rifle.interval + 2000)).toBeGreaterThan(0.99);
+    heat.reset();
+    expect(heat.fire(5000)).toBe(1);
+  });
+
+  it('barely dims the slow shotgun', () => {
+    const heat = new MuzzleHeat();
+    let gain = 1;
+    for (let i = 0; i < 6; i++) gain = heat.fire(i * WEAPONS.shotgun.interval);
+    expect(gain).toBeGreaterThan(0.9);
+  });
+
+  it('keeps every gun far dimmer than the torch (38)', () => {
+    for (const [kind, feel] of Object.entries(WEAPON_FEEL)) expect(feel.flashLight, kind).toBeLessThan(38 / 4);
+  });
+
+  it('spaces tracers out, more so for the shooter', () => {
+    const count = (own: boolean) => Array.from({ length: 24 }, (_, i) => drawsTracer('rifle', own, i, 0)).filter(Boolean).length;
+    expect(count(true)).toBe(6);
+    expect(count(false)).toBe(12);
+    const pellets = Array.from({ length: WEAPONS.shotgun.pellets }, (_, i) => drawsTracer('shotgun', true, 0, i)).filter(Boolean).length;
+    expect(pellets).toBe(2);
   });
 });
 

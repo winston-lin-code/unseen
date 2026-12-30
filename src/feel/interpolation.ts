@@ -229,11 +229,13 @@ export class LocalMotionPredictor {
   private latencySeconds: number;
   private movingSince?: number;
   private velocityValue: Vec3 = { x: 0, y: 0, z: 0 };
+  /** Floor height under a point: jump arcs are predicted above it. */
+  private ground: (x: number, z: number) => number = () => 0;
   constructor(private readonly tuning = PREDICTION_TUNING, private collide: CollideFn = freeMove) {
     this.latencySeconds = tuning.initialLatencySeconds;
   }
 
-  setCollision(collide?: CollideFn): void { this.collide = collide ?? freeMove; }
+  setCollision(collide?: CollideFn, ground?: (x: number, z: number) => number): void { this.collide = collide ?? freeMove; this.ground = ground ?? (() => 0); }
   get position(): Vec3 | undefined { return this.display ? { ...this.display } : undefined; }
   get authoritative(): Vec3 | undefined { return this.auth ? { ...this.auth } : undefined; }
   /** Learned input→snapshot latency in seconds. */
@@ -246,9 +248,9 @@ export class LocalMotionPredictor {
     if (!finiteVec(position)) return;
     const previous = this.auth;
     const previousAt = this.authAt;
-    if (previous && localNow > previousAt && position.y > 0) {
+    if (previous && localNow > previousAt && position.y - this.ground(position.x, position.z) > 0.02) {
       const dt = Math.min(0.2, (localNow - previousAt) / 1000);
-      this.authVy = (position.y - previous.y) / dt - 0.5 * this.tuning.gravity * dt;
+      this.authVy = (position.y - this.ground(position.x, position.z) - previous.y + this.ground(previous.x, previous.z)) / dt - 0.5 * this.tuning.gravity * dt;
     } else this.authVy = 0;
     this.auth = { ...position };
     this.authAt = localNow;
@@ -319,9 +321,10 @@ export class LocalMotionPredictor {
     while (this.history.length > 2 && this.history[1].t < horizon) this.history.shift();
 
     const ySince = Math.max(0, Math.min(0.1, (localNow - this.authAt) / 1000));
-    const targetY = auth.y > 0 || this.authVy > 0
-      ? Math.max(0, auth.y + this.authVy * ySince - 0.5 * this.tuning.gravity * ySince * ySince)
-      : 0;
+    const air = Math.max(0, auth.y - this.ground(auth.x, auth.z)), underfoot = this.ground(display.x, display.z);
+    const targetY = air > 0.02 || this.authVy > 0
+      ? underfoot + Math.max(0, air + this.authVy * ySince - 0.5 * this.tuning.gravity * ySince * ySince)
+      : underfoot;
     const ky = dt > 0 ? 1 - Math.exp(-dt / this.tuning.verticalTauSeconds) : 0;
     display.y += (targetY - display.y) * ky;
     if (Math.abs(display.y - targetY) > this.tuning.snapDistance) display.y = targetY;

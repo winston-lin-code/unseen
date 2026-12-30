@@ -94,8 +94,6 @@ const RECIPES = {
   stepEntity: { seconds: 0.4, variants: 5, build: (c) => {
     c.tone({ dur: 0.3, gain: 1, freq: [[0, 68], [1, 32]], attack: 0.004, tau: 0.06 });
     c.noise({ dur: 0.14, gain: 1, kind: 'low', freq: [[0, 900], [1, 220]], attack: 0.003, tau: 0.022 });
-    c.noise({ at: 0.02, dur: 0.1, gain: 0.4, freq: [[0, 700], [1, 1500]], q: 3, attack: 0.008, tau: 0.02 });
-    for (let i = 0; i < 3; i++) c.strike(0.045 + i * c.between(0.014, 0.024), 0.24, [[3100, 0.006, 1], [4700, 0.004, 0.8]], 0.15);
   } },
 
   // --- The Unseen ------------------------------------------------------------------------------
@@ -347,12 +345,39 @@ const RECIPES = {
   } },
   scurry: { seconds: 1.3, variants: 3, build: (c) => { let at = 0; while (at < 1.05) { c.strike(at, c.between(0.2, 0.5), [[1500, 0.006, 1], [2700, 0.004, 0.7]], 0.2); at += c.between(0.035, 0.075) * (c.rng() < 0.12 ? 4 : 1); } } },
   moan: { seconds: 4, variants: 3, build: (c) => { const f = c.between(150, 210); for (const r of [1, 2.02, 3.01]) c.noise({ dur: 3.9, gain: 1 / r, freq: [[0, f * r * 0.85], [0.45, f * r * 1.2], [1, f * r * 0.8]], q: 24 }); } },
+  // --- Notes for the great machines, all at A4 (440 Hz) and repitched for each tune ---
+  noteMusicBox: { seconds: 1.3, variants: 1, build: (c) => { c.strike(0, 0.7, [[440, 0.35, 1], [441.5, 0.3, 0.4], [1213, 0.09, 0.3], [2376, 0.03, 0.2]], 0.006); } },
+  noteOrgan: { seconds: 0.75, variants: 1, build: (c) => { for (const [f, g] of [[440, 0.5], [443, 0.3], [880, 0.28], [1323, 0.14], [1760, 0.09]] as const) c.tone({ dur: 0.7, gain: g, freq: f, attack: 0.02, tau: 0.35 }); c.noise({ dur: 0.08, gain: 0.12, freq: 2400, q: 1, attack: 0.002, tau: 0.02 }); } },
+  noteBand: { seconds: 1.5, variants: 1, build: (c) => { for (const [f, g] of [[440, 0.4], [441.7, 0.3], [438.6, 0.3], [880, 0.2], [1320, 0.1]] as const) c.tone({ dur: 1.4, gain: g, freq: [[0, f * 0.994], [0.25, f], [0.6, f * 1.004], [1, f * 0.996]], attack: 0.07, tau: 0.6 }); c.grains(0, 1.3, 22, 0.05, 1500, 4000, 0.002, () => 1); } },
+  noteChime: { seconds: 1.6, variants: 1, build: (c) => { c.strike(0, 0.7, [[440, 0.5, 1], [878, 0.3, 0.5], [1214, 0.16, 0.45], [1845, 0.07, 0.25]], 0.004); c.tone({ dur: 1.4, gain: 0.08, freq: [[0, 446], [1, 436]], attack: 0.002, tau: 0.3 }); } },
+  chug: { seconds: 0.4, variants: 1, build: (c) => { c.noise({ dur: 0.3, gain: 1, kind: 'low', freq: [[0, 420], [1, 90]], attack: 0.003, tau: 0.05 }); c.strike(0.01, 0.5, [[74, 0.07, 1], [148, 0.04, 0.5], [610, 0.01, 0.25]], 0.1); } },
+
+  // --- Places ---
+  paChime: { seconds: 4.2, variants: 2, build: (c, v) => { (v ? [784, 659, 523] : [523, 659, 784, 1047]).forEach((f, i) => c.strike(i * 0.52, 0.6, [[f, 0.7, 1], [f * 2, 0.3, 0.3], [f * 3.01, 0.1, 0.12]], 0.002)); c.noise({ at: 2.4, dur: 1.4, gain: 0.05, freq: 1700, q: 0.8, attack: 0.02, tau: 0.6 }); } },
+  shutter: { seconds: 2, variants: 3, build: (c) => { let at = 0; for (let i = 0; i < 16; i++) { c.strike(at, c.between(0.15, 0.6) * (1 - i / 18), [[c.between(300, 380), 0.05, 1], [910, 0.03, 0.6], [2150, 0.012, 0.4]], 0.2); at += c.between(0.05, 0.11); } } },
+  gust: { seconds: 5, variants: 3, build: (c) => { const f = c.between(260, 360); for (const [r, g] of [[1, 1], [1.9, 0.5], [3.6, 0.2]] as const) c.noise({ dur: 4.9, gain: g, freq: [[0, f * r * 0.6], [0.4, f * r * 1.4], [0.6, f * r], [1, f * r * 0.55]], q: 5 }); } },
+  liftBell: { seconds: 3.6, variants: 2, build: (c) => { c.strike(0, 0.7, [[1175, 0.7, 1], [2360, 0.25, 0.4], [3510, 0.09, 0.2]], 0.003); c.noise({ at: 0.9, dur: 1.7, gain: 0.3, kind: 'low', freq: [[0, 200], [0.5, 420], [1, 160]], attack: 0.3, tau: 0.8 }); c.strike(2.7, 0.5, [[120, 0.06, 1], [330, 0.03, 0.5]], 0.3); } },
+  /** A dance band through two floors and a century. */
+  farBand: { seconds: 6, variants: 2, build: (c, v) => { const tune = v ? [294, 294, 370, 440, 440, 880, 740] : [277, 277, 330, 494, 494, 988, 784]; tune.forEach((f, i) => { for (const [r, g] of [[1, 0.5], [1.006, 0.35], [2, 0.12]] as const) c.tone({ at: i * 0.68, dur: 0.95, gain: g * (0.5 + 0.5 * Math.sin((i + 1) / 8 * Math.PI)), freq: f * r, attack: 0.09, tau: 0.4 }); }); } },
+  wave: { seconds: 5.5, variants: 3, build: (c) => { const at = c.between(1.1, 1.7); c.noise({ dur: 5.4, gain: 0.7, kind: 'low', freq: [[0, 160], [0.3, 700], [1, 180]], attack: at, tau: 1.1 }); c.noise({ at: at - 0.2, dur: 3.6, gain: 0.35, kind: 'high', freq: 2200, attack: 0.35, tau: 0.8 }); c.strike(at, 0.5, [[62, 0.12, 1], [140, 0.05, 0.5]], 0.1); } },
+  buoy: { seconds: 5, variants: 2, build: (c) => { for (const [at, g] of [[0, 0.7], [c.between(0.7, 0.9), 0.35], [c.between(2.1, 2.5), 0.5]] as const) c.strike(at, g, [[392, 1.1, 1], [523, 0.6, 0.6], [937, 0.35, 0.45], [1490, 0.12, 0.25]], 0.01); } },
+  gull: { seconds: 2.6, variants: 3, build: (c) => { let at = 0; for (let i = 0; i < 4; i++) { const d = c.between(0.28, 0.46), f = c.between(900, 1150); c.voice({ at, dur: d, gain: 1.2, pitch: [[0, f * 0.8], [0.25, f * 1.25], [1, f * 0.75]], rough: 0.3, breath: 0.2, formants: [[1500, 4, 1], [2900, 5, 0.6]], level: [[0, 0], [0.12, 1], [0.6, 0.7], [1, 0]] }); at += d + c.between(0.08, 0.3); } } },
+
   /** Bowed pad note at A2 (110 Hz); repitched for the score. */
   pad: { seconds: 6, variants: 2, build: (c) => {
     for (const r of [1, 1.004, 0.996, 2.003, 0.5]) c.tone({ dur: 5.9, gain: r === 0.5 ? 0.35 : 0.3, freq: 110 * r, shape: r === 0.5 ? 'triangle' : 'saw', vibrato: 0.003, vibratoHz: c.between(3.5, 5) });
     c.filter('low', [[0, 220], [0.5, 900], [1, 200]], 0.8);
     c.noise({ dur: 5.9, gain: 0.05, freq: 1400, q: 0.6 });
   } },
+
+  // --- Added with the ability sounds; kept last so the seeds of the others do not move -----------
+  stepCarpet: { seconds: 0.24, variants: 5, build: (c) => step(c, 0.6, (at, l) => { c.noise({ at, dur: 0.07, gain: 0.6 * l, kind: 'low', freq: 900, attack: 0.004, tau: 0.014 }); }) },
+  roar: { seconds: 1.8, variants: 2, build: (c) => {
+    c.voice({ dur: 1.7, gain: 2, pitch: [[0, 70], [0.15, 150], [0.5, 120], [1, 45]], rough: 0.85, breath: 0.6,
+      formants: [[[[0, 380], [0.2, 900], [1, 340]], 3, 1], [1700, 4, 0.7], [2900, 5, 0.35]], level: [[0, 0], [0.05, 1], [0.6, 0.7], [1, 0]] });
+    c.drive(2.2);
+  } },
+  blip: { seconds: 0.7, variants: 1, build: (c) => { c.strike(0.001, 1, [[1040, 0.11, 1], [2110, 0.05, 0.35], [3380, 0.02, 0.2]], 0); } },
 } satisfies Record<string, Recipe>;
 
 export type SampleName = keyof typeof RECIPES;
@@ -399,6 +424,28 @@ export function renderBed(mapId: SoundPlace, rate: number): [Float32Array, Float
       for (const [f, period, level] of side ? [[4350, 0.93, 0.035], [3900, 1.31, 0.02]] : [[4620, 1.09, 0.03], [4100, 0.77, 0.018]]) {
         for (let at = c.rng() * period; at < all - 0.2; at += period * c.between(0.97, 1.03)) for (let k = 0; k < 3; k++) c.tone({ at: at + k * 0.034, dur: 0.024, gain: level, freq: Math.min(f, rate * 0.42) });
       }
+    } else if (mapId === 'merriweather-pier') {
+      // Water under planks: slow swells a few seconds apart, foam on top of each, rigging ticking.
+      steady(0.55, 'low', 150, 0.7);
+      const foam = new Float32Array(c.data.length);
+      for (let i = 0; i < foam.length; i++) foam[i] = c.rng() * 2 - 1;
+      filterInPlace(foam, rate, 'band', 900, 0.4);
+      for (let i = 0; i < foam.length; i++) { const t = i / rate, g = Math.pow(0.5 + 0.5 * Math.sin(2 * Math.PI * (3 / seconds) * t + side * 0.7), 3) * 0.8 + 0.15; c.data[i] += foam[i] * g; }
+      steady(0.12, 'band', wander(500, 900), 4);
+      for (let i = 0; i < 7; i++) c.strike(c.between(0.5, seconds - 1), c.between(0.03, 0.09), [[1240, 0.05, 1], [2710, 0.03, 0.5]], 0.05);
+    } else if (mapId === 'grand-aspen') {
+      // A blizzard on the other side of thick glass, a fire's worth of warmth inside.
+      steady(1, 'low', wander(170, 330), 0.7);
+      steady(0.55, 'band', wander(260, 520), 7);
+      steady(0.2, 'band', wander(760, 1250), 11);
+      steady(0.045, 'high', 5200, 0.7);
+      for (let i = 0; i < 4; i++) c.strike(c.between(0.5, seconds - 1), c.between(0.04, 0.1), WOOD.map(([f, t, l]) => [f * 0.9, t, l] as const), 0.2);
+    } else if (mapId === 'starfall-galleria') {
+      // An air-conditioned acre with nobody in it: wide vents, neon, one escalator still turning.
+      steady(1, 'low', 260, 0.6);
+      steady(0.42, 'band', wander(820, 1150), 0.5);
+      for (const [f, g] of [[60, 0.09], [120, 0.1], [240, 0.05], [360, 0.03], [1080, 0.006]]) c.tone({ dur: all, gain: g, freq: f, attack: 0.001, tau: 1e6 });
+      for (let k = 0; k * 0.7 < all - 0.2; k++) c.strike(k * 0.7 + (side ? 0.02 : 0), 0.035, [[210, 0.03, 1], [830, 0.012, 0.5]], 0.2);
     } else if (mapId === 'ashgrove-manor') {
       // A big closed house: soft air, a flue that hums, timber settling somewhere.
       steady(1, 'low', 190, 0.7);
@@ -430,6 +477,12 @@ export const ROOM_ACOUSTICS: Record<SoundPlace, { decay: readonly [number, numbe
   'research-facility': { decay: [0.24, 0.21, 0.12], bounces: [0.011, 0.017, 0.026, 0.037, 0.051], diffuse: 1, wet: 0.5 },
   // Outdoors: hardly any room, but houses across the lane throw a slap back.
   'hollow-lane': { decay: [0.2, 0.15, 0.06], bounces: [0.074, 0.118, 0.171, 0.246], diffuse: 0.22, wet: 0.34 },
+  // A hall of tile and glass: long, bright, a clear first slap.
+  'starfall-galleria': { decay: [0.5, 0.46, 0.2], bounces: [0.031, 0.049, 0.072, 0.101], diffuse: 0.9, wet: 0.5 },
+  // Carpet, velvet and drapes: close and dead, the opposite of the mall.
+  'grand-aspen': { decay: [0.3, 0.17, 0.045], bounces: [0.013, 0.022, 0.034], diffuse: 0.8, wet: 0.42 },
+  // Open sea on every side: only the stalls answer.
+  'merriweather-pier': { decay: [0.16, 0.1, 0.04], bounces: [0.041, 0.097], diffuse: 0.16, wet: 0.26 },
   // Panelled halls: long and dark.
   'ashgrove-manor': { decay: [0.42, 0.32, 0.1], bounces: [0.017, 0.029, 0.043, 0.061, 0.083], diffuse: 1, wet: 0.55 },
 };

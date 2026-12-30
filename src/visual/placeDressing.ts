@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { DecorKind, GrayboxMap, MapDecor, MapSign } from '../../shared/maps/types';
+import { groundAt } from '../../shared/maps/mapRules';
 import { hash01 } from './mapMood';
 
 const TAU = Math.PI * 2;
@@ -13,7 +14,7 @@ const BULBS = [0xff5a4a, 0xffc24a, 0x5aff8a, 0x5ab4ff, 0xff6ad8];
 const scratch = new THREE.Color();
 
 /** Collects coloured primitives and bakes them into one lit and one glowing geometry. */
-class Kit {
+export class Kit {
   private readonly lit: THREE.BufferGeometry[] = [];
   private readonly glow: THREE.BufferGeometry[] = [];
   readonly frame = new THREE.Matrix4();
@@ -71,9 +72,15 @@ function horse(k: Kit, x: number, y: number, z: number, turn: number, color: num
   k.tube(0.022, 0.022, 2.5, 0xd8b24a, x, y + 0.35, z, 6);
 }
 
+/** 0 = rides idle round, 1 = the place's machine is running and they turn in earnest. */
+export const rides = { power: 0 };
 /** Spins `group` slowly about an axis while it is on screen. */
 function turning(group: THREE.Group, axis: 'y' | 'z', radiansPerSecond: number) {
-  for (const child of group.children) child.onBeforeRender = () => { group.rotation[axis] = (performance.now() / 1000 * radiansPerSecond) % TAU; };
+  let last = performance.now();
+  for (const child of group.children) child.onBeforeRender = () => {
+    const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
+    group.rotation[axis] = (group.rotation[axis] + dt * radiansPerSecond * (1 + rides.power * 7)) % TAU;
+  };
   return group;
 }
 
@@ -137,6 +144,21 @@ const DRAW: Record<DecorKind, Draw> = {
     for (let i = 0; i < 90; i++) { const t = i / 90, r = 1.62 * (1 - t) + 0.08, a = i * 0.86; k.ball(0.045, BULBS[i % 5], Math.cos(a) * r, 0.62 + t * 2.75, Math.sin(a) * r, 1.6); }
     k.add(new THREE.OctahedronGeometry(0.2), 0xffe08a, 0, 3.66, 0, 0, 0, 0, 2);
   },
+  santaThrone(k) {
+    // Empty, and turned to face whoever climbs the steps.
+    k.box(1.1, 0.5, 1.0, 0x6a4a1e, 0, 0.25, 0); k.box(0.86, 0.16, 0.8, 0xa82632, 0, 0.56, 0.06); k.box(1.1, 1.5, 0.18, 0x8a1c26, 0, 1.2, -0.44); k.box(0.8, 1.1, 0.1, 0xb8303c, 0, 1.2, -0.32);
+    for (const s of [-1, 1]) { k.box(0.16, 0.42, 0.9, 0xb8923e, s * 0.52, 0.72, 0); k.ball(0.12, 0xd8b24a, s * 0.52, 0.96, 0.42); k.tube(0.07, 0.08, 1.95, 0xb8923e, s * 0.54, 0.98, -0.46); k.ball(0.13, 0xffd27a, s * 0.54, 2.02, -0.46, 0.8); for (let i = 0; i < 3; i++) k.ball(0.025, 0xe8c878, s * 0.2, 0.86 + i * 0.32, -0.26, 0.3); }
+    k.tube(0.02, 0.36, 0.42, 0xb8923e, 0, 2.1, -0.44, 5); k.ball(0.1, 0xffe08a, 0, 2.36, -0.44, 1.4);
+    // Somebody's red hat, left on the seat.
+    k.add(new THREE.ConeGeometry(0.17, 0.36, 12), 0xc02030, 0.12, 0.84, 0.12, 0.5, 0, 0.6); k.tube(0.19, 0.19, 0.08, 0xe8e4da, 0.12, 0.68, 0.12, 14); k.ball(0.06, 0xe8e4da, -0.06, 0.96, 0.24);
+  },
+  grottoHut(k) {
+    for (let i = 0; i < 9; i++) for (const s of [-1, 1]) { k.tube(0.1, 0.1, 1.66, i % 2 ? 0x6a4630 : 0x5a3a26, 0, 0.1 + i * 0.19, s * 0.72, 8, 0, Math.PI / 2); k.tube(0.1, 0.1, 1.5, i % 2 ? 0x5a3a26 : 0x6a4630, s * 0.72, 0.12 + i * 0.19, 0, 8, Math.PI / 2); }
+    for (const s of [-1, 1]) { k.box(1.2, 0.12, 2.0, 0xe4ecf4, s * 0.46, 2.06, 0, 0, 0, -s * 0.72); k.box(0.42, 0.42, 0.06, 0xffc46a, s * 0.44, 1.12, 0.8, 0, 0, 0, 1.1); k.box(0.42, 0.42, 0.06, 0xffc46a, -s * 0.82, 1.12, 0, 0, Math.PI / 2, 0, 1.1); }
+    k.box(1.3, 0.75, 1.3, 0x5a3a26, 0, 1.95, 0, 0, 0, Math.PI / 4 * 0); k.box(0.46, 1.25, 0.08, 0xa82632, 0, 0.64, 0.81); k.tube(0.16, 0.16, 0.05, 0x2f6a4a, 0, 1.0, 0.87, 12, Math.PI / 2); k.ball(0.04, 0xd8b24a, 0.15, 0.62, 0.88);
+    for (let i = 0; i < 10; i++) { const t = (i - 4.5) / 4.5; k.ball(0.05, BULBS[i % 5], t * 0.88, 2.42 - Math.abs(t) * 0.72, 1.02, 1.6); k.add(new THREE.ConeGeometry(0.035, 0.14 + (i % 3) * 0.09, 5), 0xd8ecff, t * 0.88, 2.24 - Math.abs(t) * 0.72, 1.0, Math.PI, 0, 0, 0.3); }
+    k.box(0.3, 0.7, 0.3, 0x7a4a3a, 0.4, 2.5, -0.4); k.box(0.38, 0.08, 0.38, 0xe4ecf4, 0.4, 2.88, -0.4);
+  },
   giftPile(k, _d, seed) {
     for (let i = 0; i < 5; i++) { const s = 0.28 + ((seed * 7 + i * 0.37) % 1) * 0.3, x = Math.cos(i * 1.9) * 0.42, z = Math.sin(i * 1.9) * 0.42, c = [0xb0323a, 0x2f6a4a, 0xc9b46a, 0x34589a, 0xd8d4cc][i]; k.box(s, s * 0.8, s, c, x, s * 0.4, z, 0, i * 0.7); k.box(s * 1.02, s * 0.82, 0.05, 0xe8dcae, x, s * 0.4, z, 0, i * 0.7); }
   },
@@ -190,6 +212,67 @@ const DRAW: Record<DecorKind, Draw> = {
   bottles(k, _d, seed) { for (let i = 0; i < 18; i++) { const h = 0.22 + ((seed * 9 + i * 0.31) % 1) * 0.12, x = -1.8 + i * 0.21; k.tube(0.045, 0.045, h, [0x6a3a14, 0x2c5a34, 0x9a6a1c, 0x6a7a80][i % 4], x, h / 2, 0.05 * (i % 2), 7); k.tube(0.016, 0.02, 0.12, 0x2a2018, x, h + 0.05, 0.05 * (i % 2), 6); } },
   statue(k) { k.tube(0.42, 0.6, 0.5, 0x9aa6ac, 0, 0.25, 0, 12); k.add(new THREE.ConeGeometry(0.42, 1.3, 12), 0xaab6bc, 0, 1.1, 0); k.ball(0.15, 0xb8c4ca, 0, 1.86, 0, 0, 0.9, 1.15, 1); for (const s of [-1, 1]) k.box(0.1, 0.1, 0.5, 0xaab6bc, s * 0.18, 1.5, 0.24, -0.3, -s * 0.3); for (let i = 0; i < 12; i++) { const a = i / 12 * TAU; k.add(new THREE.ConeGeometry(0.05, 0.4 + (i % 3) * 0.14, 5), 0xcfe4f4, Math.cos(a) * 0.62, 0.3, Math.sin(a) * 0.62, Math.PI); } },
   wallLamp(k) { k.box(0.1, 0.24, 0.05, 0x8a6a34, 0, 0, 0.03); k.add(new THREE.CylinderGeometry(0.09, 0.15, 0.22, 10, 1, true), 0xffc27a, 0, 0.14, 0.16, 0, 0, 0, 1.15); },
+  kiosk(k, d, seed) {
+    const c = d.color ?? 0xb8862c;
+    for (let i = 0; i < 4; i++) { const a = i * Math.PI / 2, s = Math.sin(a), o = Math.cos(a), w = i % 2 ? 0 : 1; k.box(1.7, 0.42, 0.05, c, s * 1, 2.2, o * 1, 0, a, 0, i === 0 ? 0.9 : 0.25); k.box(1.6, 0.9, 0.03, 0x1a2026, s * 0.975, 1.45, o * 0.975, 0, a); k.box(1.9, 0.08, 0.3, 0xd8cfb8, s * 1.05, 0.98, o * 1.05, 0, a); k.box(1.5, 0.05, 0.05, 0x9aa0a0, s * 1, 1.45 + w * 0.2, o * 1, 0, a); }
+    k.box(2.2, 0.14, 2.2, 0x2a2c30, 0, 2.52, 0); k.box(1.1, 0.7, 0.12, c, 0, 2.95, 0, 0, seed, 0, 0.7);
+    for (let i = 0; i < 7; i++) k.box(0.13, 0.24, 0.05, BULBS[(i * 3) % 5], -0.6 + i * 0.2, 1.7, 1.0);
+  },
+  gazebo(k) {
+    // An eight-sided bandstand roof on posts, strung with cold bulbs, snow on top.
+    for (let i = 0; i < 8; i++) { const a = (i + 0.5) / 8 * TAU, b = (i + 1.5) / 8 * TAU, r = 2.75; k.box(0.14, 2.7, 0.14, 0xd8d4cc, Math.sin(a) * r, 1.35, Math.cos(a) * r); k.ball(0.09, 0xbfdcff, Math.sin(a) * r, 2.5, Math.cos(a) * r, 1.7);
+      const mx = (Math.sin(a) + Math.sin(b)) * r / 2, mz = (Math.cos(a) + Math.cos(b)) * r / 2, turn = (a + b) / 2; k.box(2.1, 0.28, 0.08, 0xd8d4cc, mx, 2.62, mz, 0, turn); for (const t of [-0.6, 0, 0.6]) k.ball(0.055, 0xe8f4ff, mx + Math.cos(turn) * t, 2.42, mz - Math.sin(turn) * t, 1.8); }
+    k.add(new THREE.ConeGeometry(3.3, 1.5, 8), 0xdfe8f2, 0, 3.5, 0, 0, Math.PI / 8); k.tube(0.06, 0.1, 0.9, 0x8a6a34, 0, 4.6, 0, 6); k.ball(0.2, 0xffe2a0, 0, 5.1, 0, 1.3);
+  },
+  grandfatherClock(k) { k.box(1.35, 0.3, 1.35, 0x2a180e, 0, 3.1, 0); for (const s of [-1, 1]) { k.add(new THREE.CircleGeometry(0.44, 24), 0xe8dcb8, 0, 2.45, s * 0.61, 0, s < 0 ? Math.PI : 0, 0, 0.8); k.box(0.03, 0.34, 0.02, 0x101010, 0, 2.58, s * 0.63); k.box(0.22, 0.03, 0.02, 0x101010, 0.09, 2.45, s * 0.63); k.box(0.7, 1.3, 0.03, 0x120a06, 0, 1.15, s * 0.61); k.tube(0.13, 0.13, 0.04, 0xd8b24a, 0.12, 0.85, s * 0.64, 14, Math.PI / 2, 0, 0.3); k.box(0.02, 0.7, 0.02, 0xd8b24a, 0.06, 1.25, s * 0.64, 0, 0, 0.1); } },
+  helterSkelter(k) {
+    // A striped lighthouse of a slide, bulbs all the way up: the pier's compass point.
+    const H = 11.5, r = (y: number) => 2.15 - y * 0.085;
+    for (let i = 0; i < 10; i++) { const y = i * H / 10; k.tube(r(y + H / 10), r(y), H / 10, i % 2 ? 0xe4d8bc : 0xb8262e, 0, y + H / 20, 0, 18); }
+    for (let i = 0; i < 64; i++) { const t = i / 64, a = t * TAU * 3, y = 0.7 + t * (H - 1.6), R = r(y) + 0.42; k.box(0.95, 0.08, 1.25, 0xd8b24a, Math.sin(a) * R, y, Math.cos(a) * R, 0, a + Math.PI / 2, 0.1); k.box(0.06, 0.34, 1.25, 0x34589a, Math.sin(a) * (R + 0.46), y + 0.16, Math.cos(a) * (R + 0.46), 0, a); if (i % 2) k.ball(0.075, BULBS[i % 5], Math.sin(a) * (R + 0.5), y + 0.38, Math.cos(a) * (R + 0.5), 1.7); }
+    for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; k.box(0.1, 1.2, 0.1, 0xe4d8bc, Math.sin(a) * 1.35, H + 0.6, Math.cos(a) * 1.35); k.ball(0.09, 0xffd27a, Math.sin(a) * 1.45, H + 1.1, Math.cos(a) * 1.45, 1.8); }
+    k.add(new THREE.ConeGeometry(1.9, 1.7, 16), 0xb8262e, 0, H + 2, 0); k.ball(0.22, 0xffe2a0, 0, H + 3, 0, 1.8);
+  },
+  beachHut(k, d) {
+    const c = d.color ?? 0x3f7c8a;
+    for (let i = 0; i < 8; i++) k.box(0.21, 2.3, 0.03, i % 2 ? 0xe8e0cc : c, -0.84 + i * 0.24, 1.2, 0.87); for (const s of [-1, 1]) { k.box(1.35, 0.09, 2.1, 0x4a3a30, s * 0.54, 2.72, 0, 0, 0, -s * 0.62); for (let i = 0; i < 7; i++) k.box(0.03, 2.3, 0.21, i % 2 ? 0xe8e0cc : c, s * 0.965, 1.2, -0.72 + i * 0.24); }
+    k.add(new THREE.CylinderGeometry(1.06, 1.06, 1.6, 3).rotateX(Math.PI / 2).rotateZ(Math.PI).scale(1, 0.5, 1), c, 0, 2.55, 0); k.box(0.8, 1.8, 0.04, 0x2a2420, 0, 0.95, 0.9); k.ball(0.05, 0xd8b24a, 0.28, 0.95, 0.95); k.box(1.2, 0.12, 0.5, 0x5a4632, 0, 0.06, 1.1);
+  },
+  schoolBus(k) {
+    const L = 9.28, Y = 0xd89a1e;
+    for (const s of [-1, 1]) { for (let i = 0; i < 9; i++) k.box(0.05, 0.7, 0.78, i === 6 ? 0xffd9a0 : 0x10161c, s * 1.27, 2.15, -L / 2 + 1.1 + i * 0.9, 0, 0, 0, i === 6 ? 0.35 : 0); for (const y of [0.95, 1.3, 1.62]) k.box(0.04, 0.05, L, 0x151515, s * 1.27, y, 0); for (const z of [-3.1, 2.9]) { k.tube(0.52, 0.52, 0.34, 0x101214, s * 1.14, 0.52, z, 16, 0, Math.PI / 2); k.tube(0.24, 0.24, 0.36, 0x8a8e90, s * 1.15, 0.52, z, 10, 0, Math.PI / 2); } }
+    k.box(2.56, 0.2, L + 0.1, 0x151515, 0, 0.42, 0); k.box(2.3, 0.22, L - 0.2, 0xe8e0d0, 0, 2.98, 0); k.box(2.0, 0.8, 1.5, Y, 0, 0.95, L / 2 + 0.7); k.box(1.9, 0.3, 0.1, 0x1a1a1a, 0, 0.8, L / 2 + 1.46);
+    for (const e of [-1, 1]) { const z = e * (L / 2 + 0.03); k.box(2.1, 0.8, 0.05, 0x10161c, 0, 2.05, z); k.box(1.5, 0.24, 0.06, 0x1a1a1a, 0, 2.68, z); for (const s of [-1, 1]) k.ball(0.11, 0xff3a26, s * 0.95, 2.68, z + e * 0.02, e < 0 ? 1.9 : 0.8, 1, 1, 0.5); }
+    for (const s of [-1, 1]) k.ball(0.14, 0xffe8b0, s * 0.72, 0.98, L / 2 + 1.46, 1.6, 1, 1, 0.5);
+    // The stop arm is still out and the emergency door hangs open.
+    k.tube(0.32, 0.32, 0.05, 0xc0202c, -1.75, 1.7, 2.6, 8, Math.PI / 2, 0, 0.7); k.box(0.5, 0.05, 0.05, 0x9a9ea2, -1.48, 1.7, 2.6); k.box(0.9, 1.7, 0.06, Y, 1.0, 1.5, -L / 2 - 0.42, 0, 1.1);
+  },
+  boxTruck(k) {
+    for (const x of [-1.6, 1.5]) for (const s of [-1, 1]) k.tube(0.46, 0.46, 0.3, 0x101214, x, 0.46, s * 1.02, 14, Math.PI / 2);
+    k.box(1.5, 1.9, 2.1, 0x7a2f2a, 3.05, 1.25, 0); k.box(0.06, 0.8, 1.8, 0x10161c, 3.82, 1.75, 0); for (const s of [-1, 1]) { k.box(0.9, 0.7, 0.04, 0x10161c, 3.1, 1.75, s * 1.06); k.box(3.2, 0.5, 0.03, 0x7a2f2a, -0.2, 2.0, s * 1.17); k.ball(0.12, 0xffe8b0, 3.8, 0.85, s * 0.75, 0.9); }
+    k.box(0.05, 2.3, 2, 0x0c0c0e, -2.42, 1.6, 0); k.box(2.2, 0.06, 1.3, 0x9a9ea2, -3.4, 0.42, 0, 0, 0, 0.36); k.box(0.7, 0.6, 0.6, 0x8a7356, -4.9, 0.3, 0.7); k.box(0.9, 0.7, 0.5, 0x6a4a36, -5.1, 0.35, -0.8, 0, 0.4);
+  },
+  iceCreamVan(k) {
+    for (const x of [-1.4, 1.4]) for (const s of [-1, 1]) k.tube(0.42, 0.42, 0.28, 0x101214, x, 0.42, s * 0.95, 14, Math.PI / 2);
+    for (const s of [-1, 1]) { k.box(4.4, 0.5, 0.03, 0xe48aa8, 0, 0.75, s * 1.07); k.box(2, 1, 0.04, 0xfff0d0, -0.3, 1.75, s * 1.07, 0, 0, 0, s > 0 ? 0.9 : 0.12); for (let i = 0; i < 6; i++) k.box(0.4, 0.05, 0.8, i % 2 ? 0xf4ece0 : 0xe05a7a, -1.3 + i * 0.4, 2.36, s * 1.42, s * 0.35); for (let i = 0; i < 5; i++) k.box(0.22, 0.3, 0.02, BULBS[i], 1.1 + (i % 3) * 0.3, 1.3 + Math.floor(i / 3) * 0.4, s * 1.075); }
+    k.box(0.05, 0.9, 1.8, 0x10161c, 2.22, 1.7, 0);
+    k.add(new THREE.ConeGeometry(0.42, 1.2, 12), 0xc8924a, -0.4, 3.2, 0, Math.PI); for (const [x, y, z, c] of [[-0.6, 3.95, 0, 0xf4c4d4], [-0.2, 3.95, 0.05, 0xf4ece0], [-0.4, 4.3, 0, 0x8a5a3a]] as const) k.ball(0.38, c, x, y, z, 0.6); k.ball(0.1, 0xe0202c, -0.4, 4.72, 0, 1.2);
+  },
+  pumpkin(k, _d, seed) {
+    for (let i = 0; i < 7; i++) { const a = i / 7 * TAU; k.ball(0.17, [0xd0691c, 0xc05a14][i % 2], Math.sin(a) * 0.11, 0.19, Math.cos(a) * 0.11, 0, 1, 1.08, 1); } k.tube(0.025, 0.04, 0.12, 0x4a5a2a, 0, 0.42, 0, 6, 0.2);
+    for (const s of [-1, 1]) k.add(new THREE.CircleGeometry(0.05, 3), 0xffc24a, s * 0.09, 0.25, 0.285, 0, s * 0.25, Math.PI / 2, 2); for (let i = 0; i < 5; i++) k.box(0.045, 0.035 + (i % 2) * 0.03, 0.01, 0xffb030, (i - 2) * 0.05, 0.13 + Math.abs(i - 2) * 0.014 * (seed > 0.5 ? 1 : -1), 0.29, 0, 0, 0, 2);
+  },
+  scarecrow(k, _d, seed) {
+    k.box(0.08, 1.9, 0.08, 0x4a3826, 0, 0.95, 0); k.box(1.5, 0.07, 0.07, 0x4a3826, 0, 1.42, 0, 0, 0, 0.05); k.box(0.46, 0.7, 0.24, [0x5a3a34, 0x34465a][Math.floor(seed * 2)], 0, 1.2, 0.03); for (const s of [-1, 1]) { k.box(0.5, 0.17, 0.17, 0x5a4a34, s * 0.44, 1.42, 0.02); for (let i = 0; i < 3; i++) k.box(0.2, 0.015, 0.02, 0xb89a4a, s * 0.78, 1.36 + i * 0.05, 0.02, 0, 0, s * (i - 1) * 0.4); }
+    k.ball(0.17, 0xa88a5a, 0, 1.8, 0.03, 0, 1, 1.15, 1); for (const s of [-1, 1]) k.box(0.05, 0.05, 0.02, 0x14100c, s * 0.06, 1.84, 0.19, 0, 0, 0.78); k.box(0.14, 0.015, 0.02, 0x14100c, 0, 1.73, 0.19); k.tube(0.3, 0.32, 0.03, 0x2a2018, 0, 1.96, 0.02, 14); k.add(new THREE.ConeGeometry(0.17, 0.36, 12), 0x2a2018, 0.02, 2.14, 0, 0, 0, 0.18);
+  },
+  organPipes(k) { for (let i = 0; i < 15; i++) { const t = Math.abs(i - 7) / 7, h = 2 + (1 - t) * 0.9; k.tube(0.09, 0.09, h * 0.8, 0xb89a5a, -1.4 + i * 0.2, 0.9 + h * 0.4, 0.46, 9); k.tube(0.09, 0.03, 0.2, 0xa8884a, -1.4 + i * 0.2, 0.82, 0.46, 9); } k.box(3.1, 0.18, 0.2, 0x3a2618, 0, 0.72, 0.46); for (let i = 0; i < 20; i++) k.box(0.075, 0.03, 0.26, i % 3 === 1 ? 0x14100c : 0xe8dcc0, -0.8 + i * 0.084, 0.62, 0.55); },
+  grandChandelier(k) {
+    k.tube(0.03, 0.03, 0.8, 0x6a5228, 0, 0.45, 0, 6);
+    for (const [r, y, n] of [[1.7, -0.35, 18], [1.1, 0, 12], [0.5, 0.3, 6]] as const) { k.add(new THREE.TorusGeometry(r, 0.045, 6, 36), 0xc09a4a, 0, y, 0, Math.PI / 2); for (let i = 0; i < n; i++) { const a = i / n * TAU, x = Math.sin(a) * r, z = Math.cos(a) * r; k.tube(0.035, 0.035, 0.16, 0xf0e4c8, x, y + 0.12, z, 6); if ((i * 5) % 7) k.ball(0.05, 0xffc878, x, y + 0.25, z, 1.6, 0.8, 1.5, 0.8); k.add(new THREE.OctahedronGeometry(0.07), 0xc8dce8, x, y - 0.16, z, 0, 0, 0, 0.5); } }
+  },
+  candles(k, _d, seed) { for (let i = 0; i < 5; i++) { const h = 0.12 + ((seed * 7 + i * 0.37) % 1) * 0.3, a = i * 1.3 + seed * 5, r = i ? 0.2 : 0; const x = Math.sin(a) * r, z = Math.cos(a) * r; k.tube(0.04, 0.05, h, 0xe0d4b4, x, h / 2, z, 8); if (i !== 3) k.ball(0.03, 0xffb84a, x, h + 0.05, z, 2.2, 0.8, 1.8, 0.8); } k.tube(0.3, 0.34, 0.025, 0xc8bc9c, 0, 0.012, 0, 12); },
+  dustSheet(k, _d, seed) { k.add(new THREE.ConeGeometry(0.55, 1.3, 9, 1, true), 0xb8b2a4, 0, 0.65, 0, 0, seed * 3); k.ball(0.24, 0xc4beb0, 0, 1.28, 0.02, 0, 1, 1.25, 1); k.ball(0.34, 0xb8b2a4, 0, 1.0, 0, 0, 1.2, 0.6, 0.8); },
   carousel(k, _d, _s, group) {
     k.tube(0.35, 0.42, 2.9, 0xe0c890, 0, 1.45, 0, 12); for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; k.box(0.2, 1.9, 0.03, 0xa8c4d8, Math.sin(a) * 0.4, 1.5, Math.cos(a) * 0.4, 0, a, 0, 0.35); }
     const ride = new Kit(); ride.frame.copy(new THREE.Matrix4());
@@ -275,7 +358,7 @@ function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undef
 export function dressPlace(group: THREE.Group, map: GrayboxMap) {
   const kit = new Kit();
   for (const [index, item] of (map.decor ?? []).entries()) {
-    const y = item.y ?? 0, scale = item.scale ?? 1;
+    const y = (item.y ?? 0) + (item.onWall || item.kind === 'lights' ? 0 : groundAt(map, item.x, item.z)), scale = item.scale ?? 1;
     const frame = new THREE.Matrix4().compose(new THREE.Vector3(item.x, y, item.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), item.turn ?? 0), new THREE.Vector3(scale, scale, scale));
     const moving = new THREE.Group();
     kit.frame.copy(frame);
@@ -284,7 +367,7 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap) {
   }
   // Snow lies along the top of every hedge.
   kit.frame.identity();
-  for (const box of map.geometry) if (box.id.startsWith('hedge')) kit.box(box.size.x + 0.12, 0.16, box.size.z + 0.12, 0xdfe8f2, box.position.x, box.position.y + box.size.y / 2 + 0.05, box.position.z);
+  for (const box of map.geometry) if (map.id === 'grand-aspen' && box.id.startsWith('hedge')) kit.box(box.size.x + 0.12, 0.16, box.size.z + 0.12, 0xdfe8f2, box.position.x, box.position.y + box.size.y / 2 + 0.05, box.position.z);
   // Funhouse glass: every panel is framed in tube light, so the maze is corridors of glowing frames.
   let pane = 0;
   for (const box of map.geometry) {

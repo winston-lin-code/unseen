@@ -1,7 +1,8 @@
 // Pure HUD decisions for the ward / revive / battery / hunger / cooldown features.
 // No DOM here: everything is unit-testable and safe when the server has not shipped a field yet.
 import type { AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
-import { BIND_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
+import { getMap } from '../../shared/maps/registry';
+import { BIND_RANGE, MACHINE_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
 import { FEED_RANGE } from '../../shared/wave3Rules';
 import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, TOOL_CHARGES, WEAPONS, type OmenKind, type OmenState, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
 import { classifyRoundResult, type RoundWinner } from '../clientInput';
@@ -202,7 +203,7 @@ export function channelProgress(channel: { startedAt: number; endsAt: number } |
 }
 
 /** Text for the bar under the crosshair while the local player channels. */
-export function channelLabel(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'wards'>): string {
+export function channelLabel(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'wards' | 'machine'>): string {
   const channel = local.channel;
   if (!channel) return '';
   if (channel.kind === 'ward') {
@@ -215,6 +216,7 @@ export function channelLabel(local: PlayerState, snapshot: Pick<RoomSnapshot, 'p
     const ward = snapshot.wards?.find((w) => w.id === channel.targetId);
     return `Placing the flame${ward ? ` at ${ward.label}` : ''}…`;
   }
+  if (channel.kind === 'machine' || channel.kind === 'wreck') return `${channel.kind === 'machine' ? 'Starting' : 'Wrecking'} the ${snapshot.machine?.label ?? 'machine'}… stay close`;
   if (channel.kind === 'feed') return `Feeding${target ? ` on ${target.name}` : ''}… stay close`;
   if ((channel.kind as string) === 'snuff') {
     const ward = snapshot.wards?.find((w) => w.id === channel.targetId);
@@ -278,6 +280,10 @@ export type InteractionPrompt =
   /** The nearest lit ward handed out a flame moments ago: `seconds` until it can again. */
   | { kind: 'flameWait'; wardId: string; label: string; seconds: number }
   | { kind: 'grab'; propId: string; item: PropState['kind'] }
+  /** The place's great machine: humans start it, the Unseen wrecks it. `machineWait`: it cannot be started yet. */
+  | { kind: 'machine'; label: string }
+  | { kind: 'wreck'; label: string }
+  | { kind: 'machineWait'; label: string; wrecked: boolean; seconds: number }
   /** The Unseen, empty-handed at a wall it could grab right now (Space). */
   | { kind: 'cling' }
   /** Purge: the Unseen over a downed soldier (hold E). */
@@ -285,14 +291,17 @@ export type InteractionPrompt =
 
 /**
  * One prompt at a time, in the server's E priority. Humans: drop > bind (unveiled / Binding Hour) >
- * revive > place flame > take flame > pick up lantern > grab. The Unseen: drop > feed > snuff > grab >
+ * revive > place flame > take flame > pick up lantern > start the machine > grab. The Unseen: drop > feed > snuff > wreck > grab >
  * cling (Space, `canCling`). Nobody gets a prompt for something the server would refuse.
  */
-export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'props' | 'wards'> & { mode?: Mode; settings?: Partial<RoomSnapshot['settings']> }, localId: string, serverNow = Date.now(), canCling = false): InteractionPrompt {
+export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'props' | 'wards' | 'machine'> & { mapId?: RoomSnapshot['mapId']; mode?: Mode; settings?: Partial<RoomSnapshot['settings']> }, localId: string, serverNow = Date.now(), canCling = false): InteractionPrompt {
   const carrying = snapshot.props.find((prop) => prop.carrierId === localId);
   if (!local.alive || isEcho(local)) return { kind: 'none' };
   if (local.cling || local.pounce || local.channel || knockedRemaining(local, serverNow) > 0) return { kind: 'none' };
   if (carrying) return { kind: 'drop', item: carrying.kind };
+  const switchAt = snapshot.machine && getMap(snapshot.mapId).machine?.position;
+  const machine = switchAt && dist2d(switchAt, local.position) <= MACHINE_RANGE ? snapshot.machine : undefined;
+  const start: InteractionPrompt | undefined = machine?.phase === 'ready' ? { kind: 'machine', label: machine.label } : undefined;
   if (local.role === 'human') {
     const binding = isBindingHour(snapshot, serverNow);
     const entity = snapshot.mode === 'purge' ? undefined : snapshot.players.find((p) => p.role === 'entity' && (binding || isUnveiled(p, serverNow)));
@@ -320,21 +329,23 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
       if (hasLantern(local)) {
         const dark = nearestWard(false);
         if (dark) return { kind: 'place', wardId: dark.id, label: dark.label };
-        return { kind: 'none' }; // Both hands are on the lantern: props cannot be grabbed.
+        return start ?? { kind: 'none' }; // Both hands are on the lantern: props cannot be grabbed.
       } else {
         const lit = nearestWard(true);
         const wait = lit ? Math.max(0, (lit.flameReadyAt ?? 0) - serverNow) : 0;
         if (lit && wait <= 0) return { kind: 'take', wardId: lit.id, label: lit.label };
         const lantern = nearestLantern(snapshot, local);
         if (lantern) return { kind: 'pickup', lanternId: lantern.id };
-        if (lit) return { kind: 'flameWait', wardId: lit.id, label: lit.label, seconds: Math.ceil(wait / 1000) };
         const dark = nearestWard(false);
         if (dark && longDarkRemaining(snapshot, serverNow) > 0) return { kind: 'ward', wardId: dark.id, label: dark.label };
+        if (start) return start;
+        if (lit) return { kind: 'flameWait', wardId: lit.id, label: lit.label, seconds: Math.ceil(wait / 1000) };
         if (dark) return { kind: 'needFlame', wardId: dark.id, label: dark.label };
       }
     } else {
       const ward = nearestWard(false);
       if (ward) return { kind: 'ward', wardId: ward.id, label: ward.label };
+      if (start) return start;
     }
   } else {
     if (isUnveiled(local, serverNow)) return { kind: 'none' };
@@ -358,6 +369,7 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
       if (d <= wardDistance) { wardDistance = d; ward = w; }
     }
     if (ward) return { kind: 'snuff', wardId: ward.id, label: ward.label };
+    if (machine && machine.phase !== 'wrecked') return { kind: 'wreck', label: machine.label };
   }
   let prop: PropState | undefined;
   let propDistance = GRAB_RANGE;
@@ -367,6 +379,7 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
     if (d < propDistance) { propDistance = d; prop = p; }
   }
   if (prop) return { kind: 'grab', propId: prop.id, item: prop.kind };
+  if (machine && local.role === 'human' && (machine.phase === 'resting' || machine.phase === 'wrecked')) return { kind: 'machineWait', label: machine.label, wrecked: machine.phase === 'wrecked', seconds: Math.max(0, Math.ceil((machine.until - serverNow) / 1000)) };
   if (canCling && local.role === 'entity') return { kind: 'cling' };
   return { kind: 'none' };
 }
@@ -537,7 +550,7 @@ export interface KeycapState { label: string; usable: boolean }
 
 const USE_VERBS: Record<InteractionPrompt['kind'], string> = {
   none: '', drop: 'Drop', bind: 'Bind', revive: 'Revive', ward: 'Light', snuff: 'Snuff', take: 'Take', place: 'Place', pickup: 'Pick up',
-  snuffLantern: 'Snuff', needFlame: '', flameWait: '', grab: 'Grab', cling: '', feed: 'Feed',
+  snuffLantern: 'Snuff', needFlame: '', flameWait: '', grab: 'Grab', cling: '', feed: 'Feed', machine: 'Start', wreck: 'Wreck', machineWait: '',
 };
 
 /**

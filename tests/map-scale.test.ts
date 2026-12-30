@@ -6,6 +6,7 @@ import { starfallGalleriaMap } from '../shared/maps/starfall-galleria';
 import { grandAspenMap } from '../shared/maps/grand-aspen';
 import { merriweatherPierMap } from '../shared/maps/merriweather-pier';
 import { isWallLike, layoutPoint, scaleMap } from '../shared/maps/scale';
+import { groundAt, STEP_UP } from '../shared/maps/mapRules';
 import { mirrorWallFace } from '../src/visual/wave3Math';
 import { AUTHORED_PROPS } from '../shared/maps/props';
 import type { GrayboxMap, MapCollision } from '../shared/maps/types';
@@ -36,6 +37,7 @@ function reachable(map: GrayboxMap, sx: number, sz: number) {
       const nc = c + dc, nr = r + dr; if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
       const j = nr * cols + nc; if (seen[j]) continue;
       if (!clear(map, b.minX + nc * STEP, b.minZ + nr * STEP)) continue;
+      if (groundAt(map, b.minX + nc * STEP, b.minZ + nr * STEP) - groundAt(map, b.minX + c * STEP, b.minZ + r * STEP) > (map.layoutScale ? STEP_UP : STEP_UP * S)) continue;
       seen[j] = 1; queue.push(j);
     }
   }

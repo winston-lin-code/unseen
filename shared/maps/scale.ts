@@ -112,6 +112,8 @@ export function scaleMap(map: GrayboxMap, s = LAYOUT_SCALE): GrayboxMap {
     collisions,
     spawns: map.spawns.map(sp => ({ ...sp, position: xz(sp.position) })),
     labels: map.labels,
+    ...(map.rises ? { rises: map.rises.map(r => ({ ...r, minX: r.minX * s, maxX: r.maxX * s, minZ: r.minZ * s, maxZ: r.maxZ * s })) } : {}),
+    ...(map.machine ? { machine: { ...map.machine, position: xz(map.machine.position), center: xz(map.machine.center) } } : {}),
     wards: map.wards.map(w => ({ ...w, position: xz(w.position) })),
     atmosphere: {
       ...map.atmosphere,

@@ -11,9 +11,11 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GrayboxMap, MapBox, MapFloor } from '../../shared/maps/types';
+import { groundAt } from '../../shared/maps/mapRules';
 import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
 import { addFacilityDecor, facilityDressingBoxes, facilityDressingLights } from './facilityDressing';
 import { dressPlace } from './placeDressing';
+import { dressWalls } from './wallDressing';
 import type { SurfaceKind, TextureLibrary } from './textures';
 
 interface SurfaceSpec { tile: number; roughness: number; metalness: number; bump: number }
@@ -162,6 +164,36 @@ function surfaceMaterial(kind: SurfaceKind, theme: MapTheme, textures: TextureLi
   });
 }
 
+const clampTo = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+
+/** Stairs, the bodies of platforms, and a pale lip along each edge so a drop can be read in the dark. */
+function riseBoxes(map: GrayboxMap): MapBox[] {
+  const out: MapBox[] = [];
+  const box = (id: string, minX: number, maxX: number, minZ: number, maxZ: number, low: number, top: number, color: number, material: MapBox['material']) =>
+    out.push({ id, kind: 'detail', color, material, position: { x: (minX + maxX) / 2, y: (low + top) / 2, z: (minZ + maxZ) / 2 }, size: { x: maxX - minX, y: top - low, z: maxZ - minZ } });
+  for (const r of map.rises ?? []) {
+    const earth = r.material === 'vegetation', side: MapBox['material'] = earth ? 'concrete' : r.material === 'carpet' || r.material === 'tile' ? 'wood' : r.material;
+    if (!r.ramp) {
+      box(r.id, r.minX, r.maxX, r.minZ, r.maxZ, 0, r.y, earth ? 0x3a4030 : r.color, side);
+      if (earth) continue;
+      const lip = new THREE.Color(r.color).lerp(new THREE.Color(0xe8dcc0), 0.4).getHex();
+      const w = 0.09, y0 = r.y - 0.05, y1 = r.y + 0.022;
+      box(`${r.id}-lip-n`, r.minX, r.maxX, r.minZ, r.minZ + w, y0, y1, lip, 'wood'); box(`${r.id}-lip-s`, r.minX, r.maxX, r.maxZ - w, r.maxZ, y0, y1, lip, 'wood');
+      box(`${r.id}-lip-w`, r.minX, r.minX + w, r.minZ, r.maxZ, y0, y1, lip, 'wood'); box(`${r.id}-lip-e`, r.maxX - w, r.maxX, r.minZ, r.maxZ, y0, y1, lip, 'wood');
+      continue;
+    }
+    const { up, low, smooth } = r.ramp, alongX = up === 'east' || up === 'west', rising = up === 'east' || up === 'south';
+    const from = alongX ? r.minX : r.minZ, length = alongX ? r.maxX - r.minX : r.maxZ - r.minZ, steps = smooth ? 12 : Math.max(2, Math.round((r.y - low) / 0.18));
+    for (let i = 0; i < steps; i++) {
+      const top = low + (r.y - low) * (i + (smooth ? 0 : 1)) / steps, k = rising ? i : steps - 1 - i;
+      if (top < 0.03) continue;
+      const a = from + length * k / steps, b = from + length * (k + 1) / steps;
+      box(`${r.id}-${i}`, alongX ? a : r.minX, alongX ? b : r.maxX, alongX ? r.minZ : a, alongX ? r.maxZ : b, 0, top - (smooth ? 0.02 : 0), earth ? 0x3a4030 : r.color, side);
+    }
+  }
+  return out;
+}
+
 export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPointLights: number): BuiltMap {
   const group = new THREE.Group();
   group.name = `map:${map.id}`;
@@ -170,7 +202,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   const ceiling = mood.indoor ? ceilingHeight(map) : undefined;
   const lids = mood.indoor ? ceilingPlanes(map) : [];
 
-  const boxes: MapBox[] = [...map.geometry, ...doorHeaders(map)];
+  const boxes: MapBox[] = [...map.geometry.filter((box) => !box.hidden), ...doorHeaders(map), ...riseBoxes(map)];
   let planned = planMapLights(map, theme, mood);
   if (theme === 'facility' && map.id === 'research-facility') {
     boxes.push(...facilityDressingBoxes(map, ceiling));
@@ -215,6 +247,15 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     const kind: SurfaceKind = map.floors.length ? floorSurface(floor) : theme === 'facility' ? 'tile' : 'concrete';
     bucket(`floor:${kind}`, kind, true).push(planeGeometry(floor.x, floorHeight(kind), floor.z, floor.width, floor.depth, SURFACES[kind].tile, floor.color, floor.id));
   }
+  for (const r of map.rises ?? []) {
+    const kind: SurfaceKind = r.material === 'vegetation' ? 'grass' : r.material;
+    if (r.ramp && !r.ramp.smooth) continue; // Stairs are boxes.
+    const plane = planeGeometry((r.minX + r.maxX) / 2, 0, (r.minZ + r.maxZ) / 2, r.maxX - r.minX, r.maxZ - r.minZ, SURFACES[kind].tile, r.color, r.id);
+    const at = plane.getAttribute('position') as THREE.BufferAttribute, one = { rises: [r] };
+    for (let i = 0; i < at.count; i++) at.setY(i, groundAt(one, clampTo(at.getX(i), r.minX, r.maxX), clampTo(at.getZ(i), r.minZ, r.maxZ)) + 0.012);
+    plane.computeVertexNormals();
+    bucket(`floor:${kind}`, kind, true).push(plane);
+  }
   const lidColor = theme === 'manor' ? 0x3b2e24 : 0x5d625f;
   lids.forEach((lid, index) => {
     bucket('ceiling', 'ceiling', true).push(planeGeometry(lid.x, lid.height, lid.z, lid.width, lid.depth, SURFACES.ceiling.tile, lidColor, `ceiling-${index}`, true));
@@ -252,6 +293,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
 
   // ---- Set dressing and the signs a real place would have (area labels are never drawn) ------
   dressPlace(group, map);
+  dressWalls(group, map);
 
   // ---- Lights --------------------------------------------------------------------------------
   const lights = buildLights(group, planned, textures, theme, maxPointLights);

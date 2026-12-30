@@ -1,4 +1,4 @@
-import { area, block, decor, floor, maze, sign, spawn, trim, wall, type Solid, type WallStyle } from './kit.js';
+import { area, block, decor, floor, maze, onto, rise, sign, spawn, stairs, trim, wall, type Solid, type WallStyle } from './kit.js';
 import type { GrayboxMap } from './types.js';
 
 /*
@@ -13,6 +13,9 @@ import type { GrayboxMap } from './types.js';
  *        | GHOST TRAIN        |  BIG TOP (ring, stands)|   DODGEMS pavilion          |
  *        | (looped tunnel)    |                       |   (cars, low barrier)        |
  *  z=21  +--------------------+-----------------------+------------------------------+
+ *
+ * The helter-skelter by the gate and the wheel at the far end stand over everything: whichever you can
+ * see tells you where you are. You can climb the bleachers, the wheel's deck and the carousel.
  */
 const PLANK: WallStyle = { color: 0x5d4f44, material: 'wood', height: 3.2 };
 const MIRROR: WallStyle = { color: 0x7f93a6, material: 'metal', height: 3.8, thickness: 0.3, kind: 'building' };
@@ -43,13 +46,16 @@ const solids: Solid[] = [
 
   // --- Ferris wheel: two legs, a loading deck and a zigzag queue.
   block('wheel-leg-a', 'landmark', 18, -14.4, 1.1, 1.1, 3, 0x7c8488, 'metal'), block('wheel-leg-b', 'landmark', 25.2, -14.4, 1.1, 1.1, 3, 0x7c8488, 'metal'),
-  block('wheel-deck', 'cover', 21.6, -14.4, 3, 2.6, 0.7, 0x6c5540, 'wood'), block('wheel-hut', 'building', 26.8, -8.8, 2, 2, 2.6, 0x3f7c8a, 'wood'),
+  block('fair-truck-a', 'landmark', 14.8, -17.8, 4.6, 2.3, 2.9, 0x3a5c86, 'metal'), block('fair-truck-b', 'landmark', 27, -13.2, 2.3, 4.6, 2.9, 0x9a3c50, 'metal'), block('wheel-generator', 'cover', 17.4, -5.6, 2.6, 1.5, 1.9, 0x4c5a4c, 'metal'), block('wheel-hut', 'building', 26.8, -8.8, 2, 2, 2.6, 0x3f7c8a, 'wood'),
   ...wall('queue-a', 'x', -10.2, 16.6, 23.6, [], QUEUE), ...wall('queue-b', 'x', -7.6, 18.8, 25, [], QUEUE),
 
   // --- The carousel, ticket booths and the show wagons.
-  block('carousel', 'landmark', -0.6, 0.2, 4.8, 4.8, 0.6, 0xa83c48, 'wood'),
-  block('ticket-booth-a', 'building', -24.6, -1.8, 1.7, 1.7, 2.7, 0xb8862c, 'wood'), block('ticket-booth-b', 'building', -24.6, 3, 1.7, 1.7, 2.7, 0xb8862c, 'wood'),
-  block('fortune-booth', 'landmark', -10.6, 2.8, 1.5, 1.5, 2.4, 0x5a3076, 'wood'), block('photo-board', 'cover', -14.6, -1.6, 0.4, 2.4, 2.2, 0x3f7c8a, 'wood'),
+  ...onto(0.45, block('carousel-core', 'landmark', -0.6, 0.2, 1.7, 1.7, 3.2, 0xa83c48, 'wood')),
+  block('helter-skelter', 'landmark', -17, 1.6, 4.2, 4.2, 3.4, 0xb84a40, 'wood'),
+  // Bathing huts along the boards: colour, cover and a reason not to stand in the open.
+  ...([[-12.6, 5, 0x3f7c8a], [-7.4, 5.3, 0xb8862c], [9.6, 4.9, 0xc4679a], [17.6, 5, 0x4c7a46], [23.4, 5.3, 0x7a5aa8], [8.6, -4.3, 0x3f7c8a], [2.6, -4.6, 0xb8862c]] as const).map(([x, z, c], i) => block(`beach-hut-${i}`, 'landmark', x, z, 1.9, 1.7, 2.4, c, 'wood')),
+  block('ticket-booth-a', 'landmark', -24.6, -1.8, 1.7, 1.7, 2.7, 0xb8862c, 'wood'), block('ticket-booth-b', 'landmark', -24.6, 3, 1.7, 1.7, 2.7, 0xb8862c, 'wood'),
+  block('fortune-booth', 'landmark', -10.6, 2.8, 1.5, 1.5, 2.4, 0x5a3076, 'wood'), block('photo-board', 'cover', -12.6, -2.6, 0.4, 2.4, 2.2, 0x3f7c8a, 'wood'),
   block('wagon-a', 'building', 13.6, 0.2, 2.4, 4.6, 2.9, 0x9a3c50, 'wood'), block('wagon-b', 'building', 21, -0.6, 4.6, 2.4, 2.9, 0x3a5c86, 'wood'), block('wagon-c', 'building', 26.2, 2.8, 2.4, 4.4, 2.9, 0x55764a, 'wood'),
   block('popcorn-cart', 'cover', 6.6, 3.2, 1.2, 1.8, 1.6, 0xb03a34, 'wood'),
 
@@ -62,8 +68,7 @@ const solids: Solid[] = [
   // --- Big top: canvas walls, a ring kerb you can see over, and banks of seating.
   ...wall('top-north', 'x', 6.4, -9.175, 11.175, [[-1.2, 2.2]], CANVAS), ...wall('top-west', 'z', -9, 6.575, 20.825, [[12.4, 15.2]], CANVAS),
   ...wall('top-east', 'z', 11, 6.575, 20.825, [[9.4, 12.2], [17.2, 19.8]], CANVAS),
-  block('stand-north-west', 'cover', -5.4, 8.6, 4.6, 1.8, 1.3, 0x3a5c86, 'wood'), block('stand-north-east', 'cover', 6.6, 8.6, 4.6, 1.8, 1.3, 0x3a5c86, 'wood'),
-  block('stand-south', 'cover', 0.6, 19.6, 4.8, 1.6, 1.3, 0x3a5c86, 'wood'), block('ring-pedestal', 'landmark', 1, 13.8, 1.8, 1.8, 0.8, 0xc09a34, 'wood'),
+  block('ring-pedestal', 'landmark', 1, 13.8, 1.8, 1.8, 0.8, 0xc09a34, 'wood'),
   block('ring-cannon', 'cover', -4.8, 16.6, 1.5, 2.8, 1.3, 0x8f2f2a, 'metal'),
 
   // --- Dodgems.
@@ -94,9 +99,15 @@ export const merriweatherPierMap: GrayboxMap = {
     trim('gate-arch', -28.6, 3.6, 0.6, 0.3, 0.7, 6, 0xb03a34, 'wood'),
   ],
   collisions: solids.map(s => s.collision),
+  rises: [
+    stairs('stand-north-west', -8.4, -2.6, 6.9, 9.7, 'north', 1.6, 0x3a5c86, 'wood'), stairs('stand-north-east', 3.6, 8.9, 6.9, 9.7, 'north', 1.6, 0x3a5c86, 'wood'), stairs('stand-south', -2.2, 4.6, 18, 20.7, 'south', 1.6, 0x3a5c86, 'wood'),
+    rise('wheel-deck', 19.3, 23.9, -16, -12.8, 1, 0x6c5540, 'wood'), stairs('wheel-steps', 20.6, 22.6, -12.8, -11.6, 'north', 1, 0x5a4632, 'wood'), stairs('wheel-steps-back', 20.6, 22.6, -17.2, -16, 'south', 1, 0x5a4632, 'wood'),
+    rise('carousel-deck', -2.8, 1.6, -2, 2.4, 0.45, 0xa83c48, 'wood'),
+  ],
+  machine: { id: 'carousel', label: 'carousel', position: { x: 2.4, y: 0, z: 2.6 }, center: { x: -0.6, y: 3.4, z: 0.2 }, radius: 18, color: 0xffc46a },
   spawns: [
     spawn('ghost-back', 'entity', -27.2, 19.4), spawn('wheel-corner', 'entity', 27.4, -19.4), spawn('mirror-corner', 'entity', -27.1, -19),
-    spawn('gate', 'human', -27, 0.6), spawn('tickets', 'human', -20.6, 1), spawn('fortune', 'human', -8, 0), spawn('carousel-south', 'human', -1, 4.6), spawn('carousel-east', 'human', 4.4, -1.6),
+    spawn('gate', 'human', -27, 0.6), spawn('tickets', 'human', -20.6, 1), spawn('fortune', 'human', -8, 0), spawn('carousel-south', 'human', -1, 4.4), spawn('carousel-east', 'human', 4.4, -1.6),
     spawn('midway-west', 'human', -8.6, -13.8), spawn('midway-east', 'human', 3.4, -13.8), spawn('ring', 'human', 1.4, 11), spawn('ring-west', 'human', -6.6, 13.2), spawn('wagons', 'human', 17.2, 1.6), spawn('wheel-queue', 'human', 14.6, -8.8),
     spawn('dodgem-floor', 'either', 20.6, 14), spawn('dodgem-back', 'either', 21, 20), spawn('stage-door', 'either', 12.8, 14.6), spawn('ghost-door', 'either', -11.2, 10.4), spawn('north-alley', 'either', 0, -19.7),
   ],
@@ -120,7 +131,9 @@ export const merriweatherPierMap: GrayboxMap = {
       [11.2, 8, Math.PI / 2, 4.4], [11.2, 14.7, Math.PI / 2, 7.9], [10.8, 8, -Math.PI / 2, 4.4], [10.8, 14.7, -Math.PI / 2, 7.9], [1, 20.8, Math.PI, 31]] as const).map(([x, z, turn, w]) => decor('stripes', x, z, { turn, onWall: true, size: [w, 4.3, 0], color: 0xa83430 })),
     decor('stripes', -20.6, 6.2, { turn: Math.PI, onWall: true, size: [10.2, 3, 0], color: 0x3c7a4c }),
     ...([[-22.6, 10, Math.PI], [-18.6, 17.6, 0], [-28.8, 15.6, Math.PI / 2], [-13.2, 17.6, -Math.PI / 2], [-28.8, -3.4, Math.PI / 2], [-28.8, 4.4, Math.PI / 2], [28.8, -2, -Math.PI / 2], [28.8, 8, -Math.PI / 2]] as const).map(([x, z, turn]) => decor('poster', x, z, { turn, onWall: true })),
-    decor('clownMouth', -20, -5.18, { onWall: true }), decor('carousel', -0.6, 0.2, { y: 0.6 }), decor('ferrisWheel', 21.6, -14.4), decor('fortuneTeller', -10.6, 2.8), decor('tentRoof', 1, 13.6, { y: 4.4 }),
+    decor('clownMouth', -20, -5.18, { onWall: true }), decor('carousel', -0.6, 0.2), decor('helterSkelter', -17, 1.6),
+    ...([[-12.6, 5, 0x3f7c8a], [-7.4, 5.3, 0xb8862c], [9.6, 4.9, 0xc4679a], [17.6, 5, 0x4c7a46], [23.4, 5.3, 0x7a5aa8], [8.6, -4.3, 0x3f7c8a], [2.6, -4.6, 0xb8862c]] as const).map(([x, z, color]) => decor('beachHut', x, z, { color, turn: z > 0 ? Math.PI : 0 })),
+    decor('ferrisWheel', 21.6, -14.4), decor('fortuneTeller', -10.6, 2.8), decor('tentRoof', 1, 13.6, { y: 4.4 }),
     ...STALLS.map(([, x, z, color]) => decor('awning', x, z + 1.2, { y: 2.55, color })), ...STALLS.map(([, x, z]) => decor('prizes', x, z + 1.24, { y: 1 })),
     ...([[17.4, 10], [21.4, 11.8], [25, 9.8], [18.4, 15], [23.4, 16], [25.2, 13.4]] as const).map(([x, z], i) => decor('bumperCar', x, z, { turn: i * 1.3 })),
     decor('animatronic', -2.2, 8.4, { turn: 0.3, color: 0x7a4a2a }), decor('animatronic', -21, 11.2, { turn: Math.PI, color: 0x5a4a86 }), decor('animatronic', -27.6, 8.2, { turn: 0.8, color: 0x8a7a34 }),
@@ -128,9 +141,9 @@ export const merriweatherPierMap: GrayboxMap = {
     ...([[-27, -4.4, -14, 5.4], [-14, 5.4, -3, -4.6], [-3, -4.6, 8, 5.2], [8, 5.2, 18, -4.2], [18, -4.2, 28, 5], [-9.8, -13.8, 0.4, -13.8], [0.4, -13.8, 10.4, -13.8]] as const).map(([x, z, tx, tz]) => decor('lights', x, z, { y: 4.6, to: { x: tx, z: tz } })),
   ],
   wards: [
-    { id: 'ward-mirrors', label: 'House of Mirrors', position: { x: -18.6, y: 0, z: -13.1 } }, { id: 'ward-ghost-train', label: 'Ghost Train', position: { x: -21, y: 0, z: 15.6 } },
-    { id: 'ward-big-top', label: 'Big Top', position: { x: 4.4, y: 0, z: 15 } }, { id: 'ward-wheel', label: 'Ferris Wheel', position: { x: 21.6, y: 0, z: -18 } },
-    { id: 'ward-dodgems', label: 'Dodgems', position: { x: 23, y: 0, z: 13.8 } }, { id: 'ward-midway', label: 'Midway', position: { x: 0.4, y: 0, z: -7 } },
+    { id: 'ward-mirrors', label: 'House of Mirrors', position: { x: -14.9, y: 0, z: -10.5 } }, { id: 'ward-ghost-train', label: 'Ghost Train', position: { x: -16.8, y: 0, z: 12.5 } },
+    { id: 'ward-big-top', label: 'Big Top', position: { x: 3.5, y: 0, z: 12 } }, { id: 'ward-wheel', label: 'Ferris Wheel', position: { x: 19.4, y: 0, z: -14.7 } },
+    { id: 'ward-dodgems', label: 'Dodgems', position: { x: 19.6, y: 0, z: 12 } }, { id: 'ward-midway', label: 'Midway', position: { x: 0.3, y: 0, z: -5.6 } },
   ],
   mirrors: [
     { id: 'mirror-west', position: { x: -28.795, y: 1.6, z: -16.1 }, facing: 'east', width: 1.8, height: 2.3 },

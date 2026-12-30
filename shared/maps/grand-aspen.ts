@@ -1,4 +1,4 @@
-import { area, block, decor, floor, maze, sign, spawn, trim, wall, type Solid, type WallStyle } from './kit.js';
+import { area, block, decor, floor, maze, onto, rise, sign, spawn, stairs, trim, wall, type Solid, type WallStyle } from './kit.js';
 import type { GrayboxMap, MapDecor, MapSign } from './types.js';
 
 /*
@@ -15,13 +15,16 @@ import type { GrayboxMap, MapDecor, MapSign } from './types.js';
  *
  * The guest wing is two long carpeted corridors joined at both ends and in the middle; some rooms have
  * adjoining doors, so a corridor is never the only way. Three doors lead out to the maze.
+ *
+ * The bandstand at the heart of the maze is the one place that sees over the hedges: hard to reach,
+ * worth holding, and a flame lit there shows from the whole garden.
  */
 const H = 4.4;
 const PAPER: WallStyle = { color: 0x8a6a3e, material: 'plaster', height: H };
 const HALL: WallStyle = { color: 0x7a4a34, material: 'wood', height: H };
 const TILED: WallStyle = { color: 0x8c9690, material: 'tile', height: H };
 const LOG: WallStyle = { color: 0x5a4434, material: 'wood', height: H, thickness: 0.4 };
-const HEDGE: WallStyle = { color: 0x35503a, material: 'vegetation', height: 3.1, thickness: 0.9, kind: 'cover' };
+const HEDGE: WallStyle = { color: 0x35503a, material: 'vegetation', height: 2.9, thickness: 0.9, kind: 'cover' };
 
 /** Guest room doors: [corridor x, side the door faces, z of the doorway start, room number]. */
 const DOOR = 2.5;
@@ -61,7 +64,9 @@ const solids: Solid[] = [
     id: 'hedge', minX: 13.6, minZ: -17.4, cols: 4, rows: 9, cellX: 3.86, cellZ: 3.866, seed: 217, style: HEDGE,
     clear: [[1, 4], [2, 4], [1, 5], [2, 5]], gates: [['west', 1], ['west', 4], ['west', 7], ['north', 2], ['south', 1], ['south', 3]],
   }).filter(s => !s.box.id.startsWith('hedge-z4')),
-  block('maze-fountain', 'landmark', 21.3, 1.95, 2.6, 2.6, 0.7, 0x8d979c, 'concrete'),
+  block('maze-statue', 'landmark', 21.3, 5, 1.2, 1.2, 0.7, 0x8d979c, 'concrete'),
+  // Fire doors propped half open: the corridors keep their length but lose the end-to-end shot.
+  ...wall('fire-door-a', 'x', -13.6, -23.2, -21.9, [], HALL), ...wall('fire-door-b', 'x', 5.6, -21.6, -20.2, [], HALL), ...wall('fire-door-c', 'x', -4.4, -11.2, -9.9, [], HALL), ...wall('fire-door-d', 'x', 9.6, -9.6, -8.2, [], HALL),
 
   // --- Guest rooms: a bed in each; one bathroom.
   ...([[-27.4, -16.6], [-27.4, 0.6], [-27.4, 9.6], [-27.4, 18.4]] as const).map(([x, z], i) => block(`bed-west-${i}`, 'cover', x, z, 2.2, 1.7, 0.6, 0x7a5a48, 'wood')),
@@ -74,11 +79,12 @@ const solids: Solid[] = [
   block('kitchen-range', 'cover', -3.6, -16.4, 4.4, 1.6, 1, 0x8b9294, 'metal'), block('kitchen-block', 'cover', -2, -12.6, 3.2, 1.4, 0.95, 0xa89878, 'wood'),
   block('cold-shelf-a', 'cover', 5.6, -13.4, 0.8, 3.4, 2.2, 0x8a9498, 'metal'), block('cold-shelf-b', 'cover', 8, -18.2, 2.4, 0.8, 2.2, 0x8a9498, 'metal'),
   // --- Great lounge.
-  block('fireplace', 'landmark', -2.6, 5.6, 4.2, 1.6, 3.4, 0x6d675e, 'brick'), block('writing-desk', 'cover', 4.6, -2.6, 2.6, 1.3, 0.85, 0x4e3324, 'wood'),
+  block('fireplace', 'landmark', -2.6, 5.6, 4.2, 1.6, 3.4, 0x6d675e, 'brick'), ...onto(1, block('writing-desk', 'cover', 8.6, -7.4, 1.4, 2.4, 0.85, 0x4e3324, 'wood')),
+  block('lounge-clock', 'landmark', 3.8, -1.6, 1.2, 1.2, 3, 0x3e2618, 'wood'),
   block('lounge-sofa-a', 'cover', -3, 1.2, 3, 1.1, 0.95, 0x7c3a2c, 'wood'), block('lounge-sofa-b', 'cover', 0.4, -6.8, 1.1, 3, 0.95, 0x7c3a2c, 'wood'),
   block('reception-desk', 'cover', -5.2, -6.6, 1.2, 3.4, 1.15, 0x4e3324, 'wood'), block('totem-column', 'cover', 5.6, 3.6, 1.2, 1.2, H, 0x5f3b2a, 'wood'),
   // --- Amber ballroom.
-  block('amber-bar', 'cover', 6.4, 11.4, 1.2, 4.6, 1.15, 0x5a3018, 'wood'), block('band-stage', 'landmark', -2.4, 19.4, 5, 2.4, 0.5, 0x5e4028, 'wood'),
+  block('amber-bar', 'cover', 6.4, 11.4, 1.2, 4.6, 1.15, 0x5a3018, 'wood'), ...onto(0.8, block('band-piano', 'landmark', -4.2, 19.8, 2.2, 1.3, 1.1, 0x1d1714, 'wood')),
   ...([[-4.6, 9.8], [0.6, 10.4], [-1.6, 14.4], [3.6, 16.6]] as const).map(([x, z], i) => block(`ball-table-${i}`, 'cover', x, z, 1.5, 1.5, 0.8, 0xb9a88a, 'wood')),
 ];
 
@@ -112,6 +118,12 @@ export const grandAspenMap: GrayboxMap = {
     trim('lounge-rug', 0.6, 0.05, -1.6, 5.6, 0.04, 3.6, 0x7a2a22, 'carpet'), trim('bar-shelf', 9.5, 1.9, 11.4, 0.4, 2, 4.4, 0x4a2a18, 'wood'),
   ],
   collisions: solids.map(s => s.collision),
+  rises: [
+    rise('maze-bandstand', 19.3, 23.3, 0, 3.9, 1.9, 0x8a7a68, 'wood'), stairs('bandstand-steps-west', 17.8, 19.3, 1.2, 2.8, 'east', 1.9, 0x7a6a58, 'wood'), stairs('bandstand-steps-east', 23.3, 24.8, 1.2, 2.8, 'west', 1.9, 0x7a6a58, 'wood'),
+    rise('window-gallery', 7.4, 9.8, -9.7, -2.6, 1, 0x7a2a22, 'carpet'), stairs('gallery-steps-west', 6, 7.4, -6.4, -4.2, 'east', 1, 0x5a3a26, 'wood'), stairs('gallery-steps-south', 7.4, 9.8, -2.6, -1.4, 'north', 1, 0x5a3a26, 'wood'),
+    rise('band-stage', -5.4, 0.6, 17.7, 20.8, 0.8, 0x6e4a2c, 'wood'), stairs('stage-steps', 0.6, 1.8, 18.7, 20.6, 'west', 0.8, 0x5e4028, 'wood'), stairs('stage-front', -3.6, -1.2, 16.6, 17.7, 'south', 0.8, 0x5e4028, 'wood'),
+  ],
+  machine: { id: 'ballroom-lights', label: 'ballroom lights', position: { x: -0.2, y: 0, z: 18.3 }, center: { x: 0.6, y: 4, z: 13.2 }, radius: 17, color: 0xffb24a },
   spawns: [
     spawn('maze-east', 'entity', 27.2, 0), spawn('cold-store', 'entity', 8.2, -11.8), spawn('maze-north', 'entity', 12, -19.2),
     spawn('corridor-one', 'human', -21.7, -7.4), spawn('corridor-two', 'human', -9.7, 3), spawn('cross-hall', 'human', -15.6, 0), spawn('kitchen', 'human', -6.4, -18.6),
@@ -137,17 +149,18 @@ export const grandAspenMap: GrayboxMap = {
     ...doors,
     ...([[-27.4, -16.6], [-27.4, 0.6], [-27.4, 9.6], [-27.4, 18.4]] as const).map(([x, z]) => decor('bed', x, z, { turn: Math.PI / 2 })),
     ...([[-17, -12], [-14.2, -16], [-17.2, -3.6], [-13.2, -3.4], [-17, 8], [-14.2, 7.8], [-17.9, 11.4], [-13.2, 16.1]] as const).map(([x, z]) => decor('bed', x, z)),
-    decor('bathtub', -27.4, -6.2), decor('tricycle', -21.4, -2.2, { turn: 0.5 }), decor('fireplace', -2.6, 5.6, { turn: Math.PI }), decor('typewriter', 4.6, -2.6, { y: 0.85 }),
-    decor('bottles', 9.45, 11.4, { y: 1, turn: -Math.PI / 2 }), decor('bottles', 6.4, 11.4, { y: 1.15, turn: Math.PI / 2, scale: 0.7 }), decor('statue', 21.3, 1.95, { y: 0.7 }),
-    decor('mannequin', -3.6, 19.4, { y: 0.5, turn: Math.PI }), decor('mannequin', -1.4, 19.4, { y: 0.5, turn: Math.PI }),
+    decor('bathtub', -27.4, -6.2), decor('tricycle', -21.4, -2.2, { turn: 0.5 }), decor('fireplace', -2.6, 5.6, { turn: Math.PI }), decor('typewriter', 8.6, -7.4, { y: 0.85, turn: 1.57 }),
+    decor('bottles', 9.45, 11.4, { y: 1, turn: -Math.PI / 2 }), decor('bottles', 6.4, 11.4, { y: 1.15, turn: Math.PI / 2, scale: 0.7 }), decor('statue', 21.3, 5, { y: 0.7, scale: 0.8 }), decor('gazebo', 21.3, 1.95),
+    decor('mannequin', -2.4, 19.6, { turn: Math.PI }), decor('mannequin', -0.9, 19.9, { turn: Math.PI }), decor('mannequin', -5, 18.4, { turn: 2.6 }), decor('mannequin', 1.4, 12.2, { turn: 0.6 }), decor('mannequin', 2, 12.5, { turn: 3.6 }),
+    decor('grandfatherClock', 3.8, -1.6),
     ...[-16.4, -11.8, -3.4, 1.8, 6, 11, 18.9].flatMap(z => [decor('wallLamp', -23.2, z, { y: 2.4, turn: Math.PI / 2, onWall: true }), decor('wallLamp', -8.2, z + 0.2, { y: 2.4, turn: -Math.PI / 2, onWall: true })]),
   ],
   wards: [
-    { id: 'ward-room-203', label: 'Room 203', position: { x: -25, y: 0, z: -7.4 } },
-    { id: 'ward-room-207', label: 'Room 207', position: { x: -25, y: 0, z: 10.8 } },
+    { id: 'ward-cross-hall', label: 'Cross Hall', position: { x: -15.6, y: 0, z: 0 } },
+    { id: 'ward-south-corridor', label: 'South Corridor', position: { x: -9.6, y: 0, z: 10.8 } },
     { id: 'ward-kitchen', label: 'Kitchen', position: { x: 1.2, y: 0, z: -14.6 } },
     { id: 'ward-amber-room', label: 'Amber Room', position: { x: 1, y: 0, z: 17.6 } },
-    { id: 'ward-maze-heart', label: 'Maze Heart', position: { x: 23.6, y: 0, z: 3.9 } },
+    { id: 'ward-maze-heart', label: 'Maze Heart', position: { x: 21.3, y: 0, z: 1.95 } },
   ],
   mirrors: [
     { id: 'mirror-bath', position: { x: -26, y: 1.7, z: -4.805 }, facing: 'south', width: 1.4, height: 2 },
@@ -165,7 +178,7 @@ export const grandAspenMap: GrayboxMap = {
       { id: 'corridor-one-south', kind: 'light', position: { x: -21.7, y: 4.1, z: 9.6 }, color: 0xffb765, intensity: 0.45, radius: 10, description: 'Corridor lamps.' },
       { id: 'corridor-two-lamp', kind: 'light', position: { x: -9.7, y: 4.1, z: -6 }, color: 0xffb765, intensity: 0.5, radius: 10, description: 'Corridor lamps.' },
       { id: 'kitchen-tubes', kind: 'light', position: { x: -2, y: 4, z: -15 }, color: 0xcfe6d8, intensity: 0.5, radius: 10, description: 'A cold tube over the range.' },
-      { id: 'maze-lantern', kind: 'light', position: { x: 21.3, y: 2.6, z: 1.95 }, color: 0x9fc4ff, intensity: 0.55, radius: 12, description: 'Moonlight caught on the frozen fountain.' },
+      { id: 'maze-lantern', kind: 'light', position: { x: 21.3, y: 4.6, z: 1.95 }, color: 0x9fc4ff, intensity: 0.7, radius: 14, description: 'Cold bulbs under the bandstand roof.' },
       { id: 'hotel-ambience', kind: 'ambient', position: { x: 0, y: 2, z: 0 }, color: 0x9b8c76, intensity: 0.22, radius: 30, description: 'Pipes, wind and a far door.' },
     ],
   },

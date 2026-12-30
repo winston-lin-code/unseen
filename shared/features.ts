@@ -1,8 +1,8 @@
 // Pure, server-authoritative rules for wards, revives, equipment and entity abilities.
 // The server composes these; tests exercise them directly without sockets.
-import type { AbilityName, BlackoutState, Mode, MotionBearing, RoundWinner, Vec3, WardState } from './protocol.js';
+import type { AbilityName, BlackoutState, MachineState, Mode, MotionBearing, RoundWinner, Vec3, WardState } from './protocol.js';
 import type { GrayboxMap, MapCollision } from './maps/types.js';
-import { pointBlocked, pointInBounds } from './maps/mapRules.js';
+import { groundAt, pointBlocked, pointInBounds } from './maps/mapRules.js';
 
 // Wards and containment
 export const WARD_RANGE = 2.2;
@@ -309,6 +309,32 @@ export function flareVeil(state: VeilState, now: number, pack = 1): boolean {
   return state.veil <= 0;
 }
 
+// ---- The great machine of each place ----
+export const MACHINE_RANGE = 2.2;
+export const MACHINE_START_MS = 2500;
+export const MACHINE_RUN_MS = 25_000;
+export const MACHINE_REST_MS = 55_000;
+export const MACHINE_WRECK_MS = 3000;
+export const MACHINE_WRECKED_MS = 70_000;
+/** Veil burned per second by its light (a ward burns 0.08). */
+export const MACHINE_BURN_PER_SECOND = 0.1;
+
+/** What a phase turns into when its time is up. */
+export function stepMachine(machine: MachineState, now: number): MachineState {
+  if (machine.phase === 'ready' || now < machine.until) return machine;
+  return machine.phase === 'running' ? { ...machine, phase: 'resting', until: now + MACHINE_REST_MS } : { ...machine, phase: 'ready', until: 0 };
+}
+
+/** Inside the running machine's light: in reach, not blacked out, and no wall in between. */
+export function inMachineLight(map: Pick<GrayboxMap, 'collisions' | 'machine'> & Partial<Pick<GrayboxMap, 'geometry'>>, machine: MachineState | undefined, position: Flat, blackouts: readonly BlackoutState[], now: number): boolean {
+  if (machine?.phase !== 'running' || !map.machine) return false;
+  const { center, radius } = map.machine;
+  if (horizontalDistance(center, position) > radius || insideBlackout(position, blackouts, now)) return false;
+  // It hangs above furniture, so only walls and buildings throw a shadow. The thing itself does not.
+  return !(map.geometry ?? []).some(b => b.collisionId && (b.kind === 'wall' || b.kind === 'building') && b.size.y > 2
+    && segmentHitsBox(center, position, { minX: b.position.x - b.size.x / 2, maxX: b.position.x + b.size.x / 2, minZ: b.position.z - b.size.z / 2, maxZ: b.position.z + b.size.z / 2 }));
+}
+
 /** Walk up to DECOY_RANGE ahead in small steps and stop at the last walkable point. */
 export function decoyPosition(map: GrayboxMap, origin: Vec3, yaw: number, range = DECOY_RANGE): Vec3 {
   return walkableAlong(map, origin, yawForward(yaw), range);
@@ -318,11 +344,11 @@ export function decoyPosition(map: GrayboxMap, origin: Vec3, yaw: number, range 
 export function walkableAlong(map: GrayboxMap, origin: Vec3, direction: Flat, range: number): Vec3 {
   const len = Math.hypot(direction.x, direction.z);
   const f = len > 1e-9 ? { x: direction.x / len, z: direction.z / len } : { x: 0, z: 0 };
-  let best = { x: origin.x, y: 0, z: origin.z };
+  let best = { x: origin.x, y: groundAt(map, origin.x, origin.z), z: origin.z };
   for (let d = 0.5; d <= range + 1e-9; d += 0.5) {
     const x = origin.x + f.x * d, z = origin.z + f.z * d;
     if (!pointInBounds(map, x, z) || pointBlocked(map, x, z)) break;
-    best = { x, y: 0, z };
+    best = { x, y: groundAt(map, x, z), z };
   }
   return best;
 }

@@ -67,7 +67,7 @@ export interface PlayerState {
   knockedUntil?: number;
 }
 export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping'|'cling'|'pounce'|'tool'|'reload'|'swap';
-export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'|'feed'; targetId: string; startedAt: number; endsAt: number }
+export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'|'feed'|'machine'|'wreck'; targetId: string; startedAt: number; endsAt: number }
 /** `region` is the radius (m) of the ward's light region: lit regions recharge flashlights and weaken veil regen. */
 export interface WardState {
   id: string; label: string; position: Vec3; lit: boolean;
@@ -79,6 +79,8 @@ export interface WardState {
 }
 /** A lantern dropped on the floor. It gutters out at `gutterAt` unless a human picks it up. */
 export interface DroppedLanternState { id: string; position: Vec3; gutterAt: number }
+/** The map's one great machine (carousel, chandelier...). Running, its light exposes and burns the Unseen; `until` ends the phase. */
+export interface MachineState { id: string; label: string; phase: 'ready'|'running'|'resting'|'wrecked'; until: number }
 export interface BlackoutState { id: string; position: Vec3; radius: number; until: number }
 export type RoundWinner = 'humans'|'entity'|'none';
 export type MotionBearing = 'ahead'|'left'|'right'|'behind';
@@ -112,6 +114,7 @@ export interface RoomSnapshot {
   voice?: VoiceSnapshotFields;
   /** Ward anchors humans can light (Hunt). Each lit ward counts as one containment point. */
   wards?: WardState[];
+  machine?: MachineState;
   /** Active entity blackouts: map lights and flashlights fail inside the radius. */
   blackouts?: BlackoutState[];
   /** HUD only: number of lit wards (containment) out of the map's ward count (containmentGoal). Not a win condition. */
@@ -166,7 +169,7 @@ export type ServerMessage =
   | { type: 'welcome'; id: string }
   | { type: 'snapshot'; snapshot: RoomSnapshot }
   | { type: 'chat'; id: string; name: string; text: string }
-  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
+  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
       /** 'shot': shooter, muzzle and impact points, whether the Unseen was hit (and damage). */
       shot?: { by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number };
       /** 'scan' (scanner tool): private to the scanner's owner. */

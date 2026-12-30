@@ -16,15 +16,17 @@ import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
 import { clingReady, entityStateText, isFeedWorthy, photoCaption, resolveKeycaps, secondsText, type InteractionPrompt } from './ui/hudState';
 import { PING_COOLDOWN_MS, MAX_FLARES } from '../shared/features';
 import { showReel } from './reel';
+import { createMinimap, MINIMAP_SIZES, MINIMAP_TURNS, nextMinimapSize, type MinimapFrame } from './minimap';
+import { icon, keycapIcon } from './ui/icons';
 import { INTERPOLATION_TUNING } from './feel/interpolation';
 import { buildWebSocketUrl } from '../shared/network';
 import { getMap } from '../shared/maps/registry';
 import { escapeHtml, getDownMessage, getObjectiveShortText, getObjectiveText, renderContainmentMarkup, renderLightMarkup, renderHudMarkup, renderInteractionPrompt, renderIntroMarkup, renderRoomLobbyMarkup, renderStatusMarkup, renderWardListMarkup } from './ui/markup';
-import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, isTypingTarget, loadDisplayName, loadNumber, noteRoundStarted, pulseClass, saveDisplayName, saveNumber, setControlsCollapsed } from './ui/dom';
+import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, isTypingTarget, loadChoice, loadDisplayName, loadNumber, noteRoundStarted, pulseClass, saveChoice, saveDisplayName, saveNumber, setControlsCollapsed } from './ui/dom';
 import { hasLantern, bearingArrow, directionToPoint, isEcho, resolveLightView, resolvePhaseBanner, activeWardChannels, batteryLevel, channelLabel, channelProgress, cooldownFraction, type CooldownTrack, findReviver, formatCooldown, hungerState, isRevivable, MIN_VISIBLE_COOLDOWN_MS, resolveContainment, resolveInteractionPrompt, resolveMotionToast, resolveVeilView, trackCooldown, wardDisplayState, type MotionToast } from './ui/hudState';
 
 const app=document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"></div>`;
+app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"><label for="mapTurn">Map</label><select id="mapTurn"><option value="player">Turns with you</option><option value="north">North up</option></select></div>`;
 
 const gameEl=document.querySelector<HTMLDivElement>('#game')!;
 const lobbyEl=document.querySelector<HTMLDivElement>('#lobby')!;
@@ -54,7 +56,11 @@ function clearFear(){ownFear=0;prey=[];feel.setFear(0,[]);}
 if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,get feel(){return feel;},get snapshot(){return snapshot;}};
 const wave3=createWave3Hud(hudEl);
 let reelView:{destroy():void}|undefined;
-const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion:matchMedia('(prefers-reduced-motion: reduce)').matches});
+const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
+const minimap=createMinimap({size:loadChoice('map',MINIMAP_SIZES,'small'),turn:loadChoice('map-turn',MINIMAP_TURNS,'player'),reducedMotion});
+/** Reused every frame. */
+let mapFrame:MinimapFrame|undefined;
+const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion});
 const LOCAL_FEEL_ABILITIES=new Set<string>(LOCAL_ABILITIES);
 function useAbility(ability:AbilityName){send({type:'ability',ability});if(LOCAL_FEEL_ABILITIES.has(ability))feel.onLocalAbility(ability as LocalAbility);}
 
@@ -151,7 +157,7 @@ function connect(name:string,action:'create'|'join',code='') {
   });
   socket.addEventListener('close',()=>{
     if(socket!==connection)return;
-    joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;
+    joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();minimap.reset();reelView?.destroy();reelView=undefined;
     if(connectionFailed)return;
     lobbySignature='';snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();
     if(leavingRoom){
@@ -164,7 +170,7 @@ function connect(name:string,action:'create'|'join',code='') {
 }
 
 function showConnectionFailure(message:string) {
-  connectionFailed=true;joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;
+  connectionFailed=true;joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();minimap.reset();reelView?.destroy();reelView=undefined;
   if(snapshot?.roomCode&&!lastJoinCode)lastJoinCode=snapshot.roomCode;
   socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();releaseInputs();
   if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
@@ -186,7 +192,7 @@ function leaveCurrentRoom() {
   if(location.search.includes('room='))history.replaceState(null,'',`${location.pathname}${removeRoomParam(location.search)}${location.hash}`);
   performRoomLeave({
     clearInput:releaseInputs,
-    stopAmbience:()=>{audio.stopAmbience();voice.leaveRoom();wave3.reset();reelView?.destroy();reelView=undefined;},
+    stopAmbience:()=>{audio.stopAmbience();voice.leaveRoom();wave3.reset();minimap.reset();reelView?.destroy();reelView=undefined;},
     releasePointerLock:()=>{if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();},
     closeConnection:()=>{
       if(socket&&socket.readyState!==WebSocket.CLOSED){if(socket.readyState<WebSocket.CLOSING)socket.close();}
@@ -213,6 +219,8 @@ function handleServerMessage(msg:ServerMessage) {
     // Death and round end drop every held input: no phantom sprint, beam or trigger afterwards.
     if((wasPlaying&&snapshot.phase!=='playing')||(wasAlive&&!me?.alive))releaseInputs();
     // Whoever just clicked in the lobby (the host on Start) goes straight in; everyone else gets "Click to play".
+    // A new round never waits behind the last one's replay.
+    if(!wasPlaying&&snapshot.phase==='playing'&&reelView){reelView.destroy();reelView=undefined;}
     if(!wasPlaying&&snapshot.phase==='playing'&&navigator.userActivation?.isActive&&!isTypingTarget(document.activeElement))lockPointer();
     if(wasPlaying&&snapshot.phase!=='playing'&&document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
     if(joined) renderLobbyState();
@@ -357,6 +365,7 @@ function ensureHud(local?:PlayerState){
       const now=Date.now();
       for(const entry of eventHistory.slice(-8)){const left=EVENT_LIFETIME_MS-(now-entry.at);if(left>300)appendEventElement(feed,entry.text,entry.important,left);}
     }
+    minimap.mount(hudEl.querySelector<HTMLElement>('#minimap'));
     if(chatWasFocused){const replacement=hudEl.querySelector<HTMLInputElement>('#chatInput');if(replacement){replacement.value=chatDraft;replacement.focus();replacement.setSelectionRange(chatSelection,chatSelection);}}
     hudEl.querySelector('#leaveRoom')?.addEventListener('click',leaveCurrentRoom);
     hudEl.querySelector('#controlsToggle')?.addEventListener('click',()=>setControlsCollapsed(!getControlsCollapsed()));
@@ -378,7 +387,7 @@ function ensureHud(local?:PlayerState){
   const maxHealth=Math.max(1,local.maxHealth??snapshot.settings.humanHealth);
   const healthState=entity?'stable':getHealthState(local.health,maxHealth,local.alive);
   const locked=document.pointerLockElement===world.renderer.domElement;
-  const hudClassName=`hud role-${local.role} health-${healthState}${marked?' marked':''}${revealed?' revealed':''}${locked?' locked':''}`;
+  const hudClassName=`hud role-${local.role} health-${healthState}${marked?' marked':''}${revealed?' revealed':''}${locked?' locked':''} map-${minimap.size}`;
   if(hudEl.className!==hudClassName)hudEl.className=hudClassName;
   const label=document.querySelector<HTMLElement>('#healthLabel');
   const value=document.querySelector<HTMLElement>('#healthValue');
@@ -389,8 +398,10 @@ function ensureHud(local?:PlayerState){
   if(value&&value.textContent!==valueText)value.textContent=valueText;
   const fillWidth=`${Math.max(0,Math.min(100,local.health/maxHealth*100))}%`;
   if(fill&&fill.style.width!==fillWidth)fill.style.width=fillWidth;
-  if(!entity&&hudLastHealth!==undefined&&local.health<hudLastHealth)pulseClass(hudEl.querySelector<HTMLElement>('#damageFlash'),'hit');
-  hudLastHealth=local.health;
+  if(!entity&&hudLastHealth!==undefined&&local.health<hudLastHealth){pulseClass(hudEl.querySelector<HTMLElement>('#damageFlash'),'hit');pulseClass(hudEl.querySelector<HTMLElement>('#healthRow'),'hurt');}
+  // Nothing to act on at full health: the row steps back until it matters.
+  hudEl.querySelector('#healthRow')?.classList.toggle('quiet',!entity&&local.health>=maxHealth);
+  hudLastHealth=entity?undefined:local.health;
   const down=hudEl.querySelector<HTMLElement>('#downOverlay');
   if(down){
     const reviver=local.alive?undefined:findReviver(snapshot.players,local.id);
@@ -481,6 +492,10 @@ function updateGameInfo(local:PlayerState) {
   }
   if(local.role==='human'&&local.alive&&snapshot.blackouts?.some(b=>b.until>now&&Math.hypot(b.position.x-local.position.x,b.position.z-local.position.z)<b.radius))chips.push(['danger','Blackout: lights are dead here']);
   if(local.role==='human'&&local.alive&&ownFear>=FEAR_TERRIFIED)chips.push(['warn','Terrified: the Unseen hears your heart']);
+  if(snapshot.machine?.phase==='running'&&snapshot.machine.until>now){
+    const left=Math.ceil((snapshot.machine.until-now)/1000);
+    chips.push(local.role==='entity'?['danger',`Stay out of the light of the ${snapshot.machine.label} · ${left} s`]:['good',`Light from the ${snapshot.machine.label} burns the Unseen · ${left} s`]);
+  }
   if(snapshot.mode==='hunt'){
     const humans=snapshot.players.filter(p=>p.role==='human');
     if(humans.length)chips.push(['calm',`${humans.filter(p=>p.alive).length}/${humans.length} humans standing`]);
@@ -516,6 +531,8 @@ function updateKeycaps(local:PlayerState,now:number){
     if(!cap)return;
     const small=el.querySelector('small');
     if(small&&small.textContent!==cap.label)small.textContent=cap.label;
+    const picture=el.querySelector<HTMLElement>('.ability-icon');
+    if(picture&&picture.dataset.icon!==cap.label){picture.dataset.icon=cap.label;picture.innerHTML=icon(keycapIcon(cap.label,el.dataset.slot));}
     if(el.classList.contains('standby')===cap.usable)el.classList.toggle('standby',!cap.usable);
   });
 }
@@ -532,7 +549,15 @@ function updateWardList(local:PlayerState){
     list.innerHTML=renderWardListMarkup(rows);
     list.classList.toggle('hidden',!rows.length);
   }
-  // No room names on the walls: the arrow is how you find a ward.
+  // No room names on the walls: the arrow is how you find a ward. With the map up, only the nearest
+  // one that needs you is listed (the map shows the rest).
+  const wantLit=local.role==='entity';
+  let nearest='',nearestDistance=Infinity;
+  for(const w of wards){
+    const d=Math.hypot(w.position.x-local.position.x,w.position.z-local.position.z);
+    if(w.lit===wantLit&&d<nearestDistance){nearest=w.id;nearestDistance=d;}
+  }
+  for(const row of list.querySelectorAll<HTMLElement>('.ward'))row.classList.toggle('nearest',row.dataset.ward===nearest);
   for(const way of list.querySelectorAll<HTMLElement>('[data-ward-way]')){
     const ward=wards.find(w=>w.id===way.dataset.wardWay);
     if(!ward)continue;
@@ -626,7 +651,7 @@ function updateGear(local:PlayerState){
       const value=Math.max(0,Math.min(1,local.battery!));
       const level=batteryLevel(value);
       const on=local.flashlightOn??true;
-      const cls=`meter battery-meter level-${level}${on?' is-on':' is-off'}`;
+      const cls=`meter battery-meter level-${level}${on?' is-on':' is-off'}${value>=0.95?' quiet':''}`;
       if(battery.className!==cls)battery.className=cls;
       const fill=battery.querySelector<HTMLElement>('#batteryFill');
       const width=`${Math.round(value*100)}%`;
@@ -660,10 +685,10 @@ function updateGear(local:PlayerState){
       const width=`${Math.round(hunger.fraction*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
       const label=hungerEl.querySelector<HTMLElement>('#hungerLabel');
-      const labelText=hunger.empowered?'Next slash hits harder':'Hunger';
+      const labelText=hunger.empowered?'Next slash hits harder':hunger.fraction<0.01?'Hunger: stalk humans':'Hunger';
       if(label&&label.textContent!==labelText)label.textContent=labelText;
       const valueEl=hungerEl.querySelector<HTMLElement>('#hungerValue');
-      const valueText=hunger.empowered?'Full':hunger.fraction<0.01?'Stalk humans to fill':`${Math.round(hunger.fraction*100)}%`;
+      const valueText=hunger.empowered?'Full':`${Math.round(hunger.fraction*100)}%`;
       if(valueEl&&valueEl.textContent!==valueText)valueEl.textContent=valueText;
     }
   }
@@ -679,7 +704,7 @@ function updateAbilityCooldowns(local:PlayerState,now:number){
     const visible=!!track&&track.total>=MIN_VISIBLE_COOLDOWN_MS;
     const fraction=visible?cooldownFraction(track,now).toFixed(3):'0';
     if(el.dataset.cd!==fraction){el.dataset.cd=fraction;el.style.setProperty('--cd',fraction);}
-    if(el.classList.contains('cooling')!==visible)el.classList.toggle('cooling',visible);
+    if(el.classList.contains('cooling')!==visible){el.classList.toggle('cooling',visible);if(!visible)pulseClass(el,'ready');}
     const cd=el.querySelector<HTMLElement>('.cd');
     const text=visible?formatCooldown(track!.readyAt-now):'';
     if(cd&&cd.textContent!==text)cd.textContent=text;
@@ -748,6 +773,7 @@ addEventListener('keydown',(e)=>{
   keys.add(e.code);
   if(e.code==='Space')pressSpace(e.repeat);
   if(e.repeat)return;
+  if(e.code==='KeyM'){cycleMinimap();return;}
   const entity=localRole()==='entity';
   if(localPlayer()?.echo){if(e.code==='KeyQ')useAbility('ping');return;}
   if(!localPlayer()?.alive)return;
@@ -761,7 +787,7 @@ addEventListener('keydown',(e)=>{
     if(e.code==='KeyV')voice.setPushToTalkRadio(true);
     return;
   }
-  if(e.code==='KeyG'&&!entity)useAbility('tool');
+  if(e.code==='KeyG'&&!entity){if((localPlayer()?.toolCharges??0)>0)world.playGesture('tool');useAbility('tool');}
   if(e.code==='KeyE')send({type:'interact',action:localCarrying()?'drop':'use'});
   if(e.code==='KeyF'){if(entity)useAbility('blackout');else{flashOn=!flashOn;world.setFlashlight(flashOn);useAbility('flashlight');}}
   if(e.code==='KeyQ')useAbility(entity?'decoy':'motion');
@@ -825,6 +851,22 @@ setInterval(()=>{
 
 let renderedSnapshot:RoomSnapshot|undefined;
 
+function cycleMinimap(){
+  const before=minimap.size,size=nextMinimapSize(before);
+  minimap.setSize(size);saveChoice('map',size);
+  hudEl.classList.replace(`map-${before}`,`map-${size}`);
+}
+
+/** In play only: hidden behind the pause card, the lobby and the reveal reel. */
+function updateMinimap(time:number){
+  if(!snapshot||snapshot.phase!=='playing'||reelView||document.pointerLockElement!==world.renderer.domElement)return;
+  const view=world.camera.position,serverNow=Date.now()+serverTimeOffset;
+  mapFrame??={snapshot,localId,x:0,z:0,yaw:0,serverNow};
+  mapFrame.snapshot=snapshot;mapFrame.localId=localId;mapFrame.x=view.x;mapFrame.z=view.z;mapFrame.yaw=yaw;mapFrame.serverNow=serverNow;
+  mapFrame.ping=pingTarget&&pingTarget.until>Date.now()?pingTarget:undefined;
+  minimap.frame(time,mapFrame);
+}
+
 function resolvePrompt(local:PlayerState,current:RoomSnapshot):InteractionPrompt{
   const now=Date.now()+serverTimeOffset;
   const players=fedOn.size?current.players.filter(p=>p.alive||!fedOn.has(p.id)):current.players;
@@ -839,7 +881,7 @@ function updateInteraction(){
   interaction.classList.toggle('hidden',!prompt);
 }
 
-function animate(){
+function animate(time=0){
   requestAnimationFrame(animate);
   const now=Date.now();
   if(fireHeld){if(!isSoldier()||localCarrying()||document.pointerLockElement!==world.renderer.domElement)fireHeld=false;else if(localPlayer()?.weapon?.equipped==='rifle')tryFire();}
@@ -859,12 +901,16 @@ function animate(){
     feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),yaw,pitch});
   }else{renderedSnapshot=undefined;feel.frame(now,{forward:0,strafe:0,sprint:false,crouch:false,yaw,pitch});}
   world.render();
+  updateMinimap(time);
 }
 
 const volumeInput=document.querySelector<HTMLInputElement>('#volumeInput')!;
 audio.setVolume(Number(volumeInput.value));
 volumeInput.addEventListener('input',()=>{const v=Number(volumeInput.value);audio.setVolume(v);saveNumber('volume',v);});
 document.querySelector<HTMLInputElement>('#lookInput')!.addEventListener('input',(e)=>{lookSensitivity=Number((e.target as HTMLInputElement).value);saveNumber('look',lookSensitivity);});
+const mapTurn=document.querySelector<HTMLSelectElement>('#mapTurn')!;
+mapTurn.value=loadChoice('map-turn',MINIMAP_TURNS,'player');
+mapTurn.addEventListener('change',()=>{const turn=mapTurn.value==='north'?'north':'player';minimap.setTurn(turn);saveChoice('map-turn',turn);});
 // Browsers only start audio from a real gesture; retry on every click/key until it runs.
 for(const type of ['pointerdown','keydown'] as const)addEventListener(type,()=>{if(joined)void audio.unlock();},{capture:true});
 installHudHotkeys(()=>joined&&snapshot?.phase==='playing');

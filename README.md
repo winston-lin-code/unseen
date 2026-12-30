@@ -86,4 +86,4 @@ The lobby host can select:
 - Hollow Lane — a dead-end cul-de-sac at night: a half-built house frame, playground, culvert and ravine (6 wards).
 - Ashgrove Manor — a decaying manor loop: conservatory, chapel, collapsed ballroom and a servants' passage (4 wards).
 
-All maps are original procedural layouts with no downloaded assets, played at 96x70 m (authored on a 60x44 grid and spread out at load). Stairs and balconies are visual only; there is no vertical traversal yet.
+All maps are original procedural layouts with no downloaded assets, played at 96x70 m (authored on a 60x44 grid and spread out at load). Stages, balconies and terraces are climbed by their steps; you cannot walk underneath them.

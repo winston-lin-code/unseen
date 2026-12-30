@@ -1,3 +1,4 @@
+import { decor, rise, stairs } from './kit.js';
 import type {
   AtmosphereCue,
   GrayboxMap,
@@ -103,11 +104,16 @@ const walls: Solid[] = [
   ...wallWithDoors('stair-hall-east', 'z', 7, -16.6, -9, [[-14.6, -12]]),
   ...wallWithDoors('ballroom-east', 'z', 9, -9, 6, [[-2.6, 0]]),
   ...wallWithDoors('entrance-east', 'z', 5, 6, 16.6, [[9, 11.6]]),
+  // Arches half across the long passages: you hear someone coming before you see them.
+  ...wallWithDoors('gallery-arch-a', 'z', -11, 18.2, 19.825, []), ...wallWithDoors('gallery-arch-b', 'z', -4.2, 16.775, 18.2, []), ...wallWithDoors('gallery-arch-c', 'z', 6.4, 18.3, 19.825, []),
+  ...wallWithDoors('servants-arch-a', 'z', -14, -19.825, -18.3, [], WALL_DARK), ...wallWithDoors('servants-arch-b', 'z', 0, -18.1, -16.775, [], WALL_DARK), ...wallWithDoors('servants-arch-c', 'z', 8.6, -19.825, -18.3, [], WALL_DARK),
+  ...wallWithDoors('servants-arch-d', 'x', -7, -27.825, -26.3, [], WALL_DARK), ...wallWithDoors('servants-arch-e', 'x', 5, -26.2, -24.775, [], WALL_DARK),
 ];
 
 const furnishings: Solid[] = [
   // CHAPEL: altar against the west wall, three pew columns split by a centre aisle.
-  block('chapel-altar', 'landmark', -23.725, -11, 1.4, 3, 1.1, STONE, 'concrete', 'chapel altar'),
+  block('chapel-altar', 'landmark', -23.725, -11, 1.4, 3, 1.1, STONE, 'concrete', 'chapel altar', 1),
+  block('chapel-organ', 'landmark', -9.6, -15.9, 3, 0.8, 3, OAK, 'wood', 'chapel organ', 2.9),
   ...[-20.5, -16.5, -12.5].flatMap((x, i) => [
     block(`chapel-pew-north-${i}`, 'cover', x, -13.7, 0.7, 2.6, 0.95, OAK, 'wood', 'chapel pew'),
     block(`chapel-pew-south-${i}`, 'cover', x, -8.3, 0.7, 2.6, 0.95, OAK, 'wood', 'chapel pew'),
@@ -126,11 +132,9 @@ const furnishings: Solid[] = [
   block('music-harp-case', 'cover', -9.2, 4.6, 1.2, 1.4, 1.8, OAK, 'wood', 'harp case'),
 
   // COLLAPSED BALLROOM: rubble, a fallen chandelier, a split beam and a corner dais.
-  block('ballroom-rubble-west', 'cover', -3.2, -4.5, 3.2, 2.4, 1.3, 0x6a6258, 'plaster', 'collapsed ceiling rubble'),
   block('ballroom-fallen-chandelier', 'landmark', 2.6, -2, 2.4, 2.4, 0.9, 0x6b5733, 'metal', 'fallen chandelier'),
   block('ballroom-broken-beam', 'cover', -0.6, 2.8, 5, 0.6, 0.7, 0x3a2d22, 'wood', 'fallen roof beam'),
   block('ballroom-rubble-east', 'cover', 6.2, 2.6, 2, 2.2, 1.6, 0x6a6258, 'plaster', 'collapsed ceiling rubble'),
-  block('ballroom-dais', 'cover', -5.2125, 4.6125, 3.225, 2.425, 0.5, 0x4a3a2b, 'wood', 'orchestra dais'),
 
   // BILLIARD ROOM: the table splits the room into two lanes.
   block('billiard-table', 'landmark', 13, -2.3, 2, 4, 0.9, 0x23402c, 'wood', 'billiard table'),
@@ -156,15 +160,16 @@ const furnishings: Solid[] = [
   block('conservatory-planter-ne', 'cover', 25.8, -14, 1.6, 4.4, 0.8, 0x4a3a30, 'brick', 'raised planter'),
   block('conservatory-fern-west', 'cover', 19.4, -4.5, 1.4, 1.4, 2.4, 0x2b3a26, 'vegetation', 'overgrown fern'),
   block('conservatory-fern-east', 'cover', 25.6, -7.5, 1.6, 1.6, 2.4, 0x2b3a26, 'vegetation', 'overgrown fern'),
-  block('conservatory-fountain', 'landmark', 22.5, 1, 3, 3, 0.7, 0x6f6d66, 'concrete', 'dry fountain'),
-  block('conservatory-potting-wall', 'cover', 23.7, 4.5, 0.4, 5, 2.2, 0x5a3a30, 'brick', 'brick potting wall'),
+  block('conservatory-fountain', 'landmark', 22.5, 1, 3, 3, 0.7, 0x6f6d66, 'concrete', 'dry fountain', 1.15),
+  block('conservatory-potting-wall', 'cover', 24.4, 7, 0.4, 5, 2.2, 0x5a3a30, 'brick', 'brick potting wall'),
   block('conservatory-palm', 'cover', 19.6, 8, 1.4, 1.4, 2.6, 0x2b3a26, 'vegetation', 'dead palm in a tub'),
+  block('conservatory-banana-north', 'cover', 22.4, -10.6, 1.8, 1.8, 3, 0x2b3a26, 'vegetation', 'banana palm gone wild'),
+  block('conservatory-banana-south', 'cover', 22, 11, 1.8, 1.8, 3, 0x2b3a26, 'vegetation', 'banana palm gone wild'),
   block('conservatory-bench', 'cover', 25.6, 13.5, 1, 3, 0.9, 0x5a4a38, 'wood', 'potting bench'),
 
   // Corridor clutter breaks the long passage sightlines without closing them.
   block('servants-linen-cart', 'cover', -6, -19.2, 1.6, 1, 1.2, 0x5b544a, 'wood', 'linen cart'),
   block('servants-crates', 'cover', -27.375, -3.5, 0.9, 1.6, 1.3, 0x6b5a40, 'wood', 'stacked crates'),
-  block('gallery-plinth-west', 'cover', -10, 19.2, 1.2, 1.2, 1.4, STONE, 'concrete', 'bust plinth'),
   block('gallery-plinth-east', 'cover', 4.5, 19.2, 1.2, 1.2, 1.4, STONE, 'concrete', 'bust plinth'),
 ];
 
@@ -177,7 +182,7 @@ const details: MapBox[] = [
   ...[0, 1, 2, 3, 4].map(i => deco(`cellar-tread-${i}`, 'detail', 0, 0.07, -12.2 - i * 0.9, 6.4, 0.02, 0.5, [0x3a3129, 0x2e2721, 0x231e1a, 0x191614, 0x100e0d][i], 'wood')),
 
   // Chapel: lectern, candle stands and a dim stained-glass panel on the north wall.
-  deco('chapel-stained-glass', 'landmark', -16, 2.4, -16.4, 4, 2.2, 0.06, 0x4a2a3a, 'glass'),
+  deco('chapel-stained-glass', 'landmark', -13.6, 3.2, -16.4, 4, 2.2, 0.06, 0x4a2a3a, 'glass'),
   deco('chapel-cross-beam', 'detail', -24.3, 2.6, -11, 0.1, 0.16, 1.4, 0x8a7a5a, 'wood'),
   deco('chapel-cross-post', 'detail', -24.3, 2.3, -11, 0.1, 1.6, 0.16, 0x8a7a5a, 'wood'),
   deco('chapel-candle-stand-a', 'detail', -23.6, 1.4, -13.2, 0.12, 0.6, 0.12, 0xd8c08a, 'plaster'),
@@ -195,7 +200,7 @@ const details: MapBox[] = [
 
   // Conservatory: glass roof mullions and a fountain spout.
   ...[-15, -9, -3, 3, 9, 15].map((z, i) => deco(`conservatory-mullion-${i}`, 'detail', 22.5, 4.55, z, 11, 0.12, 0.12, 0x2e3b38, 'metal')),
-  deco('conservatory-fountain-spout', 'landmark', 22.5, 1.3, 1, 0.5, 1.2, 0.5, 0x7d7b73, 'concrete'),
+  deco('conservatory-fountain-spout', 'landmark', 22.5, 2.1, 1, 0.5, 1.2, 0.5, 0x7d7b73, 'concrete'),
   deco('conservatory-roof-glass', 'detail', 22.5, 4.7, 0, 10.8, 0.04, 39.6, 0x2a3a3c, 'glass'),
 
   // Entrance: barred front door on the south shell, visible from the long gallery.
@@ -281,6 +286,20 @@ export const ashgroveManorMap: GrayboxMap = {
   bounds: { minX: -30, maxX: 30, minZ: -22, maxZ: 22 },
   floors,
   geometry: [...walls.map(({ box }) => box), ...furnishings.map(({ box }) => box), ...details],
+  // The slab of ceiling that came down makes a ramp to look over the ballroom; the chapel has its choir loft.
+  rises: [
+    stairs('ballroom-slab', -4.2, -0.6, -7, -2.4, 'north', 1.6, 0x6a6258, 'plaster', 0, true), rise('ballroom-dais', -6.8, -3.6, 3.4, 5.8, 0.45, 0x5a4632, 'wood'),
+    rise('chapel-chancel', -24.4, -21.9, -14.2, -7.8, 0.45, 0x5b564e, 'concrete'),
+    rise('choir-loft', -15.6, -7.3, -16.4, -14.9, 1.4, 0x4a3a2b, 'wood'), stairs('loft-steps', -17.3, -15.6, -16.4, -14.9, 'east', 1.4, 0x4a3a2b, 'wood'),
+    rise('fountain-terrace', 20, 27.8, -2.4, 3.4, 0.8, 0x5a4a40, 'brick'), stairs('terrace-steps-north', 20.6, 23.4, -3.6, -2.4, 'south', 0.8, 0x54443a, 'brick'), stairs('terrace-steps-south', 20.6, 23.4, 3.4, 4.6, 'north', 0.8, 0x54443a, 'brick'),
+  ],
+  machine: { id: 'house-generator', label: 'house generator', position: { x: 7.9, y: 0, z: -7.4 }, center: { x: 1, y: 4, z: -1.5 }, radius: 17, color: 0xffc67a },
+  decor: [
+    decor('organPipes', -9.6, -15.9), decor('grandChandelier', 2.4, 0.6, { y: 4.3 }), 
+    ...([[-24, -13.4], [-24, -8.6], [-21.9, -10], [-21.9, -12], [-13.4, -15.4], [6.6, -8.2], [-3.4, 15.8], [3.6, 7.2], [-16.6, 4.9]] as const).map(([x, z], i) => decor('candles', x, z, { turn: i })),
+    ...([[-9.6, 19.3, 3], [5.2, -5.4, 1], [-21.4, 9, 0.4], [-23.6, 13.4, 1.2], [-10.2, 14.8, 5]] as const).map(([x, z, turn]) => decor('dustSheet', x, z, { turn })),
+    decor('tricycle', -13.4, 14.6, { turn: 2.2 }), ...([[-24.8, 2.6, -Math.PI / 2], [-12, -5.7, Math.PI]] as const).map(([x, z, turn]) => decor('poster', x, z, { turn, onWall: true, color: 0x4a3420 })),
+  ],
   collisions: [...walls.map(({ collision }) => collision), ...furnishings.map(({ collision }) => collision)],
   spawns,
   labels,

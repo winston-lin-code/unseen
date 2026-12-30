@@ -22,7 +22,8 @@
  * is faded and torn down as a unit. Call `update()` once per animation frame
  * to drive the heartbeat and sparse ambient events (no timers are used).
  */
-import { isMapId, soundPlace, type SoundPlace } from '../shared/maps/registry';
+import { TUNES } from './soundscape/tunes';
+import { isMapId, type SoundPlace } from '../shared/maps/registry';
 import type { MapId, MotionBearing, Role, RoundWinner } from '../shared/protocol';
 import type { OmenKind, ScanBand, ToolKind, WeaponKind } from '../shared/wave3';
 import type { PhantomKind } from '../shared/fear';
@@ -189,7 +190,7 @@ export const AUDIO_TUNING = {
   ambienceLevel: 0.9,
   ambienceFadeSeconds: 3.5,
   /** Bed level per map, matched by measured loudness (the manor drone was 8 dB over the facility). */
-  ambienceBed: { 'research-facility': 0.085, 'hollow-lane': 0.072, 'ashgrove-manor': 0.068 } as Record<SoundPlace, number>,
+  ambienceBed: { 'research-facility': 0.085, 'hollow-lane': 0.072, 'ashgrove-manor': 0.068, 'starfall-galleria': 0.075, 'grand-aspen': 0.068, 'merriweather-pier': 0.072 } as Record<SoundPlace, number>,
   /** Relative to the bed: at full dread it sits just above the air. */
   tensionMax: 1.1,
   heartbeatMin: 0.06,
@@ -355,6 +356,21 @@ const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind;
     { kind: 'groanMetal', gain: 0.34, weight: 4 }, { kind: 'slam', gain: 0.3, weight: 2 }, { kind: 'drip', gain: 0.4, weight: 3 },
     { kind: 'tink', gain: 0.24, weight: 3 }, { kind: 'radio', gain: 0.08, weight: 1 }, { kind: 'arc', gain: 0.42, weight: 2 }, { kind: 'powerSag', gain: 0.34, weight: 2 },
   ],
+  // A shut mall at Christmas: a chime with no announcement after it, tubes, shutters, the building cooling.
+  'starfall-galleria': [
+    { kind: 'paChime', gain: 0.16, weight: 3 }, { kind: 'arc', gain: 0.38, weight: 3 }, { kind: 'shutter', gain: 0.26, weight: 3 }, { kind: 'groanMetal', gain: 0.26, weight: 2 },
+    { kind: 'powerSag', gain: 0.32, weight: 2 }, { kind: 'drip', gain: 0.34, weight: 2 },
+  ],
+  // Snowed in: wind around the eaves, the lift arriving empty, a party two floors away.
+  'grand-aspen': [
+    { kind: 'gust', gain: 0.34, weight: 4 }, { kind: 'liftBell', gain: 0.14, weight: 2 }, { kind: 'farBand', gain: 0.16, weight: 2 }, { kind: 'creakFloor', gain: 0.24, weight: 3 },
+    { kind: 'knock', gain: 0.22, weight: 1 }, { kind: 'moan', gain: 0.18, weight: 2 },
+  ],
+  // The sea under the boards, a buoy, gulls that should be asleep, iron working loose.
+  'merriweather-pier': [
+    { kind: 'wave', gain: 0.4, weight: 5 }, { kind: 'buoy', gain: 0.16, weight: 3 }, { kind: 'gull', gain: 0.14, weight: 3 }, { kind: 'groanMetal', gain: 0.3, weight: 3 },
+    { kind: 'creakFloor', gain: 0.22, weight: 2 }, { kind: 'thunder', gain: 0.4, weight: 1 },
+  ],
   'hollow-lane': [
     { kind: 'owl', gain: 0.1, weight: 3 }, { kind: 'dog', gain: 0.28, weight: 2 }, { kind: 'windChime', gain: 0.1, weight: 3 },
     { kind: 'branch', gain: 0.45, weight: 2 }, { kind: 'creakDoor', gain: 0.2, weight: 2 }, { kind: 'thunder', gain: 0.5, weight: 3 },
@@ -367,6 +383,7 @@ const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind;
 /** Score notes in semitones from A2: a few low bowed tones, never a tune. */
 const SCORE_NOTES: Record<SoundPlace, readonly number[]> = {
   'research-facility': [-12, -5, -4, 0, 1], 'hollow-lane': [-9, -5, -2, 0, 3], 'ashgrove-manor': [-12, -8, -4, 0, 3, 6],
+  'starfall-galleria': [-10, -7, -3, 0, 4], 'grand-aspen': [-12, -9, -6, 0, 3], 'merriweather-pier': [-14, -7, -2, 0, 5],
 };
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -618,7 +635,7 @@ export class GameAudio {
   /** Select the ambience map; crossfades if ambience is already playing. */
   setAmbienceMap(map: MapId): void {
     if (!isMapId(map)) return;
-    const mapId = soundPlace(map);
+    const mapId: SoundPlace = map;
     if (mapId === this.ambienceMap) return;
     this.ambienceMap = mapId;
     this.applyRoom();
@@ -768,11 +785,11 @@ export class GameAudio {
         this.playClip('whisper', { gain: 0.12, rate: 0.82, delay: 0.35, spatial });
         break;
       case 'attack':
-        this.playClip('attack', { gain: 0.36, spatial });
+        this.playClip('attack', { gain: 0.4, spatial });
         break;
       case 'flare':
-        this.playClip('flare', { gain: 0.34, spatial });
-        this.playTone({ frequency: 520, duration: 0.72, gain: 0.05, attack: 0.025, endFrequency: 1180, spatial });
+        this.playClip('flare', { gain: 0.46, rate: 1, spatial });
+        this.playClip('boom', { gain: 0.1, length: 0.7, spatial });
         break;
       case 'pickup':
         this.playClip('cloth', { gain: 0.1, bus: 'dry' });
@@ -792,12 +809,12 @@ export class GameAudio {
         this.playTone({ frequency: 220, duration: 0.3, gain: 0.08, attack: 0.012, delay: 1.2 });
         break;
       case 'reveal':
-        this.playClip('riser', { gain: 0.24, rate: 1.35, spatial });
-        this.playClip('growl', { gain: 0.3, delay: 0.5, spatial });
+        // It hits at once: a scare that builds up first is only a warning.
+        this.playClip('roar', { gain: 0.56, spatial });
+        this.playClip('boom', { gain: 0.3, spatial });
         break;
       case 'marked':
-        this.playClip('scald', { gain: 0.24, spatial });
-        this.playTone({ frequency: 1480, duration: 0.5, gain: 0.03, type: 'square', attack: 0.004, endFrequency: 900, spatial, lowpass: 3000 });
+        this.playClip('scald', { gain: 0.3, spatial });
         break;
       case 'incapacitated':
         this.playClip('hit', { gain: 0.42, rate: 0.85 });
@@ -817,12 +834,12 @@ export class GameAudio {
         this.playClip('cloth', { gain: 0.2, rate: 1.1, spatial });
         break;
       case 'disturb':
-        this.playClip('clatter', { gain: 0.24, rate: 0.85, spatial });
-        this.playClip('creakFloor', { gain: 0.14, delay: 0.25, spatial });
+        this.playClip('clatter', { gain: 0.3, rate: 0.85, spatial });
+        this.playClip('slam', { gain: 0.12, delay: 0.06, spatial });
+        this.playClip('creakFloor', { gain: 0.14, delay: 0.3, spatial });
         break;
       case 'motion':
-        this.playTone({ frequency: 1320, duration: 0.12, gain: 0.05, attack: 0.004, bus: 'dry' });
-        this.playTone({ frequency: 1760, duration: 0.1, gain: 0.03, attack: 0.004, delay: 0.14, bus: 'dry' });
+        this.playClip('blip', { gain: 0.12, rate: 1, bus: 'dry' });
         break;
       case 'flashlight':
         this.playClip('click', { gain: 0.16 });
@@ -844,30 +861,35 @@ export class GameAudio {
         this.playTone({ frequency: 392, duration: 1.3, gain: 0.045, attack: 0.2, delay: 0.25, spatial });
         break;
       case 'blackout':
-        this.playClip('powerDown', { gain: 0.5, rate: 1 });
-        this.playClip('growl', { gain: 0.12, delay: 0.9 });
+        this.playClip('powerDown', { gain: 0.6, rate: 1 });
+        this.playClip('boom', { gain: 0.34, delay: 0.03 });
+        this.playClip('arc', { gain: 0.14, delay: 0.12 });
         break;
       case 'blackoutDistant':
         this.playClip('arc', { gain: 0.24, spatial });
         this.playClip('slam', { gain: 0.2, delay: 0.25, spatial });
         break;
       case 'blackoutCast':
-        this.playClip('riser', { gain: 0.16, rate: 2.2 });
-        this.playClip('powerDown', { gain: 0.24, rate: 0.9, delay: 0.6 });
+        this.playClip('powerDown', { gain: 0.6, rate: 0.94 });
+        this.playClip('boom', { gain: 0.36 });
+        this.playClip('growl', { gain: 0.12, delay: 0.35 });
         break;
       case 'decoyCast':
-        this.playClip('whisper', { gain: 0.1, rate: 1.3, length: 0.6 });
+        // Your own proof of the lie: two footsteps leaving you, going nowhere.
+        this.playClip('cloth', { gain: 0.12, rate: 0.8 });
+        this.playClip('stepConcrete', { gain: 0.2, delay: 0.14, lowpass: 2600 });
+        this.playClip('stepConcrete', { gain: 0.12, delay: 0.5, lowpass: 1600 });
         break;
       case 'motionClear':
-        this.playTone({ frequency: 660, duration: 0.07, gain: 0.06, attack: 0.004, endFrequency: 620, bus: 'dry' });
-        this.playTone({ frequency: 440, duration: 0.09, gain: 0.045, attack: 0.004, delay: 0.1, bus: 'dry' });
+        this.playClip('click', { gain: 0.1, rate: 0.8, bus: 'dry' });
+        this.playClip('click', { gain: 0.07, rate: 0.7, delay: 0.16, bus: 'dry' });
         break;
       case 'exposedHiss':
         this.playClip('scald', { gain: 0.36 });
         break;
       case 'exposeSting':
-        this.playTone({ frequency: 1568, duration: 0.4, gain: 0.03, type: 'triangle', attack: 0.005 });
-        this.playTone({ frequency: 1661, duration: 0.35, gain: 0.02, attack: 0.01, delay: 0.02 });
+        this.playClip('sizzle', { gain: 0.16 });
+        this.playClip('sizzle', { gain: 0.1, delay: 0.14 });
         break;
       case 'empowered':
         this.playClip('growl', { gain: 0.4 });
@@ -878,7 +900,7 @@ export class GameAudio {
         break;
       case 'batteryDead':
         this.playClip('click', { gain: 0.16, rate: 0.85 });
-        this.playTone({ frequency: 1800, duration: 0.18, gain: 0.015, type: 'triangle', attack: 0.003, endFrequency: 300, delay: 0.02, bus: 'dry' });
+        this.playClip('arc', { gain: 0.05, delay: 0.03, bus: 'dry' });
         break;
       case 'roundWinHumans':
         this.playClip('choirHour', { gain: 0.28, rate: 1 });
@@ -1089,9 +1111,10 @@ export class GameAudio {
     const mix = motionBearingMix(bearing);
     if (!mix) { this.playCueWithMix('motionClear'); return; }
     const spatial: SpatialAudioMix = { pan: mix.pan, attenuation: mix.gain, distance: 0, lowpass: mix.lowpass };
-    this.playTone({ frequency: mix.frequency, duration: 0.16, gain: 0.12, attack: 0.004, spatial, bus: 'dry' });
-    this.playTone({ frequency: mix.frequency * 1.5, duration: 0.09, gain: 0.04, type: 'triangle', attack: 0.004, spatial, bus: 'dry' });
-    this.playTone({ frequency: mix.frequency * 0.75, duration: 0.28, gain: 0.05, attack: 0.01, delay: 0.18, spatial, bus: 'dry' });
+    // One clear ping from the side the movement is on, then its echo.
+    const rate = mix.frequency / 1760;
+    this.playClip('blip', { gain: 0.3, rate, spatial, bus: 'dry' });
+    this.playClip('blip', { gain: 0.1, rate: rate * 0.75, delay: 0.2, spatial, bus: 'dry' });
   }
 
   /** Containment stinger; escalates with each point (one toll per point, rising pitch and weight). */
@@ -1477,11 +1500,11 @@ export class GameAudio {
   /** Scanner sweep: rising chirp, then 3/2/1 return beeps for a near/mid/far contact (none: a dull blip). */
   scanner(band?: ScanBand): void {
     if (!this.canPlay()) return;
-    this.playTone({ frequency: 900, duration: 0.22, gain: 0.05, type: 'triangle', attack: 0.01, endFrequency: 2400 });
-    const beeps = band === 'near' ? 3 : band === 'mid' ? 2 : band === 'far' ? 1 : 0;
-    if (!beeps) { this.playTone({ frequency: 420, duration: 0.18, gain: 0.05, attack: 0.01, delay: 0.3 }); return; }
-    const f = band === 'near' ? 2100 : band === 'mid' ? 1650 : 1250;
-    for (let i = 0; i < beeps; i++) this.playTone({ frequency: f, duration: 0.07, gain: 0.07, type: 'square', attack: 0.003, delay: 0.3 + i * 0.12, lowpass: 5000 });
+    this.playClip('click', { gain: 0.16, bus: 'dry' });
+    const pings = band === 'near' ? 3 : band === 'mid' ? 2 : band === 'far' ? 1 : 0;
+    if (!pings) { this.playClip('click', { gain: 0.09, rate: 0.7, delay: 0.3, bus: 'dry' }); return; }
+    const rate = band === 'near' ? 1.3 : band === 'mid' ? 1.05 : 0.85;
+    for (let i = 0; i < pings; i++) this.playClip('blip', { gain: 0.26, rate, delay: 0.25 + i * 0.17, bus: 'dry' });
   }
 
   /** Med kit: zip, a spray hiss and a soft relief tone. */
@@ -1982,6 +2005,26 @@ export class GameAudio {
     this.playAmbientEvent(event.kind, event.gain);
   }
 
+  /** One note of a place's machine from where it stands. Returns the seconds until the next note. */
+  machineNote(mapId: MapId, index: number, position: AudioPosition): number {
+    const tune = TUNES[mapId], [note, beats, low] = tune.notes[index % tune.notes.length];
+    if (this.canPlay() && this.listener) {
+      const spatial = this.place(position, this.listener);
+      this.playClip(tune.voice, { gain: tune.gain, rate: Math.pow(2, note / 12), spatial });
+      if (low !== undefined) this.playClip(tune.voice, { gain: tune.gain * 0.6, rate: Math.pow(2, low / 12), spatial });
+    }
+    return beats * tune.beat;
+  }
+
+  /** The machine catches, runs down, or is torn apart. */
+  machineTurn(phase: 'running' | 'resting' | 'wrecked', position: AudioPosition): void {
+    if (!this.canPlay() || !this.listener) return;
+    const spatial = this.place(position, this.listener);
+    if (phase === 'running') { this.playClip('slam', { gain: 0.3, spatial }); this.playClip('ignite', { gain: 0.26, rate: 0.7, delay: 0.15, spatial }); }
+    else if (phase === 'resting') this.playClip('groanMetal', { gain: 0.24, rate: 0.7, spatial });
+    else { this.playClip('arc', { gain: 0.44, spatial }); this.playClip('slam', { gain: 0.34, rate: 0.8, delay: 0.1, spatial }); this.playClip('groanMetal', { gain: 0.3, delay: 0.3, spatial }); }
+  }
+
   /** Play one ambient event somewhere around the listener (also a debug hook). */
   playAmbientEvent(kind: AmbientEventKind, gain = 0.3): void {
     if (!this.canPlay()) return;
@@ -2096,7 +2139,34 @@ export class GameAudio {
       };
 
       // Drones only: the air itself is a rendered loop (see addAirBed).
-      if (graph.mapId === 'hollow-lane') {
+      if (graph.mapId === 'merriweather-pier') {
+        // Open water: the ground of the sound rises and falls like something breathing.
+        const swell = gainNode(0.5, output);
+        noiseLoop(filter('lowpass', 260, 0.7, swell));
+        lfo(0.09, 0.42, swell.gain);
+        const drone = filter('lowpass', 160, 0.8, output);
+        osc('sine', 36.7, 0.42, drone);
+        osc('sine', 55.4, 0.14, drone);
+      } else if (graph.mapId === 'grand-aspen') {
+        // Wind finding a note in a chimney, over a boiler far below.
+        const flue = gainNode(0.3, output);
+        const flueBand = filter('bandpass', 240, 14, flue);
+        noiseLoop(flueBand);
+        lfo(0.07, 60, flueBand.frequency);
+        lfo(0.05, 0.22, flue.gain);
+        const boiler = filter('lowpass', 130, 0.8, output);
+        osc('sine', 49, 0.36, boiler);
+        osc('sine', 49.4, 0.26, boiler);
+      } else if (graph.mapId === 'starfall-galleria') {
+        // Big empty hall: a mains chord and a neon transformer, almost a held note.
+        const hum = filter('lowpass', 220, 0.7, output);
+        osc('sine', 60, 0.3, hum);
+        osc('sine', 90.4, 0.12, hum);
+        osc('triangle', 119.5, 0.07, hum);
+        const neon = gainNode(0.009, output);
+        osc('sawtooth', 120, 1, filter('bandpass', 3200, 9, neon));
+        lfo(0.23, 0.007, neon.gain);
+      } else if (graph.mapId === 'hollow-lane') {
         const gust = gainNode(0.4, output);
         const gustBand = filter('bandpass', 900, 1.6, gust);
         noiseLoop(gustBand);

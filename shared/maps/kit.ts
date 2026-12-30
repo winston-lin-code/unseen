@@ -1,5 +1,5 @@
 /** Small building kit for map files: solid boxes with their footprints, walls with doors, and mazes. */
-import type { MapBox, MapCollision, MapDecor, MapFloor, MapLabel, MapMaterial, MapSign, MapSpawn } from './types.js';
+import type { MapBox, MapCollision, MapDecor, MapFloor, MapLabel, MapMaterial, MapRise, MapSign, MapSpawn } from './types.js';
 
 export type Solid = { box: MapBox; collision: MapCollision };
 
@@ -12,6 +12,17 @@ export function block(
     collision: { id, minX: x - width / 2, maxX: x + width / 2, minZ: z - depth / 2, maxZ: z + depth / 2, purpose: id.replaceAll('-', ' ') },
   };
 }
+
+/** The same solid, standing on a raised floor. */
+export function onto(height: number, ...solids: Solid[]): Solid[] {
+  return solids.map(s => ({ ...s, box: { ...s.box, position: { ...s.box.position, y: s.box.position.y + height } } }));
+}
+
+/** A platform you can stand on. */
+export const rise = (id: string, minX: number, maxX: number, minZ: number, maxZ: number, y: number, color: number, material: MapMaterial): MapRise => ({ id, minX, maxX, minZ, maxZ, y, color, material });
+/** Steps climbing toward `up`; `low` is the height at their foot. */
+export const stairs = (id: string, minX: number, maxX: number, minZ: number, maxZ: number, up: 'north' | 'south' | 'east' | 'west', y: number, color: number, material: MapMaterial, low = 0, smooth = false): MapRise =>
+  ({ id, minX, maxX, minZ, maxZ, y, color, material, ramp: { up, low, ...(smooth ? { smooth } : {}) } });
 
 /** Render-only box. */
 export function trim(id: string, x: number, y: number, z: number, width: number, height: number, depth: number, color: number, material: MapMaterial, kind: MapBox['kind'] = 'detail'): MapBox {

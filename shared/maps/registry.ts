@@ -6,7 +6,7 @@ import { ashgroveManorMap } from './ashgrove-manor.js';
 import { starfallGalleriaMap } from './starfall-galleria.js';
 import { grandAspenMap } from './grand-aspen.js';
 import { merriweatherPierMap } from './merriweather-pier.js';
-import { openFacing } from './mapRules.js';
+import { groundAt, openFacing } from './mapRules.js';
 import { scaleMap } from './scale.js';
 
 export type { MapId } from '../protocol.js';
@@ -27,16 +27,11 @@ export const MAPS: Record<MapId, GrayboxMap> = {
 // Normalize every spawn to face open space (authored facings near walls looked straight at them).
 for (const map of Object.values(MAPS)) {
   for (const spawn of map.spawns) spawn.facing = openFacing(map, spawn.position.x, spawn.position.z, spawn.facing);
+  for (const { position } of [...map.spawns, ...map.wards, ...(map.machine ? [map.machine] : [])]) position.y = groundAt(map, position.x, position.z);
 }
 
-/** The three acoustic characters (room tone, reverb, ambient events). Each map sounds like one of them. */
-export type SoundPlace = 'research-facility' | 'hollow-lane' | 'ashgrove-manor';
-const SOUND_PLACE: Record<MapId, SoundPlace> = {
-  'starfall-galleria': 'research-facility', 'research-facility': 'research-facility',
-  'grand-aspen': 'ashgrove-manor', 'ashgrove-manor': 'ashgrove-manor',
-  'merriweather-pier': 'hollow-lane', 'hollow-lane': 'hollow-lane',
-};
-export function soundPlace(mapId: MapId): SoundPlace { return SOUND_PLACE[mapId] ?? 'research-facility'; }
+/** Every map has its own acoustic character: room tone, reverb and ambient events. */
+export type SoundPlace = MapId;
 
 export function isMapId(value: unknown): value is MapId {
   return typeof value==='string' && Object.hasOwn(MAPS, value);

@@ -3,8 +3,8 @@
 // round-end reveal reel. The server composes these; tests exercise them without sockets.
 import type { RoundWinner, Vec3 } from './protocol.js';
 import type { GrayboxMap, MapCollision } from './maps/types.js';
-import { nearestWallFace, pointBlocked, pointInBounds, type WallFace } from './maps/mapRules.js';
-import { horizontalDistance, lineOfSightClear, yawForward } from './features.js';
+import { groundAt, nearestWallFace, pointBlocked, pointInBounds, type WallFace } from './maps/mapRules.js';
+import { horizontalDistance, yawForward } from './features.js';
 import {
   CAMERA_CONE, CAMERA_RANGE, CLING_HEIGHT, CLING_REACH, HIT_HEIGHT, HIT_RADIUS, MAX_REWIND_MS, OMEN_COPY, OMEN_DURATION_MS, OMEN_FIRST_MS,
   OMEN_GAP_MS, OMEN_KINDS, POUNCE_RANGE, PRIMARY_WEAPONS, REEL_SAMPLE_MS, SCANNER_BANDS, TOOL_KINDS, WEAPONS,
@@ -60,9 +60,9 @@ export function viewDirection(yaw: number, pitch: number): Vec3 {
  * Horizontal range and 2D line of sight; the cone is tested against five points up the body,
  * so a clinging Unseen overhead needs the camera tilted up.
  */
-export function cameraCatches(map: Pick<GrayboxMap, 'collisions'>, eye: Vec3, yaw: number, pitch: number, target: Vec3, range = CAMERA_RANGE, cone = CAMERA_CONE): boolean {
+export function cameraCatches(map: ShotMap, eye: Vec3, yaw: number, pitch: number, target: Vec3, range = CAMERA_RANGE, cone = CAMERA_CONE, crouching = false): boolean {
   if (horizontalDistance(eye, target) > range) return false;
-  if (!lineOfSightClear(map, eye, target)) return false;
+  if (!sightClear(map, eye, target, crouching)) return false;
   const dir = viewDirection(yaw, pitch);
   const minCos = Math.cos(cone);
   for (let i = 0; i <= 4; i++) {
@@ -140,7 +140,7 @@ export function segmentBoxEntry(a: Flat, b: Flat, box: Pick<MapCollision, 'minX'
   return t0;
 }
 
-type ShotMap = Pick<GrayboxMap, 'collisions'> & Partial<Pick<GrayboxMap, 'geometry'>>;
+type ShotMap = Pick<GrayboxMap, 'collisions'> & Partial<Pick<GrayboxMap, 'geometry' | 'rises'>>;
 const spanCache = new WeakMap<object, Map<string, [number, number]>>();
 /** Vertical extent [bottom, top] of each collision footprint, from the visual boxes that use it. */
 export function collisionSpans(map: ShotMap): Map<string, [number, number]> {
@@ -186,7 +186,21 @@ export function rayWallDistance(map: ShotMap, origin: Vec3, dir: Vec3, range: nu
     best = Math.min(best, t * range);
   }
   if (dir.y < -1e-9 && origin.y >= 0) best = Math.min(best, origin.y / -dir.y);
+  // Raised floors are solid: stop where the ray first dips into one.
+  if (map.rises?.length) for (let d = 0.2; d < best; d += 0.2) {
+    if (origin.y + dir.y * d < groundAt(map, origin.x + dir.x * d, origin.z + dir.z * d) - 0.02) { best = d; break; }
+  }
   return best;
+}
+
+/**
+ * Can a light or lens at `eye` reach any part of a body standing at `feet`? Judged to the top of the
+ * head, so a table hides you only while you crouch, and a balcony sees over the shelves below it.
+ */
+export function sightClear(map: ShotMap, eye: Vec3, feet: Vec3, crouching = false): boolean {
+  const dx = feet.x - eye.x, dy = feet.y + (crouching ? 0.95 : 1.7) - eye.y, dz = feet.z - eye.z;
+  const length = Math.hypot(dx, dy, dz);
+  return length < 0.05 || rayWallDistance(map, eye, { x: dx / length, y: dy / length, z: dz / length }, length) >= length - 0.05;
 }
 
 /** Damage of one pellet at a distance: full out to 35% of range, easing to half at max range. */

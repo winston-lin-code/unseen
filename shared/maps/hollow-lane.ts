@@ -1,3 +1,4 @@
+import { decor, rise, stairs } from './kit.js';
 import type {
   AtmosphereCue,
   GrayboxMap,
@@ -171,6 +172,16 @@ const solids: Solid[] = [
   block('dumpster', 'cover', 8, 8.1, 2.4, 1.4, 1.5, 0x2f4a3a, 'metal', 'overfilled dumpster'),
   block('turnaround-island', 'landmark', 19, 0, 2.8, 2.8, 0.35, 0x4c5a3f, 'concrete', 'cul-de-sac island under the lone streetlight'),
 
+  // The school bus stopped across the lane: the one thing on the street you cannot see over or past.
+  block('school-bus', 'landmark', 6.4, -0.3, 2.5, 5.8, 2.9, 0xc08a24, 'metal', 'school bus stopped across the lane'),
+  block('moving-truck', 'landmark', -18.8, 3, 4.8, 2.3, 2.9, 0x8a8578, 'metal', 'removal truck, ramp down'),
+  block('ice-cream-van', 'landmark', 15.4, -5.6, 4.4, 2.1, 2.6, 0xd8cfc0, 'metal', 'ice cream van'),
+  block('hedge-turnaround', 'cover', 24.6, 4.2, 1, 4.6, 1.8, 0x24331f, 'vegetation', 'hedge on the turnaround'),
+  block('hedge-turnaround-north', 'cover', 25, -9.8, 4.4, 1, 1.8, 0x24331f, 'vegetation', 'hedge on the turnaround'),
+  block('garden-shed', 'landmark', -9.4, 20.6, 2.6, 1.7, 2.5, 0x4b4033, 'wood', 'garden shed'),
+  block('storm-pipes', 'landmark', 10.6, 14.6, 4.4, 2.2, 2.2, 0x5b5f60, 'concrete', 'stacked storm drain pipes'),
+  block('backyard-pool-hut', 'landmark', 0.6, -19.4, 2.2, 1.6, 2.4, 0x59604a, 'wood', 'pool hut'),
+
   // ---- Playground: fenced on the lane and lane-side edges, open to the west verge.
   fence('playground-fence-north-west', 'x', 7.6, -28, -23.2, 'playground fence'),
   fence('playground-fence-north-east', 'x', 7.6, -20.8, -15, 'playground fence'),
@@ -179,8 +190,6 @@ const solids: Solid[] = [
   fence('playground-fence-east-c', 'z', -15, 18.4, 22, 'playground fence'),
   block('swing-post-west', 'landmark', -26.2, 12.5, 0.5, 1.8, 2.6, 0x6e3a32, 'metal', 'swing set A-frame'),
   block('swing-post-east', 'landmark', -20.8, 12.5, 0.5, 1.8, 2.6, 0x6e3a32, 'metal', 'swing set A-frame'),
-  block('slide-tower', 'landmark', -24.5, 18, 1.6, 1.6, 2.2, 0x6d5a2c, 'wood', 'slide tower'),
-  block('slide-chute', 'cover', -22.3, 18, 2.8, 0.8, 0.9, 0x8d8f8a, 'metal', 'slide chute'),
   block('merry-go-round', 'cover', -18.6, 15.8, 2.2, 2.2, 0.5, 0x5f2f2b, 'metal', 'rusted merry-go-round'),
 
   // ---- NO. 4: dark brick house; front, back and west doors; interior partition.
@@ -201,7 +210,7 @@ const solids: Solid[] = [
 
   // ---- Ravine edge: boulders and dead trunks for cover along the channel.
   block('boulder-west', 'cover', 8, 18.6, 2, 1.6, 1.2, 0x4a4c48, 'concrete', 'boulder by the channel'),
-  block('boulder-mid', 'cover', 14.5, 19.8, 1.6, 1.4, 1.1, 0x4a4c48, 'concrete', 'boulder by the ravine'),
+  block('boulder-mid', 'cover', 15.2, 19.6, 1.6, 1.4, 1.1, 0x4a4c48, 'concrete', 'boulder on the rise', 2.05),
   block('boulder-east', 'cover', 26, 17.5, 2.2, 1.8, 1.5, 0x4a4c48, 'concrete', 'boulder by the ravine'),
   block('dead-tree-ravine', 'cover', 19.5, 15.8, 0.7, 0.7, 4.5, 0x2e261e, 'wood', 'dead tree trunk'),
 
@@ -345,6 +354,20 @@ export const hollowLaneMap: GrayboxMap = {
   floors,
   geometry: [...solids.map(({ box }) => box), ...details],
   collisions: solids.map(({ collision }) => collision),
+  // A knoll above the ravine, the slide's platform, and a stoop on every house.
+  rises: [
+    rise('ravine-knoll', 13.6, 18.4, 17, 20.8, 1.5, 0x33402a, 'vegetation'), stairs('knoll-west', 10.2, 13.6, 17, 20.8, 'east', 1.5, 0x33402a, 'vegetation', 0, true), stairs('knoll-east', 18.4, 21.8, 17, 20.8, 'west', 1.5, 0x33402a, 'vegetation', 0, true),
+    rise('slide-platform', -25.6, -23.4, 17, 19.2, 1.5, 0x6d5a2c, 'wood'), stairs('slide-steps', -27.4, -25.6, 17.3, 18.9, 'east', 1.5, 0x6d5a2c, 'wood'), stairs('slide-chute', -23.4, -20.2, 17.5, 18.7, 'west', 1.5, 0x8d8f8a, 'metal', 0.1, true),
+    rise('stoop-7', -23, -19, -7.8, -6.5, 0.36, 0x6a6458, 'wood'), rise('stoop-9', 11, 15.4, -10.8, -9.7, 0.36, 0x6a6458, 'wood'), rise('stoop-4', -7, -2.6, 7.6, 8.8, 0.36, 0x6a6458, 'wood'),
+  ],
+  machine: { id: 'ice-cream-van', label: 'ice cream van', position: { x: 13.4, y: 0, z: -4 }, center: { x: 15.4, y: 3.2, z: -5.6 }, radius: 18, color: 0xffd9e6 },
+  decor: [
+    decor('schoolBus', 6.4, -0.3), decor('boxTruck', -18.8, 3), decor('iceCreamVan', 15.4, -5.6),
+    // Halloween, abandoned: pumpkins still lit on every stoop and along the kerb.
+    ...([[-22.6, -6.8], [-19.4, -6.7], [11.4, -9.9], [15, -10], [-6.7, 7.9], [-2.9, 7.8], [-14.8, 5.4], [-2, 5.5], [3.4, -5.5], [-8, -5.4], [10.5, 5.6], [19.9, 1.1], [-22, 9], [22.6, 9.4], [15.8, 18.2], [-24.5, 18.6]] as const).map(([x, z], i) => decor('pumpkin', x, z, { turn: i * 1.9, scale: 0.8 + (i % 3) * 0.25 })),
+    ...([[-13.8, -8.2, 0.4], [3, -9.4, 2], [-12.2, 9.6, 1.2], [24, 14.6, 4]] as const).map(([x, z, turn]) => decor('scarecrow', x, z, { turn })),
+    decor('lights', -22.6, -7, { y: 3.4, to: { x: -16, z: -7 } }), decor('lights', 10, -10.2, { y: 3.4, to: { x: 20, z: -10.2 } }), decor('lights', -10.4, 8.2, { y: 3.4, to: { x: 0.4, z: 8.2 } }),
+  ],
   spawns,
   labels,
   // Only what a street really has: a barricade notice and house numbers.

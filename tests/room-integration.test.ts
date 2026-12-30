@@ -1,3 +1,5 @@
+import { pathBetween } from './support/path';
+import { getMap } from '../shared/maps/registry';
 import { describe, expect, it } from 'vitest';
 import WebSocket from 'ws';
 import type { ClientMessage, RoomSnapshot, ServerMessage } from '../shared/protocol.js';
@@ -384,14 +386,16 @@ describe('real WebSocket room integration', () => {
       expect(motionFeedback.type).toBe('event');
       if (motionFeedback.type === 'event') expect(motionFeedback.position).toBeUndefined();
 
-      for (let index = 0; index < 60; index += 1) {
+      let way: Array<[number, number]> | undefined;
+      for (let index = 0; index < 240; index += 1) {
         const latestPlayers=host.lastSnapshot?.players;
         const entityPosition=latestPlayers?.find(player => player.id === hostWelcome.id)?.position;
         const observerPosition=latestPlayers?.find(player => player.id === observerWelcome.id)?.position;
         if(!entityPosition||!observerPosition)throw new Error('Expected entity and observer positions during active round');
-        const dx=observerPosition.x-entityPosition.x;
-        const dz=observerPosition.z-entityPosition.z;
-        if(Math.hypot(dx,observerPosition.y-entityPosition.y,dz)<=2.1)break;
+        if(Math.hypot(observerPosition.x-entityPosition.x,observerPosition.y-entityPosition.y,observerPosition.z-entityPosition.z)<=2.1)break;
+        way??=pathBetween(getMap('ashgrove-manor'),entityPosition,observerPosition);
+        while(way.length>1&&Math.hypot(way[0][0]-entityPosition.x,way[0][1]-entityPosition.z)<0.4)way.shift();
+        const dx=way[0][0]-entityPosition.x,dz=way[0][1]-entityPosition.z;
         await host.send({ type: 'input', forward: 1, strafe: 0, sprint: false, crouch: false, jump: false, yaw: Math.atan2(-dx,-dz) });
         await waitForSnapshotVersion(host, host.snapshotVersion + 1);
       }

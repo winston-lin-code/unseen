@@ -3,6 +3,23 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Places worth remembering (2026-12-29)
+
+Review against comparable hide-and-hunt games found four gaps: every map was flat, long views ran end to end, nothing in a place could be operated, and six maps shared three sound characters.
+
+- **Raised floors** (`MapRise`, `groundAt`, `canStandAt`): stages, balconies, terraces, stoops, a bandstand that sees over the hedge maze. Server-owned; ledges block walking, sight and bullets; steps are climbed, edges can be dropped off.
+- **One great machine per map** (mall lights, ballroom lights, carousel, ice cream van, house generator): a human starts it with E, and for 25 s its light burns the Unseen and charges torches; then it cools for 55 s. The Unseen can wreck it for 70 s. It plays its own tune from where it stands.
+- **Layouts reworked** on all five maps: new landmarks, staggered cover, second routes kept. `npx tsx tools/map-audit.ts`, before to after: exposed floor (as the audit tool defines it) mall 14 to 9 %, hotel 9 to 7 %, pier 23 to 14 %, lane 33 to 22 %, manor 14 to 12 %; 95th-percentile view 42 to 35 m on the pier, 54 to 44 m on the lane.
+- **Relics moved** closer together in the mall, hotel and pier. Simulated human wins (3 / 5 people, mid skill): mall 25/14 to 63/36 %, hotel 19/8 to 56/51 %, pier 29/14 to 60/34 %; lane 53/38 and manor 60/61 are about as before. The simulation ignores the machine.
+- **Room architecture** (`src/visual/wallDressing.ts`): panelling, wallpaper, cornices, neon, curtains, pictures, siding and litter chosen by the room each wall faces.
+- **Own sound per map**: bed, reverb, ambient events, score notes. Fixed: three maps read another map's walls and floors for muffling and footsteps.
+- **People, guns, the Unseen, hands, HUD, minimap** rebuilt: jointed bodies, new gun models, visible hands; muzzle light cut hard; the Unseen draws nothing at all when hidden and still. The minimap never shows humans the Unseen or its decoys.
+- Fixed: the torch bleached near walls; a role change flashed as a wound; the replay stayed open over the next round.
+
+Checked: unit and live-server suites; `tools/map-walk.ts` walks real sockets to every relic and raised floor and starts the machine on all five maps; each map played in the browser as a human with bots, Purge shooting included. Cost at 1920x1080 on an AMD integrated GPU: 19-20 ms high, 10-12 ms medium, 6.5-7.7 ms low.
+
+Limits: no real people have played this; balance is simulated. Nothing was judged by ear, including the tunes. You cannot walk underneath a raised floor. The machine's light is drawn through walls but only burns in line of sight. The Unseen was not played by hand in this pass. Parity with commercial games is not claimed.
+
 ## Real places (2026-12-29)
 
 - Three new maps, chosen in the lobby: **Starfall Galleria** (a dead mall on Christmas Eve 1986, the new default), **Grand Aspen Hotel** (snowbound hotel with guest corridors, kitchen, ballroom and an open-air hedge maze) and **Merriweather Pier** (fairground with a mirror maze, ghost train, big top, dodgems and a Ferris wheel). They nod to 1980s mall horror and haunted-hotel films; layouts, names, signs and patterns are our own. Hollow Lane and Ashgrove Manor stay. The research facility left the lobby but is kept in `MAPS` as a test range.
@@ -12,7 +29,7 @@ Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket 
 - `shared/maps/kit.ts` builds walls with doors and seeded mazes; `npx tsx tools/map-plan.ts <mapId>` prints a floor plan.
 - Fixed: "Most rattled" was wiped by the automatic return to the lobby; it now shows on the reveal and in the lobby.
 - Checked: 558 unit and 24 live-server tests pass (routes, spawns, second routes, reachability); all five maps opened in the browser; 96-127 draw calls on the new maps against 92-97 on the old ones.
-- Limits: not played by real people yet, so balance on the new maps is unknown. The mirror maze has three working mirrors; its other panels are metal with lit frames. The two moving rides are decoration. Each new map borrows one of the three existing room-sound characters.
+- Limits: not played by real people yet, so balance on the new maps is unknown. The mirror maze has three working mirrors; its other panels are metal with lit frames. The two moving rides are decoration.
 
 ## Real recordings and fear (2026-12-29)
 Recordings were chosen by name, length, loudness and spectrum, not by ear.

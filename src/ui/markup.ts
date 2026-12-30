@@ -4,6 +4,7 @@ import { MAP_IDS, getMap } from '../../shared/maps/registry';
 import { AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
 import { DEFAULT_TOOL, PRIMARY_WEAPONS, PURGE_ROUND_MS, TOOL_KINDS, type PrimaryWeapon, type ToolKind } from '../../shared/wave3';
 import { type ContainmentView, type InteractionPrompt, type KeycapSlot, type LightView, loadoutLabel, resolveRoundWinner, roleDisplayName, secondsText, TOOL_COPY, type WardDisplayState, WEAPON_COPY } from './hudState';
+import { icon, keycapIcon, toolIcon } from './icons';
 
 const ESCAPES:Record<string,string>={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
 
@@ -101,8 +102,8 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       {keys:['Q'],action:'Decoy footsteps ahead'},
       {keys:['R'],action:'Reveal: a scare that shows you'},
       purge
-        ?{keys:['E'],action:'On a downed soldier: feed (heals you) / grab prop'}
-        :{keys:['E'],action:'Snuff lit ward or lantern / grab prop'},
+        ?{keys:['E'],action:'On a downed soldier: feed (heals you) / wreck the machine / grab'}
+        :{keys:['E'],action:'Snuff lit ward or lantern / wreck the machine / grab'},
     ]
     :purge
       ?[
@@ -110,11 +111,11 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
         {keys:['R'],action:'Reload'},
         {keys:['Q'],action:'Swap: primary ⇄ pistol'},
         {keys:['F'],action:'Flashlight (uses battery)'},
-        {keys:['E'],action:'Revive a downed teammate / grab'},
+        {keys:['E'],action:'Revive a downed teammate / start the machine / grab'},
         {keys:['V'],action:'Hold: walkie-talkie (the Unseen hears the squelch)'},
       ]
       :[
-        {keys:['E'],action:'Use: take / place the flame, bind, revive, grab'},
+        {keys:['E'],action:'Use: take / place the flame, bind, revive, start the machine, grab'},
         {keys:['Right-click'],action:'Focus beam (burns the Unseen, drains battery)'},
         {keys:['R','Click'],action:'Stun flare (limited charges)'},
         {keys:['F'],action:'Flashlight (uses battery)'},
@@ -131,6 +132,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
     ...roleEntries,
     {keys:['Click'],action:'Throw held prop'},
     {keys:['Enter'],action:'Chat'},
+    {keys:['M'],action:'Map: small / large / off'},
     {keys:['H'],action:'Hide / show controls'},
     {keys:['Esc'],action:'Free the cursor'},
   ];
@@ -157,7 +159,7 @@ export function getAbilityKeys(role:Role,echo=false,ctx?:LoadoutContext):Ability
 }
 
 function abilityMarkup(a:AbilityKey):string {
-  return `<div class="ability${a.minor?' minor':''}${a.key.length>3?' wide-key':''}"${a.ability?` data-ability="${a.ability}"`:''}${a.slot?` data-slot="${a.slot}"`:''}><kbd>${escapeHtml(a.key)}</kbd><small>${escapeHtml(a.label)}</small>${a.ability?'<span class="cd" aria-hidden="true"></span>':''}${a.ability==='tool'?'<span class="charges hidden" aria-hidden="true"></span>':''}</div>`;
+  return `<div class="ability${a.minor?' minor':''}${a.key.length>3?' wide-key':''}"${a.ability?` data-ability="${a.ability}"`:''}${a.slot?` data-slot="${a.slot}"`:''}><span class="ability-icon" data-icon="${escapeHtml(a.label)}">${icon(keycapIcon(a.label,a.slot))}</span><kbd>${escapeHtml(a.key)}</kbd><small>${escapeHtml(a.label)}</small>${a.ability?'<span class="cd" aria-hidden="true"></span>':''}${a.ability==='tool'?'<span class="charges hidden" aria-hidden="true"></span>':''}</div>`;
 }
 
 /** Keycaps in two groups, so a narrow HUD breaks between groups and never strands a single key. */
@@ -177,6 +179,7 @@ const HOW_TO_PLAY=`<ol class="howto-steps">
 <li><strong>Hunt: tools.</strong> Pick one in the lobby, use it with <kbd>G</kbd>. The fallen become <strong>Echoes</strong> who can ping the Unseen with <kbd>Q</kbd> until a friend revives them with <kbd>E</kbd>.</li>
 <li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>E</kbd> revive. Kill it to win. It wins by downing every soldier or surviving the clock.</li>
 <li><strong>Playing the Unseen:</strong> <kbd>Click</kbd> slashes. <kbd>Space</kbd> at a wall clings to it, then <kbd>Click</kbd> pounces. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a downed soldier feeds and heals you.</li>
+<li><strong>Every place has one great machine</strong> (the cross-shaped mark on your map). Humans start it with <kbd>E</kbd>: while it runs, its light burns the Unseen. The Unseen can wreck it.</li>
 <li><strong>Fear is a signal.</strong> Whipping around, a shaking voice, and being hurt, alone or in the dark all raise it. The Unseen hears frightened hearts and can whisper to the most scared player alone, and they start to see and hear things nobody else does. Ask your friends. Stay together in the light to calm down.</li>
 <li><strong>Omens</strong> bend one rule for a short while. Read the banner at the top.</li>
 <li>In a round, <kbd>Esc</kbd> shows every control. Afterwards, a <strong>replay</strong> reveals where the Unseen really was.</li>
@@ -210,7 +213,7 @@ export function renderLoadoutMarkup(model:LoadoutModel):string {
 function picked(line:string):string { return `<p class="loadout-picked">${escapeHtml(line)}</p>`; }
 
 function loadoutCard(kind:'tool'|'primary',value:string,name:string,meta:string,line:string,pressed:boolean):string {
-  return `<button type="button" class="loadout-card loadout-${escapeHtml(value)}" data-loadout="${kind}" data-value="${escapeHtml(value)}" aria-pressed="${pressed}"><span class="loadout-icon" aria-hidden="true"></span><span class="loadout-name">${escapeHtml(name)}</span><span class="loadout-meta">${escapeHtml(meta)}</span><span class="loadout-line">${escapeHtml(line)}</span></button>`;
+  return `<button type="button" class="loadout-card loadout-${escapeHtml(value)}" data-loadout="${kind}" data-value="${escapeHtml(value)}" aria-pressed="${pressed}"><span class="loadout-icon" aria-hidden="true">${icon(kind==='tool'?toolIcon(value as ToolKind):'fire')}</span><span class="loadout-name">${escapeHtml(name)}</span><span class="loadout-meta">${escapeHtml(meta)}</span><span class="loadout-line">${escapeHtml(line)}</span></button>`;
 }
 
 export interface IntroModel { name:string; code:string; invited:boolean }
@@ -337,26 +340,31 @@ export function renderHudMarkup(m:HudModel):string {
 <div id="phaseBanner" class="phase-banner hidden" role="alert"></div>
 <div id="unveilAlert" class="unveil-alert hidden" role="alert"></div>
 <div id="echoBar" class="echo-bar hidden" role="status"></div>
+<div id="pingArrow" class="ping-arrow hidden" aria-live="polite"></div>
 <div id="motionToast" class="motion-toast hidden" role="status" aria-live="assertive"></div>
 <div id="scanToast" class="motion-toast scan-toast hidden" role="status" aria-live="assertive"></div>
-<div id="omenBanner" class="omen-banner hidden" role="alert"></div>
-${renderRoleBannerMarkup(m)}</div>
+<div id="omenBanner" class="omen-banner hidden" role="alert"></div></div>
+${renderRoleBannerMarkup(m)}
 <div id="channelBar" class="channel-bar hidden" role="status"><div id="channelLabel" class="channel-label"></div><div class="channel-track"><div id="channelFill" class="channel-fill"></div></div></div>
 <div id="interaction" class="interaction hidden"></div>
-<div id="pingArrow" class="ping-arrow hidden" aria-live="polite"></div>
 <div class="hud-area hud-tl">
+<div id="minimap" class="minimap" role="img" aria-label="Map of the area around you"><span class="minimap-key"><kbd>M</kbd><span class="minimap-key-text">Map</span></span></div>
 <div class="topbar"><span class="status-pill role-pill role-${m.role}">${escapeHtml(roleName)}</span><span class="status-pill">${escapeHtml((MODE_COPY[m.mode]??MODE_COPY.hunt).name)}</span><span class="status-pill pill-map">${escapeHtml(m.mapName)}</span><span id="roundTimer" class="status-pill timer hidden" aria-label="${timerLabel}" title="${timerTitle}"></span></div>
-<div id="gameInfo" class="game-info role-${m.role}"><div id="gameObjective" class="game-objective"></div><div id="gameObjectiveShort" class="game-objective-short"></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div><ul id="wardList" class="ward-list hidden" aria-label="Wards"></ul><div id="veilMeter" class="meter veil-meter hidden"><div class="meter-row"><span id="veilLabel" class="meter-label">${entity?'Your veil':'Unseen veil'}</span><span id="veilValue" class="meter-value"></span></div><div class="meter-track"><div id="veilFill" class="meter-fill"></div></div></div><div id="statusChips" class="status-chips" aria-live="polite"></div></div>
+<div id="gameInfo" class="game-info role-${m.role}"><div id="gameObjective" class="game-objective"></div><div id="gameObjectiveShort" class="game-objective-short"></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div><ul id="wardList" class="ward-list hidden" aria-label="Wards"></ul>${entity?'':veilMeter('Unseen veil')}<div id="statusChips" class="status-chips" aria-live="polite"></div></div>
 <section id="controlsPanel" class="controls-panel${m.controlsCollapsed?' collapsed':''}"><button id="controlsToggle" class="controls-toggle" type="button" aria-expanded="${!m.controlsCollapsed}" aria-controls="gameControls"><span>Controls</span><kbd>H</kbd></button><ul id="gameControls" class="game-controls">${getControlEntries(m.role,{mode:m.mode,tool:m.tool}).map(c=>`<li><span class="keys">${kbd(c.keys)}</span><span>${escapeHtml(c.action)}</span></li>`).join('')}</ul></section>
 </div>
 <div class="hud-area hud-tr"><div class="tray-spacer" aria-hidden="true"></div><div class="room-actions">${m.isHost?'<button id="endRound" class="hud-button end-round" type="button" aria-label="End the round and return everyone to the lobby">End round → lobby</button>':''}<button id="leaveRoom" class="hud-button" type="button" aria-label="Leave room and return to the intro">Leave room</button></div></div>
 <div class="hud-area hud-feed"><div id="eventFeed" class="event-feed" role="log" aria-live="polite" aria-relevant="additions"></div></div>
 ${renderPlayCardMarkup(m)}
 <div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat <kbd>Enter</kbd></label><input id="chatInput" maxlength="120" placeholder="Say something… Enter to send" autocomplete="off" enterkeyhint="send"></div><div class="vitals"><div id="gear" class="gear">${entity
-  ?'<div id="hungerMeter" class="meter hunger-meter hidden"><div class="meter-row"><span id="hungerLabel" class="meter-label">Hunger</span><span id="hungerValue" class="meter-value"></span></div><div class="meter-track"><div id="hungerFill" class="meter-fill"></div></div></div>'
-  :`<div id="batteryMeter" class="meter battery-meter hidden"><div class="meter-row"><span id="batteryLabel" class="meter-label">Battery</span><span id="batteryValue" class="meter-value"></span></div><div class="meter-track"><div id="batteryFill" class="meter-fill"></div></div></div>${soldier?'':'<div id="flareMeter" class="flare-meter hidden"><span class="meter-label">Flares</span><span id="flarePips" class="flare-pips"></span></div>'}`}</div><div class="vitals-row${entity?' entity-state':''}"><span class="health-label" id="healthLabel"></span><span class="health-value" id="healthValue"></span></div>${entity?'':'<div class="healthbar"><div id="healthFill"></div></div>'}</div></div>
+  ?veilMeter('Your veil')+'<div id="hungerMeter" class="meter hunger-meter hidden"><span class="meter-icon">'+icon('hunger')+'</span><div class="meter-row"><span id="hungerLabel" class="meter-label">Hunger</span><span id="hungerValue" class="meter-value"></span></div><div class="meter-track"><div id="hungerFill" class="meter-fill"></div></div></div>'
+  :`<div id="batteryMeter" class="meter battery-meter hidden"><span class="meter-icon">${icon('battery')}</span><div class="meter-row"><span id="batteryLabel" class="meter-label">Battery</span><span id="batteryValue" class="meter-value"></span></div><div class="meter-track"><div id="batteryFill" class="meter-fill"></div></div></div>${soldier?'':'<div id="flareMeter" class="flare-meter hidden"><span class="meter-icon">'+icon('flare')+'</span><span class="meter-label">Flares</span><span id="flarePips" class="flare-pips"></span></div>'}`}</div><div id="healthRow" class="vitals-row${entity?' entity-state':''}"><span class="meter-icon">${icon(entity?'reveal':'heart')}</span><span class="health-label" id="healthLabel"></span><span class="health-value" id="healthValue"></span>${entity?'':'<div class="healthbar"><div id="healthFill"></div></div>'}</div></div></div>
 <div class="hud-area hud-br">${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
 <div id="downOverlay" class="down-overlay hidden" role="alert"></div>`;
+}
+
+function veilMeter(label:string):string {
+  return `<div id="veilMeter" class="meter veil-meter hidden"><span class="meter-icon">${icon('veil')}</span><div class="meter-row"><span id="veilLabel" class="meter-label">${label}</span><span id="veilValue" class="meter-value"></span></div><div class="meter-track"><div id="veilFill" class="meter-fill"></div></div></div>`;
 }
 
 function briefActions(actions:RoleBrief['actions']):string {
@@ -407,6 +415,9 @@ export function renderInteractionPrompt(prompt:InteractionPrompt):string {
     case 'snuffLantern':return '<kbd>E</kbd> Snuff the lantern';
     case 'needFlame':return `<span class="held">Ward ${escapeHtml(prompt.label)} is dark</span> <span class="sep">·</span> bring a flame from a lit ward`;
     case 'flameWait':return `<span class="held">Flame returns in ${prompt.seconds} s</span>`;
+    case 'machine':return `<kbd>E</kbd> Start the <strong>${escapeHtml(prompt.label)}</strong> <span class="sep">·</span> <span class="held">its light burns the Unseen</span>`;
+    case 'wreck':return `<kbd>E</kbd> Wreck the <strong>${escapeHtml(prompt.label)}</strong>`;
+    case 'machineWait':return `<span class="held">${escapeHtml(prompt.label)} ${prompt.wrecked?'wrecked':'cooling down'}: ${prompt.seconds} s</span>`;
     case 'cling':return '<kbd>Space</kbd> Cling to the wall';
     case 'grab':return `<kbd>E</kbd> Grab ${escapeHtml(prompt.item)}`;
     case 'feed':return `<kbd>E</kbd> Feed on <strong>${escapeHtml(prompt.name)}</strong> <span class="sep">·</span> <span class="held">heals you</span>`;
@@ -426,7 +437,7 @@ export function renderContainmentMarkup(view:ContainmentView):string {
 
 const WARD_STATE_TEXT:Record<WardDisplayState,string>={lit:'Lit',snuffing:'Snuffing!',channeling:'Kindling',dark:'Dark'};
 export function renderWardListMarkup(wards:Array<{ward:WardState;state:WardDisplayState}>):string {
-  return wards.map(({ward,state})=>`<li class="ward ward-${state}"><span class="ward-dot" aria-hidden="true"></span><span class="ward-name">${escapeHtml(ward.label)}</span><span class="ward-way" data-ward-way="${escapeHtml(ward.id)}"><span class="ward-arrow" aria-hidden="true">↑</span><span class="ward-metres"></span></span><span class="ward-state">${WARD_STATE_TEXT[state]}${state==='channeling'&&ward.progress>0?` ${Math.round(Math.min(1,ward.progress)*100)}%`:''}</span></li>`).join('');
+  return wards.map(({ward,state})=>`<li class="ward ward-${state}" data-ward="${escapeHtml(ward.id)}"><span class="ward-dot" aria-hidden="true"></span><span class="ward-name">${escapeHtml(ward.label)}</span><span class="ward-way" data-ward-way="${escapeHtml(ward.id)}"><span class="ward-arrow" aria-hidden="true">↑</span><span class="ward-metres"></span></span><span class="ward-state">${WARD_STATE_TEXT[state]}${state==='channeling'&&ward.progress>0?` ${Math.round(Math.min(1,ward.progress)*100)}%`:''}</span></li>`).join('');
 }
 
 /** Omen banner content (big title + rule line). */

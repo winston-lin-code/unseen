@@ -13,7 +13,11 @@ import { MirrorVisuals } from './visual/mirrors';
 import { PolaroidRenderer } from './visual/polaroid';
 import { SoundSight } from './visual/soundSight';
 import { Viewmodel } from './visual/viewmodel';
-import { inferShotWeapon, omenGrade, omenStutter, WEAPON_FEEL, type OmenGrade } from './visual/wave3Math';
+import { groundAt } from '../shared/maps/mapRules';
+import { MachineView } from './visual/machine';
+import { rayWallDistance, collisionSpans, segmentBoxEntry } from '../shared/wave3Rules';
+import { HandsView, type HandGesture, type HandsState } from './visual/hands';
+import { drawsTracer, inferShotWeapon, omenGrade, omenStutter, WEAPON_FEEL, type OmenGrade } from './visual/wave3Math';
 import type { MapMood } from './visual/mapMood';
 import { blackoutStrengthAt, ObjectiveVisuals } from './visual/objectives';
 import { createLanternModel, veilOf } from './visual/avatars';
@@ -74,6 +78,8 @@ const MAP_POINT_LIGHTS = 5;
 const FLASHLIGHT_INTENSITY = 38;
 const FLASHLIGHT_DECAY = 1;
 const FLASHLIGHT_RANGE = 42;
+/** Closer than this (m) the beam starts to dim itself. */
+const NEAR_WALL = 6;
 const FLASHLIGHT_ANGLE = 0.46;
 /** Focus beam: narrower, brighter, hotter (burns the Unseen's veil). */
 const FOCUS_ANGLE = 0.2;
@@ -198,8 +204,13 @@ export class FacilityWorld {
   // ---- Wave 3 ----
   private readonly combat: CombatEffects;
   private readonly viewmodel: Viewmodel;
+  private readonly hands: HandsView;
+  private readonly handsState: HandsState = { mode: 'none', light: 0, focus: 0, cling: false };
   private readonly soundSight: SoundSight;
   private readonly mirrors: MirrorVisuals;
+  private readonly machine: MachineView;
+  private nearWall = 1;
+  private nearWallTarget = 1;
   private polaroid?: PolaroidRenderer;
   private activeMap?: GrayboxMap;
   private readonly collisionTops = new Map<string, number>();
@@ -264,9 +275,13 @@ export class FacilityWorld {
     this.scene.add(this.combat.root);
     this.viewmodel = new Viewmodel(this.textures);
     this.camera.add(this.viewmodel.root);
+    this.hands = new HandsView(this.textures);
+    this.camera.add(this.hands.root);
     this.soundSight = new SoundSight(this.textures);
     this.scene.add(this.soundSight.root);
     this.mirrors = new MirrorVisuals(this.textures);
+    this.machine = new MachineView(this.textures);
+    this.scene.add(this.machine.group);
     this.scene.add(this.mirrors.root);
     this.post = new PostFX(this.renderer, this.scene, this.camera);
 
@@ -396,6 +411,7 @@ export class FacilityWorld {
     this.collisionTops.clear();
     for (const box of map.geometry) if (box.collisionId) this.collisionTops.set(box.collisionId, box.position.y + box.size.y / 2);
     this.mirrors.build(map.mirrors, built.theme);
+    this.machine.setMap(map);
     this.flickerLights = built.lights.flatMap((entry) => (entry.light ? [entry.light] : []));
     this.lightDim.length = built.lights.length;
     this.lightDim.fill(0);
@@ -457,6 +473,7 @@ export class FacilityWorld {
     this.syncWardLights(snapshot.wards);
     this.objectives.syncBlackouts(snapshot.blackouts, serverNow);
     this.objectives.syncLanterns((snapshot as RoomSnapshot & { lanterns?: Array<{ id: string; position: { x: number; y: number; z: number }; gutterAt: number }> }).lanterns);
+    this.machine.setState(snapshot.phase === 'playing' ? snapshot.machine : undefined);
     this.updateWave3(snapshot, localId, now);
   }
 
@@ -494,13 +511,15 @@ export class FacilityWorld {
     this.viewmodel.fire(weapon);
     this.camera.updateMatrixWorld();
     this.viewmodel.muzzleWorld(this.v3);
-    this.combat.lightFlash(this.v3, 0xffb870, WEAPON_FEEL[weapon].flashLight, 0.06, 9);
+    // Lit from between eye and muzzle, not the tip: a gun poked at a wall must not white it out.
+    this.combat.muzzleLight(this.v3.lerp(this.camera.position, 0.6), WEAPON_FEEL[weapon].flashLight, this.lastLocalFireAt);
   }
 
   /**
-   * A 'shot' event: tracers to every impact, a muzzle flash at the shooter (skipped for the local
-   * shooter's own predicted shot), sparks + bullet holes at impacts, and ichor + a shimmer flare on
-   * the Unseen when it was hit. Visible to everyone: a shot reveals its shooter.
+   * A 'shot' event: a tracer for some rounds, a small muzzle flash at the shooter (skipped for the
+   * local shooter's own predicted shot), a dust puff, a spark or two and a bullet hole where it
+   * lands, and blood + a faint shimmer on the Unseen when it was hit. A shot reveals its shooter,
+   * but nothing here may hide the target: blood is the only effect meant to stand out.
    */
   onShot(shot: ShotVisual, localId: string, weapon?: WeaponKind) {
     if (!shot || !shot.from || !Array.isArray(shot.to)) return;
@@ -511,38 +530,48 @@ export class FacilityWorld {
     const own = shot.by === localId;
     const predicted = own && now - this.lastLocalFireAt < 450;
     if (own && !predicted) this.fireLocal(kind);
-    if (!own) this.combat.muzzleFlash(shot.from, feel.flashSize, feel.flashLight, now);
+    if (!own) {
+      // A teammate firing right beside you must not fill your view.
+      const near = this.camera.position.distanceTo(this.scratch.set(shot.from.x, shot.from.y, shot.from.z));
+      this.combat.muzzleFlash(shot.from, Math.min(feel.flashSize, near * 0.12), feel.flashLight, now);
+    }
     // The local shooter's tracer starts at the viewmodel muzzle, not the eye.
     const origin = own ? this.viewmodel.muzzleWorld(this.v3) : shot.from;
-    const from = own && this.viewmodel.kind ? { x: origin.x, y: origin.y, z: origin.z } : shot.from;
+    const from = own && this.viewmodel.kind ? origin : shot.from;
     let entity: PlayerState | undefined;
     if (shot.hit) for (const p of this.latestPlayers.values()) if (p.role === 'entity') { entity = p; break; }
     let hitPoint: Vec3Like | undefined;
     let hitDist = Infinity;
-    for (const to of shot.to) {
+    const round = this.combat.countShot(own);
+    for (let i = 0; i < shot.to.length; i++) {
+      const to = shot.to[i];
       if (!to) continue;
-      this.combat.tracer(from, to, now, kind === 'shotgun' ? 0.008 : 0.012);
+      if (drawsTracer(kind, own, round, i)) this.combat.tracer(from, to, now, 0.004, own ? 2.5 : 0.4);
       if (entity) {
         const d = Math.hypot(to.x - entity.position.x, to.z - entity.position.z);
         if (d < hitDist) { hitDist = d; hitPoint = to; }
       }
     }
+    let sparks = kind === 'shotgun' ? 3 : 2;
     for (const to of shot.to) {
       if (!to || (hitPoint === to && hitDist < 1.2)) continue;
       const normal = this.surfaceNormalAt(to);
-      this.scratch.set(to.x, to.y, to.z);
-      this.effects.burst(this.scratch, kind === 'shotgun' ? 4 : 7, 0xffc27a, { speed: 3.4, up: 0.8, life: 0.28, size: 0.025, gravity: 9, drag: 2, jitter: 0.02 });
-      if (normal) {
-        this.effects.burst(this.scratch, 3, 0xa8a090, { speed: 0.9, up: 0.4, life: 0.8, size: 0.07, gravity: 0.6, drag: 2.5, alpha: 0.3 });
-        this.combat.decal(to, normal);
-      }
+      // Pellets that ended in the Unseen strike no sparks: the blood below speaks for them.
+      if (!normal && entity && Math.hypot(to.x - entity.position.x, to.z - entity.position.z) < 1.2) continue;
+      this.combat.dust(to, normal, kind === 'shotgun' ? 0.07 : 0.1);
+      if (!normal) continue;
+      this.combat.decal(to, normal);
+      if (sparks <= 0) continue;
+      const count = kind === 'shotgun' ? 1 : 2;
+      sparks -= count;
+      this.effects.burst(this.scratch.set(to.x, to.y, to.z), count, 0xff9a48, { speed: 2.6, up: 0.6, life: 0.14, size: 0.016, gravity: 9, drag: 2, jitter: 0.02, alpha: 0.7 });
     }
     if (entity && hitPoint && hitDist < 1.2) {
       const len = Math.hypot(hitPoint.x - from.x, hitPoint.y - from.y, hitPoint.z - from.z) || 1;
-      const dir = { x: (hitPoint.x - from.x) / len, y: (hitPoint.y - from.y) / len, z: (hitPoint.z - from.z) / len };
+      const dir = this.desiredDir.set((hitPoint.x - from.x) / len, (hitPoint.y - from.y) / len, (hitPoint.z - from.z) / len);
       this.combat.ichor(hitPoint, dir, kind === 'shotgun' ? 34 : 16, kind === 'shotgun' ? 1.3 : 1);
       const avatar = this.avatars.get(entity.id) as (Avatar & { flare?: (amount: number) => void }) | undefined;
-      avatar?.flare?.(kind === 'shotgun' ? 1 : 0.55);
+      avatar?.flare?.(kind === 'shotgun' ? 0.5 : 0.2);
       if (entity.id === localId) this.effects.addPulse(0.5);
     }
     // The Unseen sees every shot ripple, even far through walls.
@@ -585,6 +614,7 @@ export class FacilityWorld {
         const hidden: THREE.Object3D[] = [];
         const hide = (o: THREE.Object3D) => { if (o.visible) { o.visible = false; hidden.push(o); } };
         hide(this.viewmodel.root);
+        hide(this.hands.root);
         hide(this.heldLantern.group);
         hide(this.soundSight.root);
         hide(this.grabRing);
@@ -648,8 +678,8 @@ export class FacilityWorld {
 
   /** Outward surface normal at an impact point from map collision data (undefined in open air). */
   private surfaceNormalAt(p: Vec3Like): Vec3Like | undefined {
-    if (p.y <= 0.08) return { x: 0, y: 1, z: 0 };
     const map = this.activeMap;
+    if (p.y <= (map ? groundAt(map, p.x, p.z) : 0) + 0.08) return { x: 0, y: 1, z: 0 };
     if (!map) return undefined;
     let best: Vec3Like | undefined;
     let bestGap = 0.14;
@@ -662,6 +692,39 @@ export class FacilityWorld {
       for (const [gap, nx, nz] of faces) if (gap < bestGap) { bestGap = gap; best = { x: nx, y: 0, z: nz }; }
     }
     return best;
+  }
+
+  /** What the local player has in hand, from server state. Soldiers' hands are on their gun. */
+  private updateHands(dt: number, time: number) {
+    const p = this.localPlayer, s = this.handsState;
+    const gun = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
+    s.mode = !p || !p.alive ? 'none' : p.role === 'entity' ? 'claws' : p.carrying ? 'carry' : gun ? 'none' : veilOf(p).lantern ? 'lantern' : 'torch';
+    s.tool = p?.tool && (p.toolCharges ?? 1) > 0 ? p.tool : undefined;
+    s.light = this.flashlightPower * (1 - 0.9 * this.flashBlackout);
+    s.focus = this.focus;
+    s.cling = !!p?.cling;
+    this.hands.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, s, this.reducedMotion);
+  }
+
+  /** The local player's hands act out an ability the moment the key is pressed. */
+  playGesture(gesture: HandGesture) { this.hands.play(gesture); }
+
+  /** The local player's flare flies until it meets a wall. */
+  throwFlare() {
+    this.camera.updateMatrixWorld();
+    const p = this.camera.position, d = this.v3.set(0, 0, -1).applyQuaternion(this.camera.quaternion), reach = 9;
+    let travel = reach;
+    if (this.activeMap) {
+      const end = { x: p.x + d.x * reach, z: p.z + d.z * reach }, spans = collisionSpans(this.activeMap);
+      for (const c of this.activeMap.collisions) {
+        const t = segmentBoxEntry(p, end, c), span = spans.get(c.id);
+        if (t === undefined || t <= 0) continue;
+        const y = p.y + d.y * reach * t;
+        if (span && (y < span[0] || y > span[1])) continue;
+        travel = Math.min(travel, reach * t);
+      }
+    }
+    this.effects.throwFlare(travel);
   }
 
   private updateWave3Frame(dt: number, time: number, now: number, serverNow: number) {
@@ -698,9 +761,10 @@ export class FacilityWorld {
 
     const local = this.localPlayer;
     const wanted = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
-    this.viewmodel.setKind(local && local.alive && local.role === 'human' ? wanted : null);
+    this.viewmodel.setKind(local && local.alive && local.role === 'human' && !local.carrying ? wanted : null);
     this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.reducedMotion);
 
+    this.updateHands(dt, time);
     this.combat.update(dt, performance.now());
     this.soundSight.update(dt, now);
 
@@ -1029,6 +1093,15 @@ export class FacilityWorld {
   /** Short visual effect. Without a position it plays just in front of the camera. */
   playEffect(kind: VisualEffectKind, position?: { x: number; y: number; z: number }) {
     this.camera.updateMatrixWorld();
+    // Lamps caught in a blackout spit a few sparks as they die.
+    if (kind === 'blackout' && position && this.built) {
+      let popped = 0;
+      for (const { planned } of this.built.lights) {
+        if (popped >= 5 || Math.hypot(planned.position.x - position.x, planned.position.z - position.z) > 9) continue;
+        popped++;
+        this.effects.burst(planned.position, 5, 0xffc890, { speed: 1.6, up: 0, life: 0.8, size: 0.025, gravity: 6, drag: 0.8 });
+      }
+    }
     this.effects.play(kind, position);
   }
 
@@ -1054,6 +1127,17 @@ export class FacilityWorld {
 
   setCameraPosition(p: { x: number; y: number; z: number }, yaw: number, pitch: number, crouching = false) {
     this.setCameraPose(p, yaw, pitch, { crouching });
+  }
+
+  /** Eyes adjust: a beam on a wall at arm's length would otherwise bleach it to white. Looks only. */
+  private nearWallDim(dt: number): number {
+    if (this.activeMap && this.frameIndex % 4 === 0) {
+      const at = this.flashlight.position, near = rayWallDistance(this.activeMap, at, this.flashDir, NEAR_WALL);
+      const floor = this.flashDir.y < -0.05 ? (at.y - groundAt(this.activeMap, at.x, at.z)) / -this.flashDir.y : NEAR_WALL;
+      this.nearWallTarget = Math.max(0.1, Math.min(1, (Math.min(near, floor) / NEAR_WALL) ** 1.6));
+    }
+    this.nearWall += (this.nearWallTarget - this.nearWall) * Math.min(1, dt * 9);
+    return this.nearWall;
   }
 
   private updateFlashlight(dt: number, time: number) {
@@ -1083,7 +1167,7 @@ export class FacilityWorld {
     // Inside a blackout the torch sputters near-dead.
     const sputter = this.flashBlackout > 0.01 ? 1 - this.flashBlackout * (0.92 - 0.25 * Math.max(0, Math.sin(time * 37)) * (Math.sin(time * 5.3) > 0.6 ? 1 : 0)) : 1;
     const proximity = this.proximityFactor(dt, time);
-    this.flashlight.intensity = FLASHLIGHT_INTENSITY * (1 + (FOCUS_BOOST - 1) * this.focus) * this.flashlightPower * glitch * sputter * proximity;
+    this.flashlight.intensity = FLASHLIGHT_INTENSITY * this.nearWallDim(dt) * (1 + (FOCUS_BOOST - 1) * this.focus) * this.flashlightPower * glitch * sputter * proximity;
 
     const dust = this.dust.material.uniforms;
     dust.uTime.value = time;
@@ -1135,6 +1219,7 @@ export class FacilityWorld {
       }
       updateMapLights(lights, time);
     }
+    this.machine.update(dt, time, this.reducedMotion);
     const regionFill = this.wardLights.length ? this.updateWardLights(dt, time, serverNow) : 1;
     this.updateWave3Frame(dt, time, now, serverNow);
     this.objectives.syncRevives(this.worldPlayers, serverNow);

@@ -1,5 +1,4 @@
 /** Renders every sample, bed and room and prints level, brightness and cost: `npx tsx tools/audio/measure.ts`. */
-import { MAP_IDS } from '../../shared/maps/registry';
 import { renderBed, renderFireLoop, renderImpulse, renderSample, SAMPLE_NAMES, sampleVariants } from '../../src/soundscape/samples';
 
 const RATE = 32000;
@@ -15,5 +14,5 @@ let total = 0;
 const timed = <T,>(fn: () => T): [T, number] => { const t = performance.now(); const v = fn(); const ms = performance.now() - t; total += ms; return [v, ms]; };
 for (const name of SAMPLE_NAMES) for (let v = 0; v < sampleVariants(name); v++) { const [d, ms] = timed(() => renderSample(name, v, RATE)); if (v === 0 || process.argv.includes('--all')) report(`${name}#${v}`, d, RATE, ms); }
 { const [d, ms] = timed(() => renderFireLoop(RATE)); report('fireLoop', d, RATE, ms); }
-for (const id of MAP_IDS) { const [b, ms] = timed(() => renderBed(id, 24000)); report(`bed ${id}`, b[0], 24000, ms); const [r, ms2] = timed(() => renderImpulse(id, 48000)); report(`room ${id}`, r[0], 48000, ms2); }
+for (const id of ["research-facility", "hollow-lane", "ashgrove-manor"] as const) { const [b, ms] = timed(() => renderBed(id, 24000)); report(`bed ${id}`, b[0], 24000, ms); const [r, ms2] = timed(() => renderImpulse(id, 48000)); report(`room ${id}`, r[0], 48000, ms2); }
 console.log(`total render ${total.toFixed(0)} ms`);

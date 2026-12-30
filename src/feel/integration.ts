@@ -9,12 +9,13 @@
 import type { PhantomEvent, PhantomKind } from '../../shared/fear';
 import type { AbilityName, MotionBearing, NoiseState, PlayerState, PropState, RoomSnapshot, Role, RoundWinner, ServerMessage, Vec3 } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
-import { pointBlocked } from '../../shared/maps/mapRules';
+import { canStandAt, groundAt } from '../../shared/maps/mapRules';
 import { carriedPropOffset } from '../../shared/physics';
 import { CAMERA_LIMITS, CAMERA_PROFILES, CameraFeel } from './camera';
 import { EVENT_THRESHOLDS, SnapshotEventDetector, bindingHourActive, lanternFields, lightFields, longDarkActive, objectiveFields, type FeelEvent } from './events';
 import { evaluateProximity, type ProximityStep } from './proximity';
 import { INTERPOLATION_TUNING, LocalMotionPredictor, ServerClock, SnapshotInterpolator, type CollideFn } from './interpolation';
+import type { HandGesture } from '../visual/hands';
 import type { AudioListenerPose, AudioPosition, AudioRole, FootstepOptions, ImpactKind, RoundTransition, AudioCue, ChannelKind, FireSource } from '../audio';
 import { FIRE_JITTER_MS } from '../../shared/wave3Rules';
 import { CLING_HEIGHT, OMEN_COPY, OMEN_KINDS, WEAPONS, type OmenKind, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
@@ -24,7 +25,7 @@ import { inferShotWeapon, omenEnvelope, pounceArc, pounceProgress, WEAPON_FEEL }
 export type ShotEventData = NonNullable<Extract<ServerMessage, { type: 'event' }>['shot']>;
 export type Wave3WorldEffect = 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
 
-export type FeelEffectKind = 'flare' | 'attack' | 'hit' | 'incapacitated' | 'reveal' | 'throw' | 'whisper' | 'disturb';
+export type FeelEffectKind = 'flare' | 'attack' | 'hit' | 'incapacitated' | 'reveal' | 'throw' | 'whisper' | 'disturb' | 'blackout' | 'decoy' | 'motion';
 
 export interface CameraPoseOptions { crouching: boolean; roll: number; fovOffset: number; bobY: number }
 
@@ -35,6 +36,10 @@ export interface FeelWorld {
   setCameraPosition(p: Vec3, yaw: number, pitch: number, crouching?: boolean): void;
   setCameraPose?(p: Vec3, yaw: number, pitch: number, options: CameraPoseOptions): void;
   playEffect?(kind: FeelEffectKind, position?: Vec3): void;
+  /** First-person hands act out an ability. */
+  playGesture?(gesture: HandGesture): void;
+  /** The local player's flare leaves their hand. */
+  throwFlare?(): void;
   // ---- Wave 3 (optional; FacilityWorld implements them) ----
   onShot?(shot: ShotEventData, localId: string, weapon?: WeaponKind): void;
   onPhoto?(photo: PhotoEvent, localId: string): void;
@@ -83,6 +88,8 @@ export interface FeelAudio {
   /** Flames to sonify this frame (carriers + dropped lanterns). */
   setFireSources(sources: readonly FireSource[]): void;
   // ---- Wave 3 (optional; GameAudio implements them) ----
+  machineNote?(mapId: RoomSnapshot['mapId'], index: number, position: AudioPosition): number;
+  machineTurn?(phase: 'running' | 'resting' | 'wrecked', position: AudioPosition): void;
   shot?(kind: WeaponKind, position?: AudioPosition): void;
   dryFire?(): void;
   reload?(kind: WeaponKind, reloadMs?: number, position?: AudioPosition): void;
@@ -132,6 +139,11 @@ export interface FeelCameraPose {
 export type LocalAbility = 'attack' | 'flare' | 'whisper' | 'disturb' | 'reveal' | 'motion' | 'flashlight' | 'blackout' | 'decoy' | 'ping';
 export const LOCAL_ABILITIES: readonly LocalAbility[] = ['attack', 'flare', 'whisper', 'disturb', 'reveal', 'motion', 'flashlight', 'blackout', 'decoy', 'ping'];
 
+const HUMAN_ABILITIES: ReadonlySet<LocalAbility> = new Set(['flare', 'flashlight', 'motion']);
+const GESTURES: Partial<Record<LocalAbility, HandGesture>> = {
+  attack: 'slash', flare: 'throw', motion: 'scan', flashlight: 'toggle', blackout: 'blackout', decoy: 'decoy', reveal: 'reveal', whisper: 'whisper', disturb: 'disturb',
+};
+
 /** Tuning for dread, remote footsteps and cosmetic cue gating. */
 export const FEEL_TUNING = {
   /** Legacy continuous proximity curve (kept for `threatFromDistance`; drives nothing). */
@@ -141,7 +153,7 @@ export const FEEL_TUNING = {
   /** Cosmetic throttles used only when the server has not reported a cooldown for that ability. */
   localAttackThrottleMs: 1200,
   localFlareThrottleMs: 8000,
-  localMirrorMs: { attack: 1200, flare: 8000, blackout: 15000, decoy: 9000, flashlight: 250, ping: 6000 } as Partial<Record<LocalAbility, number>>,
+  localMirrorMs: { attack: 1200, flare: 8000, blackout: 15000, decoy: 9000, flashlight: 250, ping: 6000, motion: 2500, whisper: 7000, disturb: 6000, reveal: 12000 } as Partial<Record<LocalAbility, number>>,
   /** With server cooldowns: minimum gap covering the round trip before the snapshot echoes the new ready-at. */
   serverCooldownEchoMs: 400,
   /** Accept a local cue this early (ms) before the server ready-at (clock jitter). */
@@ -239,8 +251,9 @@ export function createMapCollider(mapId: string): CollideFn {
     const nx = Math.max(map.bounds.minX + 0.38, Math.min(map.bounds.maxX - 0.38, from.x + dx));
     const nz = Math.max(map.bounds.minZ + 0.38, Math.min(map.bounds.maxZ - 0.38, from.z + dz));
     let x = from.x, z = from.z;
-    if (!pointBlocked(map, nx, from.z)) x = nx;
-    if (!pointBlocked(map, x, nz)) z = nz;
+    // The server's height trails by a snapshot, so judge ledges from the floor underfoot.
+    if (canStandAt(map, nx, from.z, Math.max(from.y ?? 0, groundAt(map, from.x, from.z)))) x = nx;
+    if (canStandAt(map, x, nz, Math.max(from.y ?? 0, groundAt(map, x, from.z)))) z = nz;
     return { x, z };
   };
 }
@@ -257,10 +270,14 @@ export class FeelController {
   private readonly camera = new CameraFeel();
   private readonly detector = new SnapshotEventDetector();
   private readonly dedup = new CueDedup();
+  private machinePhase?: 'ready' | 'running' | 'resting' | 'wrecked';
+  private machineStep = 0;
+  private nextMachineNoteAt = 0;
   private readonly remoteSteps = new Map<string, { x: number; z: number; travelled: number }>();
   private readonly remoteSpeed = new Map<string, { x: number; z: number; speed: number }>();
   private readonly lastLocalCue = new Map<LocalAbility, number>();
   private snapshot?: RoomSnapshot;
+  private map = getMap(undefined);
   private localId = '';
   private roomKey = '';
   private lastFrameAt = 0;
@@ -313,7 +330,8 @@ export class FeelController {
       this.predictor.reset();
       this.remoteSteps.clear();
       this.remoteSpeed.clear();
-      this.predictor.setCollision(createMapCollider(snapshot.mapId));
+      this.map = getMap(snapshot.mapId);
+      this.predictor.setCollision(createMapCollider(snapshot.mapId), (x, z) => groundAt(this.map, x, z));
       this.audio.setAmbienceMap(snapshot.mapId);
       if (snapshot.roomCode !== this.roomKey.split(':')[0]) this.detector.reset();
       this.roomKey = key;
@@ -475,11 +493,15 @@ export class FeelController {
     const echo = !!lightFields(local).echo;
     if (ability === 'ping' ? !echo : !local.alive) return;
     const role = local.role;
-    const relevant = (ability === 'attack' || ability === 'blackout' || ability === 'decoy') ? role === 'entity'
-      : (ability === 'flare' || ability === 'flashlight') ? role === 'human' : ability === 'ping';
+    const relevant = HUMAN_ABILITIES.has(ability) ? role === 'human' : ability === 'ping' || role === 'entity';
     if (!relevant || !this.cueReady(local, ability, localNow)) return;
+    if (ability === 'flare' && typeof local.flares === 'number' && local.flares <= 0) return;
+    // Unveiled, the Unseen can only run: the server refuses these.
+    if ((ability === 'attack' || ability === 'blackout' || ability === 'decoy') && (lightFields(local).unveiledUntil ?? 0) > (this.clock.ready ? this.clock.serverNow(localNow) : localNow)) return;
     this.lastLocalCue.set(ability, localNow);
     const at = this.predictor.position ?? local.position;
+    const gesture = GESTURES[ability];
+    if (gesture) this.world.playGesture?.(gesture);
     switch (ability) {
       case 'attack':
         this.audio.playCue('attack');
@@ -488,14 +510,20 @@ export class FeelController {
         break;
       case 'flare':
         this.audio.playCue('flare');
-        this.world.playEffect?.('flare', at);
+        this.world.throwFlare?.();
+        break;
+      case 'motion':
+        this.audio.playCue('flashlight');
+        this.world.playEffect?.('motion', at);
         break;
       case 'blackout':
         this.audio.playCue('blackoutCast');
+        this.world.playEffect?.('blackout', at);
         this.camera.addTrauma(0.08);
         break;
       case 'decoy':
         this.audio.playCue('decoyCast');
+        this.world.playEffect?.('decoy', at);
         break;
       case 'flashlight':
         this.audio.playCue('flashlight');
@@ -503,6 +531,7 @@ export class FeelController {
       case 'ping':
         this.audio.playCue('pingCast');
         break;
+      // Whisper, disturb and reveal sound and show from the server's own answer, a moment later.
     }
   }
 
@@ -597,7 +626,7 @@ export class FeelController {
     const friend = this.falseFriend(predicted, input.yaw, !!local?.flashlightOn, localNow, dt);
     this.world.updatePlayers(friend ? [...players, friend] : players, this.localId, localNow);
     this.world.updateProps(props);
-    this.remoteFootsteps(players);
+    this.remoteFootsteps(players, dt);
     this.trackRemoteSpeed(players, dt);
 
     if (!local || !predicted) { this.silenceStates(); this.audio.update(); return undefined; }
@@ -647,7 +676,7 @@ export class FeelController {
 
     const velocity = this.predictor.velocity;
     const feel = this.camera.update({
-      dt, time: localNow / 1000, role, speed: Math.hypot(velocity.x, velocity.z), sprint, crouch, height: clinging ? 0 : predicted.y,
+      dt, time: localNow / 1000, role, speed: Math.hypot(velocity.x, velocity.z), sprint, crouch, height: clinging ? 0 : predicted.y - groundAt(this.map, predicted.x, predicted.z),
       alive: local.alive, health: local.health, maxHealth: snapshot.settings.humanHealth || 100,
       marked: local.markedUntil > serverNow, threat: 0, reducedMotion: this.reducedMotion,
       dread: insideBlackout ? 1 : 0, exposed: exposed || burning || unveiled, empowered, channeling: !!channel,
@@ -663,7 +692,7 @@ export class FeelController {
     let roll = feel.roll, fovOffset = feel.fovOffset, pitchOffset = feel.pitchOffset;
     if (clinging) {
       // Eye at cling height, looking out from the wall, with a slow uneasy sway.
-      bobY = FEEL_TUNING.clingEye - predicted.y - 1.65;
+      bobY = FEEL_TUNING.clingEye + groundAt(this.map, predicted.x, predicted.z) - predicted.y - 1.65;
       const sway = this.reducedMotion ? 0 : FEEL_TUNING.clingSway;
       roll = sway * Math.sin(localNow / 1000 * 0.8);
       pitchOffset = sway * 0.5 * Math.sin(localNow / 1000 * 0.53);
@@ -701,6 +730,7 @@ export class FeelController {
     if (alive && role === 'entity') this.preyHearts(players, localNow);
     this.audio.setTension(alive || echo ? Math.min(1, (insideBlackout ? FEEL_TUNING.blackoutTension : 0) + objectiveTension) : 0);
     this.audio.setFireSources(this.fireSources(snapshot, players, serverNow));
+    this.machineSound(playing ? snapshot.machine : undefined, localNow);
     this.audio.setLightBalance(playing ? litFraction : undefined);
     this.audio.setBindingHour(bindingHour);
     this.audio.setLongDark(longDark);
@@ -714,7 +744,7 @@ export class FeelController {
     this.audio.setHunger(alive && role === 'entity' ? hunger : 0, empowered);
     if (channel) {
       const span = Math.max(1, channel.endsAt - channel.startedAt);
-      this.audio.setChannel(channel.kind, (serverNow - channel.startedAt) / span);
+      this.audio.setChannel(channel.kind === 'machine' ? 'kindle' : channel.kind === 'wreck' ? 'snuff' : channel.kind, (serverNow - channel.startedAt) / span);
     } else this.audio.setChannel(undefined);
     this.batteryFlicker(local, alive, localNow);
     const omen = playing ? snapshot.omen : undefined;
@@ -1003,7 +1033,20 @@ export class FeelController {
     for (const id of [...this.remoteSpeed.keys()]) if (!seen.has(id)) this.remoteSpeed.delete(id);
   }
 
-  private remoteFootsteps(players: PlayerState[]): void {
+  /** The machine is heard where it stands: its tune while it runs, and every change of state. */
+  private machineSound(machine: RoomSnapshot['machine'], localNow: number): void {
+    const at = this.map.machine?.position;
+    const phase = machine?.phase;
+    if (at && phase !== this.machinePhase) {
+      if (this.machinePhase && phase && phase !== 'ready') this.audio.machineTurn?.(phase, at);
+      this.machineStep = 0; this.nextMachineNoteAt = localNow + 700;
+    }
+    this.machinePhase = phase;
+    if (!at || phase !== 'running' || localNow < this.nextMachineNoteAt) return;
+    this.nextMachineNoteAt = Math.max(localNow - 60, this.nextMachineNoteAt) + 1000 * (this.audio.machineNote?.(this.map.id as RoomSnapshot['mapId'], this.machineStep++, at) ?? 1);
+  }
+
+  private remoteFootsteps(players: PlayerState[], dt: number): void {
     const seen = new Set<string>();
     const playing = this.snapshot?.phase === 'playing';
     for (const p of players) {
@@ -1013,9 +1056,10 @@ export class FeelController {
       if (!state) { this.remoteSteps.set(p.id, { x: p.position.x, z: p.position.z, travelled: 0 }); continue; }
       const moved = Math.hypot(p.position.x - state.x, p.position.z - state.z);
       state.x = p.position.x; state.z = p.position.z;
-      if (moved > 2 || !p.alive || !playing || p.position.y > 0.08) { state.travelled = 0; continue; }
+      if (moved > 2 || !p.alive || !playing || p.position.y - groundAt(this.map, p.position.x, p.position.z) > 0.3) { state.travelled = 0; continue; }
       state.travelled += moved;
-      const stride = CAMERA_PROFILES[p.role].stepLength;
+      // Matched to the steps the bodies visibly take (humanAvatar.ts).
+      const stride = p.role === 'entity' ? CAMERA_PROFILES.entity.stepLength : p.crouching ? 0.75 : moved / Math.max(0.001, dt) > 4 ? 1.7 : 1.3;
       if (state.travelled >= stride) {
         state.travelled -= stride;
         this.audio.footstep(p.role, {
@@ -1043,6 +1087,9 @@ export class FeelController {
 
   private blackout(position: Vec3 | undefined, radius: number | undefined, localNow: number): void {
     if (!this.dedup.claim('blackout', localNow, FEEL_TUNING.dedupWindowMs)) return;
+    // The caster already heard and felt their own as they pressed the key.
+    if (localNow - (this.lastLocalCue.get('blackout') ?? -Infinity) < 1500) return;
+    if (position) this.world.playEffect?.('blackout', position);
     const me = this.lastPredicted ?? this.localPlayer()?.position;
     const r = radius ?? FEEL_TUNING.blackoutDefaultRadius;
     if (!position || !me || Math.hypot(position.x - me.x, position.z - me.z) <= r) {

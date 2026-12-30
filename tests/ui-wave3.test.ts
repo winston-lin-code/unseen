@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PlayerState, RoomSnapshot } from '../shared/protocol';
 import { BIND_RANGE, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../shared/features';
 import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, TOOL_CHARGES, WEAPONS } from '../shared/wave3';
+import { getMap } from '../shared/maps/registry';
 import { resolveSpaceAction, shouldBlockBrowserKey } from '../src/clientInput';
 import { getRoleBrief, getAbilityKeys, getControlEntries, getDownMessage, getObjectiveShortText, getObjectiveText, getRoleCopy, renderHudMarkup, renderInteractionPrompt, renderLoadoutMarkup, renderRoomLobbyMarkup } from '../src/ui/markup';
 import { clingReady, entityStateText, isFeedWorthy, resolveKeycaps, resolvePhaseBanner, secondsText, abilityForKey, channelLabel, formatAmmo, isOwnHit, isRevivable, knockedRemaining, loadoutLabel, omenBannerRemaining, photoCaption, resolveAmmoView, resolveBossView, resolveClingView, resolveInteractionPrompt, resolveOmenView, resolveScanToast, resolveToolView, roleDisplayName, soldiersStanding, TOOL_COPY } from '../src/ui/hudState';
@@ -224,6 +225,22 @@ describe('Keycaps and prompts follow the moment', () => {
     expect(resolveInteractionPrompt(me, at, 'me', 1000)).toMatchObject({ kind: 'flameWait', seconds: 2 });
     expect(resolveInteractionPrompt(me, at, 'me', 2500).kind).toBe('take');
     expect(resolveInteractionPrompt(mk('u', 'entity', { cling }), { ...at, players: [] }, 'u', 0).kind).toBe('none');
+  });
+  it('offers the great machine in the server order, and says when it cannot be started', () => {
+    const at = getMap('hollow-lane').machine!.position;
+    const human = mk('me', 'human', { position: { ...at }, lantern: false }), unseen = mk('me', 'entity', { position: { ...at } });
+    const machine = { id: 'm', label: 'van', phase: 'ready' as const, until: 0 };
+    const world = (me: PlayerState, extra = {}) => ({ players: [me], props: [], wards: [], mode: 'hunt' as const, mapId: 'hollow-lane' as const, machine, ...extra });
+    expect(resolveInteractionPrompt(human, world(human), 'me', 0)).toEqual({ kind: 'machine', label: 'van' });
+    expect(resolveInteractionPrompt(unseen, world(unseen), 'me', 0)).toEqual({ kind: 'wreck', label: 'van' });
+    const lit = { id: 'w', label: 'Hall', position: { ...at }, lit: true, progress: 1, region: 14 };
+    expect(resolveInteractionPrompt(human, world(human, { wards: [lit] }), 'me', 0).kind).toBe('take');
+    expect(resolveInteractionPrompt(unseen, world(unseen, { wards: [lit] }), 'me', 0).kind).toBe('snuff');
+    const wrecked = { ...machine, phase: 'wrecked' as const, until: 5000 };
+    expect(resolveInteractionPrompt(human, world(human, { machine: wrecked }), 'me', 1000)).toMatchObject({ kind: 'machineWait', wrecked: true, seconds: 4 });
+    expect(resolveInteractionPrompt(unseen, world(unseen, { machine: wrecked }), 'me', 1000).kind).toBe('none');
+    const away = mk('me', 'human', { position: { x: at.x + 5, y: 0, z: at.z } });
+    expect(resolveInteractionPrompt(away, world(away), 'me', 0).kind).toBe('none');
   });
   it('states the Unseen visibility in plain words and keeps chatter out of the feed', () => {
     expect(entityStateText(mk('u', 'entity'), 0)).toBe('Nearly invisible');

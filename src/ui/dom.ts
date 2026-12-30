@@ -22,6 +22,13 @@ export function loadNumber(key:'volume'|'look',fallback:number,min:number,max:nu
 }
 export function saveNumber(key:'volume'|'look',value:number) { writeStorage(`the-unseen:${key}`,String(value)); }
 
+/** A remembered choice, or `fallback` when nothing usable is stored. */
+export function loadChoice<T extends string>(key:'map'|'map-turn',options:readonly T[],fallback:T):T {
+  const raw=readStorage(`the-unseen:${key}`) as T|null;
+  return raw!==null&&options.includes(raw)?raw:fallback;
+}
+export function saveChoice(key:'map'|'map-turn',value:string) { writeStorage(`the-unseen:${key}`,value); }
+
 const ROUND_SEEN_KEY='the-unseen:played-round';
 let controlsCollapsed:boolean|undefined;
 let roundDefault:boolean|undefined;

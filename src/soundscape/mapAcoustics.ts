@@ -5,10 +5,10 @@ import type { MapId } from '../../shared/protocol';
 import { collisionSpans, segmentBoxEntry } from '../../shared/wave3Rules';
 import type { SampleName } from './samples';
 
-export type StepSurface = Extract<SampleName, 'stepConcrete' | 'stepStone' | 'stepWood' | 'stepGrass' | 'stepGravel'>;
+export type StepSurface = Extract<SampleName, 'stepConcrete' | 'stepStone' | 'stepWood' | 'stepGrass' | 'stepGravel' | 'stepCarpet'>;
 
 const SURFACES: Partial<Record<MapMaterial, StepSurface>> = {
-  wood: 'stepWood', vegetation: 'stepGrass', asphalt: 'stepGravel', concrete: 'stepConcrete', plaster: 'stepStone', brick: 'stepStone', tile: 'stepStone', carpet: 'stepWood', metal: 'stepConcrete',
+  wood: 'stepWood', vegetation: 'stepGrass', asphalt: 'stepConcrete', concrete: 'stepConcrete', plaster: 'stepStone', brick: 'stepStone', tile: 'stepStone', carpet: 'stepCarpet', metal: 'stepConcrete',
 };
 
 /** Overlapping floors are drawn stacked by material (see floorHeight in visual/mapBuilder.ts): the top one is walked on. */

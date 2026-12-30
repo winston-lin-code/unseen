@@ -5,7 +5,7 @@ import { existsSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { RawData, WebSocket as WsType } from 'ws';
-import type { BlackoutState, ChannelState, ClientMessage, DroppedLanternState, PlayerState, PropState, RoomSnapshot, NoiseState, Mode, RoomPhase, RoundWinner, ServerMessage, Vec3, WardState } from '../shared/protocol.js';
+import type { BlackoutState, ChannelState, ClientMessage, DroppedLanternState, MachineState, PlayerState, PropState, RoomSnapshot, NoiseState, Mode, RoomPhase, RoundWinner, ServerMessage, Vec3, WardState } from '../shared/protocol.js';
 import {
   BATTERY_LANTERN_BONUS_MS, CAMERA_MARK_MS, CAMERA_RECHARGE_MS, CAMERA_VEIL_BURN, CLING_COOLDOWN_MS, CLING_HEIGHT, CLING_MAX_MS,
   CLING_VEIL_REGEN_MULT, DEFAULT_TOOL, FEED_HEAL_FRACTION, FEED_MS, GUNFIRE_REVEAL_MS, MEDKIT_HEAL, MEDKIT_REACH,
@@ -16,7 +16,7 @@ import {
 import {
   CROUCH_EYE_HEIGHT, EYE_HEIGHT, FEED_RANGE, HISTORY_MS, PositionHistory, ReelRecorder, cameraCatches, clampPitch, clampRewind,
   createWeaponState, finishReload, firstTouched, hashSeed, isWeaponKind, mulberry32, omenActive, omenText, parseLoadout,
-  clingFace, damageAt, pelletDirections, pounceEnd, scanBand, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
+  clingFace, damageAt, pelletDirections, pounceEnd, scanBand, sightClear, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
   type OmenSchedule, type ShotTarget,
 } from '../shared/wave3Rules.js';
 import { calculateMovementDelta, ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName } from '../shared/gameRules.js';
@@ -32,7 +32,8 @@ import {
   WARD_RANGE, LANTERN_BURN_RANGE, LANTERN_GUTTER_MS, LANTERN_PICKUP_RANGE, LANTERN_SPEED,
   flameCooldownMs, kindleChannel, packFactor, pickHumanUse, snuffChannelMs,
   ambushReady, attackDamage, consumeAmbush, consumeFlare, containmentScore, decoyPosition, entitySpeedMultiplier,
-  FLASHLIGHT_RANGE, horizontalDistance, inFlashlightCone, insideBlackout, isAbilityName, isInteractAction, lineOfSightClear, motionBearing,
+  FLASHLIGHT_RANGE, horizontalDistance, inFlashlightCone, inMachineLight, stepMachine,
+  MACHINE_BURN_PER_SECOND, MACHINE_RANGE, MACHINE_RUN_MS, MACHINE_START_MS, MACHINE_WRECKED_MS, MACHINE_WRECK_MS, insideBlackout, isAbilityName, isInteractAction, motionBearing,
   nearest, stepFlashlight, stepHunger, toggleFlashlight, updateAmbush,
   type AmbushState, type FlashlightState,
 } from '../shared/features.js';
@@ -43,7 +44,7 @@ import {
 import { DEFAULT_MAP_ID, getMap, isMapId } from '../shared/maps/registry.js';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { propLayout } from '../shared/maps/props.js';
-import { planRoundSpawns, pointBlocked, spawnForArrival } from '../shared/maps/mapRules.js';
+import { canStandAt, groundAt, planRoundSpawns, spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId } from '../shared/protocol.js';
 import { clampPhysicsDt, requestJump, stepVertical, stepFreeProp, throwVelocity, carriedPropOffset, type VerticalState } from '../shared/physics.js';
 
@@ -61,6 +62,7 @@ interface Room {
   mapId: MapId;
   wards: WardState[];
   blackouts: BlackoutState[];
+  machine?: MachineState;
   /** Lanterns on the floor (gutter out after 10 s). */
   lanterns: DroppedLanternState[];
   /** Binding Hour / Long Dark state (mirrored into snapshots). */
@@ -185,6 +187,11 @@ if (existsSync('dist')) {
   app.use((_req, res) => res.sendFile(`${process.cwd()}/dist/index.html`));
 }
 
+function makeMachine(mapId: MapId): MachineState | undefined {
+  const m = getMap(mapId).machine;
+  return m && { id: m.id, label: m.label, phase: 'ready', until: 0 };
+}
+
 function makeProps(mapId: MapId = DEFAULT_MAP_ID): PropState[] {
   return propLayout(mapId).map(({ x, y, z, kind }, i) => ({ id:`prop-${i+1}`, kind, position:{x,y,z}, rotation:i*0.71, velocity:{x:0,y:0,z:0} }));
 }
@@ -231,7 +238,7 @@ function sendRoomSnapshot(room: Room) {
 
 function snapshot(room: Room): RoomSnapshot {
   return { roomCode:room.code, mode:room.mode, mapId:room.mapId, phase:room.phase, hostId:room.hostId, roundEndsAt:room.roundEndsAt, serverTime:Date.now(), players:[...room.players.values()].map(p=>({...p,cooldowns:cooldownsFor(p.id)})), props:room.props, noises:room.noises, settings:room.settings,
-    wards:room.wards, blackouts:room.blackouts, containment:containmentScore(room.wards), containmentGoal:room.wards.length,
+    wards:room.wards, machine:room.machine, blackouts:room.blackouts, containment:containmentScore(room.wards), containmentGoal:room.wards.length,
     bindingHour:room.objective.bindingHour, longDarkEndsAt:room.objective.longDarkEndsAt, lanterns:room.lanterns,
     omen:room.phase==='playing' ? room.omens?.current : undefined, nextOmenAt:room.phase==='playing' ? room.omens?.nextAt : undefined, ...voice.snapshotFields(room) };
 }
@@ -240,8 +247,10 @@ function clampPlayer(room: Room, player: PlayerState, dx: number, dz: number) {
   const map=getMap(room.mapId);
   const nx = Math.max(map.bounds.minX+0.38, Math.min(map.bounds.maxX-0.38, player.position.x + dx));
   const nz = Math.max(map.bounds.minZ+0.38, Math.min(map.bounds.maxZ-0.38, player.position.z + dz));
-  if (!pointBlocked(map,nx, player.position.z)) player.position.x = nx;
-  if (!pointBlocked(map,player.position.x, nz)) player.position.z = nz;
+  if (canStandAt(map,nx, player.position.z, player.position.y)) player.position.x = nx;
+  if (canStandAt(map,player.position.x, nz, player.position.y)) player.position.z = nz;
+  // Feet never sink into a stair between physics ticks.
+  player.position.y = Math.max(player.position.y, groundAt(map,player.position.x,player.position.z));
 }
 
 function distance(a: {x:number,y:number,z:number}, b:{x:number,y:number,z:number}) {
@@ -264,7 +273,7 @@ function resetRoom(room: Room, mapId = room.mapId): boolean {
   }
   room.props = makeProps(room.mapId); room.noises=[];
   const entityStart = plan.find(({ player }) => player.role === 'entity')?.spawn.position;
-  room.wards = makeWards(room.mapId, entityStart, room.mode); room.blackouts=[]; room.lanterns=[];
+  room.wards = makeWards(room.mapId, entityStart, room.mode); room.blackouts=[]; room.lanterns=[]; room.machine = makeMachine(room.mapId);
   room.objective = { bindingHour: false }; room.roundStartedAt = 0;
   room.omens = undefined; room.reel = undefined; room.history.clear(); room.fallen = 0;
   if (room.mode === 'purge') {
@@ -282,14 +291,14 @@ function entityFor(room: Room) { return [...room.players.values()].find(p => p.r
 
 function placeHeldProp(prop: PropState, carrier: PlayerState) {
   const offset = carriedPropOffset(carrier.rotation);
-  prop.position = { x: carrier.position.x + offset.x, y: 1.1, z: carrier.position.z + offset.z };
+  prop.position = { x: carrier.position.x + offset.x, y: carrier.position.y + 1.1, z: carrier.position.z + offset.z };
 }
 
 function releaseCarriedProp(room: Room, player: PlayerState) {
   const prop=player.carrying ? room.props.find(candidate=>candidate.id===player.carrying) : undefined;
   if(prop){
     prop.carrierId=undefined;
-    prop.position={...prop.position,y:0};
+    prop.position={...prop.position,y:groundAt(getMap(room.mapId),prop.position.x,prop.position.z)};
     prop.velocity={x:0,y:0,z:0};
   }
   player.carrying=undefined;
@@ -379,7 +388,7 @@ function dropLantern(room: Room, player: PlayerState, now: number) {
   const extra=extraFor(player.id);
   const bonus=extra.lanternBonus ? BATTERY_LANTERN_BONUS_MS : 0;
   extra.lanternBonus=false;
-  room.lanterns.push({id:`l-${now}-${++lanternSeq}`,position:{x:player.position.x,y:0,z:player.position.z},gutterAt:now+LANTERN_GUTTER_MS+bonus});
+  room.lanterns.push({id:`l-${now}-${++lanternSeq}`,position:{x:player.position.x,y:groundAt(getMap(room.mapId),player.position.x,player.position.z),z:player.position.z},gutterAt:now+LANTERN_GUTTER_MS+bonus});
 }
 
 function wardNoise(room: Room, ward: WardState, now: number) {
@@ -394,6 +403,8 @@ function wardNoise(room: Room, ward: WardState, now: number) {
  */
 function handleUse(room: Room, player: PlayerState, now: number): boolean {
   if (player.carrying) return false;
+  const machine=room.machine;
+  const atMachine=!!machine && horizontalDistance(player.position,getMap(room.mapId).machine!.position)<=MACHINE_RANGE;
   if (player.role==='entity') {
     if ((player.unveiledUntil??0)>now || isStaggered(player,now) || player.cling || player.pounce) return false;
     if (room.mode==='purge') {
@@ -407,6 +418,7 @@ function handleUse(room: Room, player: PlayerState, now: number): boolean {
       return true;
     }
     const ward=nearest(player.position,room.wards.filter(w=>w.lit),w=>w.position,SNUFF_RANGE);
+    if (!ward && atMachine && machine.phase!=='wrecked') { beginChannel(player,'wreck',machine.id,now,MACHINE_WRECK_MS); return true; }
     if (!ward) return false;
     beginChannel(player,'snuff',ward.id,now,snuffChannelMs(humanCount(room)));
     return true;
@@ -428,7 +440,9 @@ function handleUse(room: Room, player: PlayerState, now: number): boolean {
     case 'pickUp':
       room.lanterns=room.lanterns.filter(l=>l!==dropped); player.lantern=true; player.focusing=false;
       return true;
-    default: return !!player.lantern; // Lantern carriers have no free hand for props.
+    default:
+      if (atMachine && machine.phase==='ready') { beginChannel(player,'machine',machine.id,now,MACHINE_START_MS); return true; }
+      return !!player.lantern; // Lantern carriers have no free hand for props.
   }
 }
 
@@ -446,6 +460,8 @@ function channelStillValid(room: Room, player: PlayerState, now: number): boolea
     return player.role==='entity' && !!ward && ward.lit && (player.unveiledUntil??0)<=now && !isStaggered(player,now)
       && extra.lastHumanBurnAt<channel.startedAt && horizontalDistance(start,player.position)<=CHANNEL_MOVE_LIMIT;
   }
+  if (channel.kind==='wreck') return player.role==='entity' && !!room.machine && room.machine.phase!=='wrecked' && (player.unveiledUntil??0)<=now && !isStaggered(player,now)
+    && !player.cling && !player.pounce && horizontalDistance(start,player.position)<=CHANNEL_MOVE_LIMIT;
   if (channel.kind==='feed') {
     const prey=room.players.get(channel.targetId);
     return player.role==='entity' && !!prey && revivable(room,prey) && room.mode==='purge' && !player.cling && !player.pounce
@@ -458,6 +474,7 @@ function channelStillValid(room: Room, player: PlayerState, now: number): boolea
       && horizontalDistance(player.position,entity.position)<=BIND_CANCEL_RANGE;
   }
   if (horizontalDistance(start,player.position) > CHANNEL_MOVE_LIMIT) return false;
+  if (channel.kind==='machine') return room.machine?.phase==='ready';
   if (channel.kind==='kindle') {
     const ward=room.wards.find(w=>w.id===channel.targetId);
     return !!player.lantern && !!ward && !ward.lit;
@@ -474,7 +491,7 @@ function unveil(room: Room, entity: PlayerState, now: number) {
   broadcast(room,{type:'event',kind:'unveiled',text:'The Unseen is unveiled! Get close and press E to bind it',playerId:entity.id,position:{...entity.position}});
 }
 
-function updateVeil(room: Room, entity: PlayerState, beams: number, dt: number, now: number) {
+function updateVeil(room: Room, entity: PlayerState, beams: number, dt: number, now: number, flooded = false) {
   const extra=extraFor(entity.id); const state=extra.veil;
   const until=entity.unveiledUntil??0;
   if (until>now) { state.veil=0; entity.veil=0; return; }
@@ -486,7 +503,7 @@ function updateVeil(room: Room, entity: PlayerState, beams: number, dt: number, 
   if (beams>0 && now>=state.immuneUntil) extra.lastHumanBurnAt=now;
   const carriers=[...room.players.values()].filter(p=>p.role==='human' && p.alive && p.lantern
     && horizontalDistance(p.position,entity.position)<=LANTERN_BURN_RANGE && !insideBlackout(p.position,room.blackouts,now)).length;
-  const burn=veilBurnRate(beams,nearBurningWard(entity.position,room.wards,room.blackouts,now),carriers,packFactor(humanCount(room)))*(omenActive(room.omens,'bloodMoon',now)?2:1);
+  const burn=veilBurnRate(beams,nearBurningWard(entity.position,room.wards,room.blackouts,now),carriers,packFactor(humanCount(room)))*(omenActive(room.omens,'bloodMoon',now)?2:1)+(flooded?MACHINE_BURN_PER_SECOND:0);
   const regen=veilRegenRate(insideBlackout(entity.position,room.blackouts,now),lightRegionAt(entity.position,room.wards))*(entity.cling?CLING_VEIL_REGEN_MULT:1);
   const cap=room.objective.bindingHour ? BINDING_HOUR_VEIL_CAP : 1;
   if (stepVeil(state,burn,dt,now,regen,cap)) unveil(room,entity,now);
@@ -521,11 +538,13 @@ function updateFeatures(room: Room, now: number, dt: number) {
   const players=[...room.players.values()];
   const humans=players.filter(p=>p.role==='human');
   const flicker=omenActive(room.omens,'flicker',now);
+  if (room.machine) room.machine=stepMachine(room.machine,now);
+  const machineLit=(p: PlayerState)=>inMachineLight(map,room.machine,p.position,room.blackouts,now);
   for (const human of humans) {
     const extra=extraFor(human.id);
     const focusing=extra.focusHeld && !!human.flashlightOn && !human.lantern;
     const before=extra.flashlight.battery;
-    human.flashlightOn=stepFlashlight(extra.flashlight,dt,insideBlackout(human.position,room.blackouts,now),human.alive,focusing,lightRegionAt(human.position,room.wards));
+    human.flashlightOn=stepFlashlight(extra.flashlight,dt,insideBlackout(human.position,room.blackouts,now),human.alive,focusing,machineLit(human) ? 'lit' : lightRegionAt(human.position,room.wards));
     // The Lights Stutter: flashlights cost nothing while it lasts (recharge still applies).
     if (flicker) extra.flashlight.battery=Math.max(before,extra.flashlight.battery);
     human.battery=extra.flashlight.battery;
@@ -534,15 +553,16 @@ function updateFeatures(room: Room, now: number, dt: number) {
   const entity=entityFor(room);
   if (entity && entity.alive) {
     entity.flashlightOn=false; entity.focusing=false;
-    const sees=(h: PlayerState)=>lineOfSightClear(map,h.position,entity.position);
+    const sees=(h: PlayerState)=>sightClear(map,{x:h.position.x,y:h.position.y+(h.crouching?CROUCH_EYE_HEIGHT:EYE_HEIGHT),z:h.position.z},entity.position,entity.crouching);
     const lit=humans.filter(h=>h.alive && h.flashlightOn);
     const beams=lit.filter(h=>h.focusing && inFlashlightCone(h.position,h.rotation,entity.position,FOCUS_RANGE,FOCUS_HALF_ANGLE) && sees(h)).length;
     // Blood Moon: the Unseen is exposed twice as easily (beam reach doubled).
     const exposeRange=FLASHLIGHT_RANGE*(omenActive(room.omens,'bloodMoon',now)?2:1);
     const exposed=beams>0 || lit.some(h=>inFlashlightCone(h.position,h.rotation,entity.position,exposeRange) && sees(h));
-    if (exposed || room.objective.bindingHour) entity.exposedUntil=now+EXPOSE_MS;
+    const flooded=machineLit(entity);
+    if (exposed || flooded || room.objective.bindingHour) entity.exposedUntil=now+EXPOSE_MS;
     // Purge: no veil/unveil; the light only exposes.
-    if (room.mode!=='purge') updateVeil(room,entity,beams,dt,now);
+    if (room.mode!=='purge') updateVeil(room,entity,beams,dt,now,flooded);
     entity.hunger=stepHunger(entity.hunger??0,dt,{
       nearHuman: humans.some(h=>h.alive && horizontalDistance(h.position,entity.position)<=HUNGER_RANGE),
       exposed: (entity.exposedUntil??0)>now || beams>0,
@@ -592,6 +612,19 @@ function updateFeatures(room: Room, now: number, dt: number) {
     if (channel?.kind!=='revive' || now<channel.endsAt) continue;
     const target=room.players.get(channel.targetId)!;
     reviveHuman(room,target,Math.round(room.settings.humanHealth*REVIVE_HEALTH_FRACTION),`${human.name} revived ${target.name}`);
+  }
+  const starter=humans.find(h=>h.channel?.kind==='machine' && now>=h.channel.endsAt);
+  if (starter && room.machine) {
+    for (const h of humans) if (h.channel?.kind==='machine') h.channel=undefined;
+    room.machine={...room.machine,phase:'running',until:now+MACHINE_RUN_MS};
+    const at={...map.machine!.center};
+    broadcast(room,{type:'event',kind:'machine',text:`${starter.name} started the ${room.machine.label}`,position:at,playerId:starter.id});
+    room.reel?.moment(now,'ward',`${starter.name} started the ${room.machine.label}`,at,starter.id);
+  }
+  if (entity?.channel?.kind==='wreck' && now>=entity.channel.endsAt && room.machine) {
+    entity.channel=undefined;
+    room.machine={...room.machine,phase:'wrecked',until:now+MACHINE_WRECKED_MS};
+    broadcast(room,{type:'event',kind:'machine',text:`The Unseen wrecked the ${room.machine.label}`,position:{...map.machine!.position},playerId:entity.id});
   }
   if (entity?.channel?.kind==='feed' && now>=entity.channel.endsAt) completeFeed(room,entity,now);
   checkObjectives(room,now);
@@ -662,6 +695,7 @@ function handleEcho(room: Room, player: PlayerState, msg: ClientMessage) {
     player.lastInputAt=now;
     player.rotation=intent.yaw; player.crouching=false;
     clampPlayer(room,player,movement.dx*ECHO_SPEED,movement.dz*ECHO_SPEED);
+    player.position.y=groundAt(getMap(room.mapId),player.position.x,player.position.z);
     return;
   }
   if (msg.type==='ability' && msg.ability==='ping' && checkCooldown(player.id,'ping',PING_COOLDOWN_MS,now)) {
@@ -792,7 +826,7 @@ function toggleCling(room: Room, entity: PlayerState, now: number) {
   const face=clingFace(getMap(room.mapId),entity.position.x,entity.position.z);
   if (!face) { sendToPlayer(entity.id,{type:'event',kind:'cling',text:'No wall close enough to cling to',playerId:entity.id}); return; }
   entity.cling={normal:face.normal,since:now,until:now+CLING_MAX_MS};
-  entity.position.y=CLING_HEIGHT;
+  entity.position.y=groundAt(getMap(room.mapId),entity.position.x,entity.position.z)+CLING_HEIGHT;
   entity.crouching=false;
   const vertical=getVerticalState(entity.id); vertical.velocityY=0; vertical.grounded=false;
   // Private: humans only learn what the snapshot already shows.
@@ -805,7 +839,7 @@ function startPounce(room: Room, entity: PlayerState, now: number) {
   const end=pounceEnd(getMap(room.mapId),from,entity.rotation);
   const length=horizontalDistance(from,end);
   dropCling(entity,now);
-  entity.pounce={from,to:{x:end.x,y:0,z:end.z},startedAt:now,endsAt:now+Math.max(50,Math.round(length/POUNCE_SPEED*1000))};
+  entity.pounce={from,to:{x:end.x,y:groundAt(getMap(room.mapId),end.x,end.z),z:end.z},startedAt:now,endsAt:now+Math.max(50,Math.round(length/POUNCE_SPEED*1000))};
   sendToPlayer(entity.id,{type:'event',kind:'pounce',text:'You pounce',playerId:entity.id,position:from});
 }
 
@@ -821,7 +855,7 @@ function stepPounce(room: Room, entity: PlayerState, now: number) {
   const k=span>0 ? Math.min(1,Math.max(0,(now-pounce.startedAt)/span)) : 1;
   const prev={x:entity.position.x,z:entity.position.z};
   const next={x:pounce.from.x+(pounce.to.x-pounce.from.x)*k,z:pounce.from.z+(pounce.to.z-pounce.from.z)*k};
-  entity.position={x:next.x,y:pounce.from.y*(1-k),z:next.z};
+  entity.position={x:next.x,y:pounce.from.y+(pounce.to.y-pounce.from.y)*k,z:next.z};
   const victims=[...room.players.values()].filter(p=>p.role==='human' && p.alive);
   const victim=firstTouched(prev,next,victims,p=>p.position,POUNCE_HIT_RADIUS);
   if (victim) {
@@ -859,7 +893,7 @@ function useCamera(room: Room, player: PlayerState, now: number): boolean {
   const extra=extraFor(player.id);
   const eye: Vec3={x:player.position.x,y:player.position.y+(player.crouching?CROUCH_EYE_HEIGHT:EYE_HEIGHT),z:player.position.z};
   const entity=entityFor(room);
-  const caught=!!entity && entity.alive && cameraCatches(getMap(room.mapId),eye,player.rotation,extra.pitch,entity.position);
+  const caught=!!entity && entity.alive && cameraCatches(getMap(room.mapId),eye,player.rotation,extra.pitch,entity.position,undefined,undefined,entity.crouching);
   const photo: PhotoEvent={id:`ph-${now}-${++photoSeq}`,byId:player.id,position:eye,yaw:player.rotation,pitch:extra.pitch,caught,at:now,
     ...(caught && entity ? {entityPosition:{...entity.position}} : {})};
   if (caught && entity) {
@@ -1088,7 +1122,7 @@ wss.on('connection', (ws, req) => {
       if (msg.type==='setMode' && room.phase==='lobby' && (msg.mode==='hunt' || msg.mode==='sandbox' || msg.mode==='purge') && msg.mode!==room.mode) {
         room.mode=msg.mode;
         if (!room.roundLengthCustom) room.settings.roundLength=msg.mode==='purge' ? PURGE_ROUND_MS : HUNT_ROUND_MS;
-        room.wards=makeWards(room.mapId,undefined,room.mode);
+        room.wards=makeWards(room.mapId,undefined,room.mode); room.machine=makeMachine(room.mapId);
         for (const p of room.players.values()) initFeatures(p,room.mode);
       }
       if (msg.type==='setMap') {
@@ -1150,8 +1184,9 @@ wss.on('connection', (ws, req) => {
       if (horizontalDistance(before,player.position)>0.001) extra.lastMovedAt=now;
       if (player.role==='entity') updateAmbush(extra.ambush,intent.crouch,Math.hypot(intent.forward,intent.strafe)>0.1 || intent.jump,now);
       const vertical=getVerticalState(player.id);
-      if(player.position.y<=0.001) vertical.grounded=true;
-      requestJump(vertical,intent.jump,player.role,player.position.y);
+      const ground=groundAt(getMap(room.mapId),player.position.x,player.position.z);
+      if(player.position.y<=ground+0.001) vertical.grounded=true;
+      requestJump(vertical,intent.jump,player.role,player.position.y,ground);
     }
 
     if (msg.type==='interact' && isInteractAction(msg.action) && !player.cling && !player.pounce) {
@@ -1359,7 +1394,7 @@ setInterval(() => {
     for(const player of room.players.values()){
       const vertical=getVerticalState(player.id);
       if(player.alive && !player.cling && !player.pounce){
-        const stepped=stepVertical(vertical,player.position.y,physicsDt);
+        const stepped=stepVertical(vertical,player.position.y,physicsDt,groundAt(getMap(room.mapId),player.position.x,player.position.z));
         player.position.y=stepped.y;
       }
     }

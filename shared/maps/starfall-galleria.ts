@@ -1,4 +1,4 @@
-import { area, block, decor, floor, sign, spawn, trim, wall, type Solid, type WallStyle } from './kit.js';
+import { area, block, decor, floor, onto, rise, sign, spawn, stairs, trim, wall, type Solid, type WallStyle } from './kit.js';
 import type { GrayboxMap } from './types.js';
 
 /*
@@ -15,12 +15,19 @@ import type { GrayboxMap } from './types.js';
  *
  * Loops: the arcade rings the grotto, the service corridor runs behind every north shop, and the
  * kitchens and pin room link the food court, the photo lab and the bowling alley at the back.
+ *
+ * Heights: the grotto stage in the atrium, a balcony up the dead escalators in the west wing, the food
+ * court terrace and the raked seats of the Orpheum. Each looks over something worth watching.
  */
 const H = 5;
 const PLASTER: WallStyle = { color: 0x8d8178, material: 'plaster', height: H };
 const BACK: WallStyle = { color: 0x5c6260, material: 'concrete', height: H };
 const DARK: WallStyle = { color: 0x4a3038, material: 'plaster', height: H };
 const RAIL: WallStyle = { color: 0x7d5a8c, material: 'metal', height: 1.05, thickness: 0.25, kind: 'cover' };
+
+/** Seat rows of the Orpheum climb away from the screen. */
+const RAKE = [-24.6, -22.2, -19.8, -17.6];
+const rakeAt = (x: number) => 1.5 * (x + 26.2) / 9.4;
 
 const solids: Solid[] = [
   ...wall('shell-north', 'x', -21, -29.175, 29.175, [], BACK), ...wall('shell-south', 'x', 21, -29.175, 29.175, [], BACK),
@@ -63,19 +70,23 @@ const solids: Solid[] = [
   // --- Photo lab.
   block('photo-counter', 'cover', 22.4, -11.4, 4.6, 1.1, 1.1, 0xb08a2c, 'wood'), block('photo-machine', 'cover', 27.6, -16.3, 1.8, 1.6, 1.8, 0x8d918c, 'metal'),
   // --- West wing: a stopped escalator to a floor that is shuttered.
-  block('escalator', 'landmark', -23, 0.4, 4.8, 2.6, 2.4, 0x565c60, 'metal'),
+  ...wall('escalator-side-a', 'x', -0.9, -24.6, -20.6, [], { ...RAIL, height: 2.4 }), ...wall('escalator-side-b', 'x', 1.7, -24.6, -20.6, [], { ...RAIL, height: 2.4 }),
+  ...onto(1.8, ...wall('balcony-rail', 'z', -24.6, -4.7, 5.7, [[-0.9, 1.7], [4, 5.7]], RAIL)),
   block('west-planter', 'cover', -16.4, 1.6, 2, 2, 0.8, 0x7a5c50, 'brick'),
   // --- Santa's grotto fills the atrium.
-  block('grotto', 'landmark', -0.6, 0.6, 4.6, 4.6, 0.9, 0xc9d2d6, 'plaster'),
-  block('grotto-chair', 'cover', 3.4, -1.6, 1.3, 1.3, 1.9, 0x8a2430, 'wood'),
-  block('grotto-hut', 'cover', -4.4, 3.4, 1.8, 1.8, 2.3, 0x5a3826, 'wood'),
+  ...onto(1, ...[block('grotto-tree', 'landmark', -0.6, 0.6, 1.5, 1.5, 3.2, 0x2c4a34, 'vegetation'),
+    block('grotto-chair', 'cover', 1.5, 2.2, 1.2, 1.2, 1.9, 0x8a2430, 'wood'), block('grotto-hut', 'cover', -2.7, -0.9, 1.6, 1.6, 2.3, 0x5a3826, 'wood')].map((box) => ({ ...box, box: { ...box.box, hidden: true } }))),
+  // Dead kiosks stagger the arcades: the long view down the mall is gone, the way through is not.
+  ...([[6, -4.9, 0x3f7c8a], [-14.4, -3.2, 0xb8862c], [15, -4.7, 0x9a3c50], [-5.4, 6.3, 0x7a5aa8], [13.9, 6.2, 0x4c7a46], [4.3, 6.2, 0xb8862c]] as const).map(([x, z, c], i) => block(`kiosk-${i}`, 'landmark', x, z, 1.9, 1.9, 2.5, c, 'wood')),
+  ...wall('service-baffle-a', 'z', -12, -20.8, -19.1, [], BACK), ...wall('service-baffle-b', 'z', 5.4, -19.5, -17.8, [], BACK), ...wall('service-baffle-c', 'z', 18.6, -20.8, -19.1, [], BACK),
   block('chemist-shelf', 'cover', -9.9, 0.8, 0.9, 2.2, 1.9, 0xb9c4c0, 'metal'),
   block('pet-tanks', 'cover', 8.6, 0.8, 0.9, 2.4, 1.7, 0x3f6c78, 'metal'),
   // --- Food court.
-  ...[[19.6, -4.6], [22.4, -1.6], [19.8, 1.8], [22.6, 5]].map(([x, z], i) => block(`court-table-${i}`, 'cover', x, z, 1.5, 1.5, 0.8, 0xb0562e, 'wood')),
+  ...onto(0.8, ...[[19.6, -4.4], [22.4, -1.6], [19.8, 2.6], [22.4, 5.2]].map(([x, z], i) => block(`court-table-${i}`, 'cover', x, z, 1.5, 1.5, 0.8, 0xb0562e, 'wood')),
+    block('court-sign-totem', 'landmark', 20.4, -1.2, 1.2, 1.2, 2.6, 0x9a3c50, 'wood')),
   block('kitchen-fryer', 'cover', 27.6, -1.6, 1.4, 2.6, 1.1, 0x8a8f90, 'metal'), block('kitchen-prep', 'cover', 26.4, 2.8, 1, 2.4, 1, 0x9aa0a0, 'metal'),
   // --- Orpheum: seat rows with a centre aisle, facing the west wall.
-  ...[-25.2, -22.6, -20, -17.4].flatMap((x, i) => [[10.2, 4], [17, 4.2]].map(([z, d], j) => block(`seats-${i}${j}`, 'cover', x, z, 0.9, d, 1.05, 0x6a1f2a, 'wood'))),
+  ...RAKE.flatMap((x, i) => [[10.4, 4], [17, 4.2]].flatMap(([z, d], j) => onto(rakeAt(x) - 0.1, block(`seats-${i}${j}`, 'cover', x, z, 0.9, d, 1.15, 0x6a1f2a, 'wood')))),
   block('popcorn-stand', 'cover', -9.2, 14.2, 3.4, 1.4, 1.2, 0xa03a30, 'wood'),
   block('main-planter', 'cover', -0.4, 13.8, 2.2, 2.2, 0.8, 0x7a5c50, 'brick'),
   // --- Comet Lanes: ball returns between the lanes, a shoe counter by the door.
@@ -84,7 +95,7 @@ const solids: Solid[] = [
   block('pin-setter', 'cover', 28, 14, 1.2, 4, 1.8, 0x5c6468, 'metal'),
   // --- Service corridor clutter.
   block('service-pallets', 'cover', -14.6, -19.9, 1.6, 1.3, 1.2, 0x7a6040, 'wood'), block('service-bin', 'cover', 6.4, -18.6, 1.8, 1.1, 1.3, 0x3d5a46, 'metal'),
-  block('service-cage', 'cover', 17.4, -20, 1.5, 1.2, 1.7, 0x6b7072, 'metal'),
+  block('service-cage', 'cover', 20.6, -18.5, 1.5, 1.2, 1.9, 0x6b7072, 'metal'),
 ];
 
 export const starfallGalleriaMap: GrayboxMap = {
@@ -110,12 +121,22 @@ export const starfallGalleriaMap: GrayboxMap = {
     ...[10.2, 13, 16, 19].map((z, i) => trim(`gutter-${i}`, 17.4, 0.05, z, 14, 0.04, 0.35, 0x3a2a1e, 'wood')),
   ],
   collisions: solids.map(s => s.collision),
+  rises: [
+    rise('grotto-stage', -3.9, 2.7, -2.1, 3.3, 1, 0xd4dde2, 'plaster'),
+    stairs('grotto-steps-south', -1.9, 0.7, 3.3, 4.7, 'north', 1, 0xb8c4ca, 'plaster'), stairs('grotto-steps-north', -1.9, 0.7, -3.5, -2.1, 'south', 1, 0xb8c4ca, 'plaster'),
+    rise('balcony', -28.8, -24.6, -4.8, 5.8, 1.8, 0x7a5c50, 'tile'),
+    stairs('escalator-steps', -24.6, -20.6, -0.8, 1.6, 'west', 1.8, 0x4a5054, 'metal'), stairs('balcony-steps', -24.6, -21, 4.1, 5.7, 'west', 1.8, 0x7a5c50, 'tile'),
+    rise('court-terrace', 18.5, 23.6, -5.4, 6.4, 0.8, 0xa05a3a, 'tile'),
+    stairs('court-steps-west', 17.4, 18.5, 0.2, 3, 'east', 0.8, 0x8a5238, 'tile'), stairs('court-steps-north', 19.8, 22.4, -6.5, -5.4, 'south', 0.8, 0x8a5238, 'tile'), stairs('court-steps-south', 18.6, 21.2, 6.4, 7.5, 'north', 0.8, 0x8a5238, 'tile'),
+    stairs('orpheum-rake', -26.2, -16.8, 7.8, 19.3, 'east', 1.5, 0x7c2a34, 'carpet', 0, true), stairs('orpheum-back-steps', -16.8, -15.4, 12.6, 14.6, 'west', 1.5, 0x5a1f28, 'wood'),
+  ],
+  machine: { id: 'christmas-lights', label: 'Christmas lights', position: { x: 2, y: 0, z: -1.4 }, center: { x: -0.6, y: 4.2, z: 0.6 }, radius: 17, color: 0xffb45a },
   spawns: [
     spawn('service-east', 'entity', 27, -19.2), spawn('pin-room', 'entity', 27, 10.4), spawn('service-west', 'entity', -27, -19.2),
     spawn('harlow-floor', 'human', -20.4, -15.8), spawn('records', 'human', -7.7, -12.6), spawn('toys', 'human', 1.3, -9.4), spawn('starcade', 'human', 11.5, -12),
     spawn('west-wing', 'human', -18.6, -2.8), spawn('chemist', 'human', -10.6, 2.6), spawn('food-court', 'human', 20.6, 7.2),
     spawn('orpheum-aisle', 'human', -21.3, 13.6), spawn('cinema-lobby', 'human', -12, 17), spawn('main-doors', 'human', -3.6, 17.6), spawn('lanes', 'human', 10.8, 13.2),
-    spawn('photo-lab', 'either', 19, -15.2), spawn('grotto-south', 'either', 0, 6.4), spawn('harlow-door', 'either', -27.4, -11.4), spawn('lanes-south', 'either', 21, 19.6), spawn('west-end', 'either', -27.4, 4),
+    spawn('photo-lab', 'either', 19, -15.2), spawn('grotto-south', 'either', -1.6, 6.6), spawn('harlow-door', 'either', -27.4, -11.4), spawn('lanes-south', 'either', 21, 19.6), spawn('west-end', 'either', -27.4, 4),
   ],
   labels: [
     area('area-harlow', "Harlow's", -20, -5.2, 'south'), area('area-records', 'Records', -3.2, -10, 'west'), area('area-toys', 'Toys', 5.8, -9, 'west'),
@@ -145,11 +166,12 @@ export const starfallGalleriaMap: GrayboxMap = {
     ...([[-26, -14.4], [-22.6, -14.4], [-26, -8.4], [-18.4, -8.4], [-15, -9.4]] as const).map(([x, z]) => decor('garments', x, z, { size: [2.2, 1.5, 1.1] })),
     ...[-14.8, -10.6].flatMap(z => [-9.6, -5.8].map(x => decor('stock', x, z, { size: [1.4, 1, 2.4], color: 0x9a7a4a }))),
     decor('stock', -0.4, -12.4, { size: [0.9, 2.3, 7] }), decor('stock', 2.9, -12.4, { size: [0.9, 2.3, 7] }), decor('stock', -9.9, 0.8, { size: [0.9, 1.9, 2.2], color: 0xd8e4dc }), decor('stock', 8.6, 0.8, { size: [0.9, 1.7, 2.4], color: 0x5ab0c0 }),
-    ...([[19.6, -4.6], [22.4, -1.6], [19.8, 1.8], [22.6, 5]] as const).map(([x, z]) => decor('tableSet', x, z, { size: [1.5, 0.8, 1.5] })),
-    ...[-25.2, -22.6, -20, -17.4].flatMap(x => ([[10.2, 6.6], [17, 7]] as const).map(([z, d]) => decor('seats', x, z, { size: [0.9, 1.05, d] }))),
+    ...([[19.6, -4.4], [22.4, -1.6], [19.8, 2.6], [22.4, 5.2]] as const).map(([x, z]) => decor('tableSet', x, z, { size: [1.5, 0.8, 1.5] })),
+    ...RAKE.flatMap(x => ([[10.4, 6.6], [17, 7]] as const).map(([z, d]) => decor('seats', x, z, { size: [0.9, 1.05, d] }))),
     ...([[-9.2, 14.2, 3.4, 1.2, 1.4], [-14, -15.6, 1.8, 1.1, 1.8], [27.6, -1.6, 1.4, 1.1, 2.6]] as const).map(([x, z, w, h, d]) => decor('cans', x, z, { size: [w, h, d] })),
-    decor('christmasTree', -0.6, 0.6, { y: 0.9 }), decor('giftPile', -1.9, 1.9, { y: 0.9 }), decor('giftPile', 0.9, -0.6, { y: 0.9, turn: 1 }),
-    decor('escalator', -23, 0.4),
+    decor('santaThrone', 1.5, 2.2), decor('grottoHut', -2.7, -0.9), decor('christmasTree', -0.6, 0.6), decor('giftPile', -1.9, 2.3), decor('giftPile', 0.8, -0.7, { turn: 1 }), decor('giftPile', -3.2, 1.4, { turn: 2 }),
+    ...([[6, -4.9, 0x3f7c8a], [-14.4, -3.2, 0xb8862c], [15, -4.7, 0x9a3c50], [-5.4, 6.3, 0x7a5aa8], [13.9, 6.2, 0x4c7a46], [4.3, 6.2, 0xb8862c]] as const).map(([x, z, color]) => decor('kiosk', x, z, { color })),
+    decor('palm', -27.8, 5), decor('palm', -27.8, -4),
     ...[[-19.2, -13.9, 0.4], [-18, -12.8, 2.2], [-22.9, -11.4, 3.6], [-21.8, -10.3, 5.3]].map(([x, z, turn]) => decor('mannequin', x, z, { y: 0.4, turn })),
     ...[[-27.6, -6.4, 0.2], [-12.9, -6.1, 5.6], [-24.4, -16.4, 2.8], [-13.4, -10.9, 4.1], [27.6, 19.6, 3.9]].map(([x, z, turn]) => decor('mannequin', x, z, { turn })),
     ...[9.3, 13.7].flatMap((x, i) => [-1.05, 0, 1.05].flatMap((o, j) => [decor('arcadeCabinet', x, -12.6 + o * 0.86, { turn: Math.PI / 2, color: [0xff4fd8, 0x4fd0ff, 0x6dff7a][(i + j) % 3] }), decor('arcadeCabinet', x, -12.6 + o * 0.86, { turn: -Math.PI / 2, color: [0xffc14f, 0xff5a4f, 0x8a6dff][(i + j) % 3] })])),
@@ -159,10 +181,10 @@ export const starfallGalleriaMap: GrayboxMap = {
     ...([[-12, -6.6, 5.6, -6.6], [-6.4, 7.6, 5.4, 7.6], [-6, -3, 5, 4], [5, -3, -6, 4], [17, -5, 25, 0], [17, 6, 25, 1]] as const).map(([x, z, tx, tz]) => decor('lights', x, z, { y: 4.4, to: { x: tx, z: tz } })),
   ],
   wards: [
-    { id: 'ward-harlow', label: "Harlow's", position: { x: -15.4, y: 0, z: -12.4 } },
+    { id: 'ward-records', label: 'Record Shop', position: { x: -8.2, y: 0, z: -8.5 } },
     { id: 'ward-starcade', label: 'Starcade', position: { x: 12, y: 0, z: -9 } },
-    { id: 'ward-orpheum', label: 'Orpheum', position: { x: -27, y: 0, z: 13.6 } },
-    { id: 'ward-food-court', label: 'Food Court', position: { x: 22, y: 0, z: 1.8 } },
+    { id: 'ward-orpheum', label: 'Orpheum Lobby', position: { x: -13, y: 0, z: 12.6 } },
+    { id: 'ward-food-court', label: 'Food Court', position: { x: 16, y: 0, z: 3 } },
     { id: 'ward-comet-lanes', label: 'Comet Lanes', position: { x: 11, y: 0, z: 18.6 } },
   ],
   mirrors: [

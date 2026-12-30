@@ -26,9 +26,18 @@ export class Nav {
     for (let i = 0; i < this.free.length; i++) if (this.free[i]) DIRS.forEach(([dx, dz], k) => {
       const x = i % this.nx, z = Math.floor(i / this.nx), X = x + dx, Z = z + dz;
       if (X < 0 || Z < 0 || X >= this.nx || Z >= this.nz || !this.free[Z * this.nx + X]) return;
+      if (!this.climbable(i, Z * this.nx + X)) return;
       if (dx && dz && (!this.free[z * this.nx + X] || !this.free[Z * this.nx + x])) return; // no corner cutting
       this.links[i * 8 + k] = Z * this.nx + X;
     });
+  }
+  /** Checked in foot-length steps, as people take them: steep stairs are climbed, ledges are not. */
+  private climbable(a: number, b: number): boolean {
+    if (!this.map.rises) return true;
+    const p = this.center(a), q = this.center(b), n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.z - p.z) / 0.2));
+    let y = this.game.mapRules.groundAt(this.map, p.x, p.z);
+    for (let k = 1; k <= n; k++) { const next = this.game.mapRules.groundAt(this.map, p.x + (q.x - p.x) * k / n, p.z + (q.z - p.z) * k / n); if (Math.abs(next - y) > this.game.mapRules.STEP_UP) return false; y = next; }
+    return true;
   }
   center(i: number): Flat {
     return { x: this.map.bounds.minX + (i % this.nx + 0.5) * this.cell, z: this.map.bounds.minZ + (Math.floor(i / this.nx) + 0.5) * this.cell };
