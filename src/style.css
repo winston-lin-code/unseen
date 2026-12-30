@@ -150,7 +150,7 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .hud-feed{grid-area:feed;display:flex;justify-content:flex-end;overflow:hidden}
 .hud-bl{grid-area:bl;display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-end;gap:10px;padding:3px}
 .hud-br{grid-area:br;display:flex;flex-direction:column;align-items:flex-end;justify-content:flex-end}
-.tray-spacer{height:104px;width:210px}
+.tray-spacer{height:140px;width:210px}
 .room-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 
 .topbar{display:flex;flex-wrap:wrap;gap:6px}
@@ -280,8 +280,19 @@ select:disabled,input:disabled{opacity:1;color:#c9d4d2;background:transparent;bo
 .down-title{font-family:var(--serif);font-size:30px;letter-spacing:.16em;text-transform:uppercase;color:var(--entity)}
 .down-text{margin-top:6px;color:#d4dcda}
 
-.volume{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:30;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 10px;width:210px;height:98px;padding:6px 10px;border:1px solid #3d4b49;border-radius:4px;background:rgba(8,11,12,.85);pointer-events:auto}
+.volume{position:fixed;top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:30;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:4px 10px;width:210px;height:134px;padding:6px 10px;border:1px solid #3d4b49;border-radius:4px;background:rgba(8,11,12,.85);pointer-events:auto}
 .volume label{margin:0}
+.fs-button{min-height:0;height:28px;padding:0 8px;border:1px solid #3d4b49;border-radius:4px;background:rgba(14,18,19,.92);color:#c8d3d1;font-size:12px;cursor:pointer}
+.fs-button:hover{border-color:#7d918e;color:#fff}
+#lobby{padding-top:48px}
+#lobby .panel{max-height:calc(100dvh - 60px)}
+.volume .fs-button{grid-column:1/-1}
+.fs-lobby{position:fixed;top:max(10px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));z-index:31}
+#hud:not(.hidden) ~ .fs-lobby{display:none}
+.mic-gate{z-index:60}
+.voice-note{display:grid;gap:4px;margin:10px 0;font-size:13px;line-height:1.4;color:#c8d3d1}
+.voice-note summary{cursor:pointer}.voice-note p{margin:4px 0 0}
+.voice-terms{margin:10px 0 0;font-size:13px;line-height:1.45;color:#c8d3d1}
 .volume input{width:100%;min-width:0;min-height:0;height:20px;padding:0;border:0;background:transparent;accent-color:var(--blood-hi)}
 .volume select{width:100%;min-width:0;min-height:0;height:26px;padding:0 4px;font-size:12px;color-scheme:dark}
 

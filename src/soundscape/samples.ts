@@ -91,9 +91,10 @@ const RECIPES = {
     c.noise({ at, dur: 0.06, gain: 0.55 * l, kind: 'low', freq: 1300, attack: 0.002, tau: 0.011 });
     c.grains(at, 0.1, 18, 0.8 * l, 1500, 5200, 0.003);
   }) },
-  stepEntity: { seconds: 0.4, variants: 5, build: (c) => {
-    c.tone({ dur: 0.3, gain: 1, freq: [[0, 68], [1, 32]], attack: 0.004, tau: 0.06 });
-    c.noise({ dur: 0.14, gain: 1, kind: 'low', freq: [[0, 900], [1, 220]], attack: 0.003, tau: 0.022 });
+  // One short, soft footfall. A longer, deeper boom reads as a second sound on top of the step.
+  stepEntity: { seconds: 0.16, variants: 5, build: (c) => {
+    c.tone({ dur: 0.1, gain: 0.7, freq: [[0, 130], [1, 80]], attack: 0.003, tau: 0.018 });
+    c.noise({ dur: 0.1, gain: 1, kind: 'low', freq: [[0, 900], [1, 300]], attack: 0.003, tau: 0.018 });
   } },
 
   // --- The Unseen ------------------------------------------------------------------------------

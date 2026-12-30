@@ -1,4 +1,5 @@
 // Pure HTML builders for the lobby and HUD. No DOM access here so the copy is unit-testable.
+import { VOICE_DISCLOSURE_TEXT } from '../../shared/voiceProtocol';
 import type { AbilityName, Mode, PlayerState, Role, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { MAP_IDS, getMap } from '../../shared/maps/registry';
 import { AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
@@ -126,6 +127,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
   return [
     {keys:['W','A','S','D'],action:'Move'},
     {keys:['Mouse'],action:'Look (click game to capture)'},
+    {keys:['P'],action:'Full screen'},
     {keys:['Shift'],action:'Sprint'},
     {keys:['C'],action:role==='entity'?`Crouch (still ${secondsText(AMBUSH_STILL_MS)} = harder slash) · on a wall: let go`:'Crouch'},
     {keys:['Space'],action:role==='entity'?'Jump · next to a wall: cling / let go':'Jump'},
@@ -180,9 +182,9 @@ const HOW_TO_PLAY=`<ol class="howto-steps">
 <li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>E</kbd> revive. Kill it to win. It wins by downing every soldier or surviving the clock.</li>
 <li><strong>Playing the Unseen:</strong> <kbd>Click</kbd> slashes. <kbd>Space</kbd> at a wall clings to it, then <kbd>Click</kbd> pounces. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a downed soldier feeds and heals you.</li>
 <li><strong>Every place has one great machine</strong> (the cross-shaped mark on your map). Humans start it with <kbd>E</kbd>: while it runs, its light burns the Unseen. The Unseen can wreck it.</li>
-<li><strong>Fear is a signal.</strong> Whipping around, a shaking voice, and being hurt, alone or in the dark all raise it. The Unseen hears frightened hearts and can whisper to the most scared player alone, and they start to see and hear things nobody else does. Ask your friends. Stay together in the light to calm down.</li>
+<li><strong>Fear is a signal.</strong> Whipping around, a shaking voice, and being hurt, alone or in the dark all raise it. When the Unseen stands still it hears frightened hearts, and it can whisper to the most scared player alone, and they start to see and hear things nobody else does. Ask your friends. Stay together in the light to calm down.</li>
 <li><strong>Omens</strong> bend one rule for a short while. Read the banner at the top.</li>
-<li>In a round, <kbd>Esc</kbd> shows every control. Afterwards, a <strong>replay</strong> reveals where the Unseen really was.</li>
+<li>In a round, <kbd>Esc</kbd> shows every control. <kbd>P</kbd> is full screen. Afterwards, a <strong>replay</strong> reveals where the Unseen really was.</li>
 </ol>`;
 
 function roleCards(localRole?:Role,mode?:Mode):string {
@@ -229,6 +231,7 @@ export function renderIntroMarkup(model:IntroModel):string {
 <section class="intro-card host-card" aria-labelledby="hostHeading"><h2 id="hostHeading">Host a room</h2><p>Open a private room, then send your friends the invite link.</p><button id="create" class="primary" type="button">Create room</button></section>
 <section id="joinCodeField" class="intro-card join-card join-code" aria-labelledby="joinHeading"><h2 id="joinHeading">Join a friend</h2><label for="code">Room code</label><div class="code-row"><input id="code" class="code-input" maxlength="6" value="${code}" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="ABC123" aria-describedby="joinCodeStatus" enterkeyhint="go"><button id="submitJoin" class="primary" type="button">Join room</button></div><div id="joinCodeStatus" class="join-code-status" role="status"></div></section>
 </div>
+<p class="voice-terms">${escapeHtml(VOICE_DISCLOSURE_TEXT)}</p>
 ${roleCards()}
 <details class="howto"><summary>How to play</summary>${HOW_TO_PLAY}</details>
 <p class="footnote"><kbd>Enter</kbd> continues · headphones recommended</p>

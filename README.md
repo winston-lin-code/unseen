@@ -9,7 +9,7 @@ npm install
 npm run dev
 ```
 
-Open `http://localhost:5173` in the first browser tab. Other tabs or PCs join at `http://<server-host-lan-ip>:5173` and enter the room code. The server must be reachable on port `5173` (HTTP/Vite) and `8080` (WebSocket). For local Windows testing, Windows Firewall may need to allow Node.js for Private networks. Browsers only allow microphones on HTTPS or `localhost`, so proximity voice will not work for LAN players on plain `http://<lan-ip>`; text chat still works. Use the hosted HTTPS deployment for voice.
+Open `http://localhost:5173` in the first browser tab. Other tabs or PCs join at `http://<server-host-lan-ip>:5173` and enter the room code. The server must be reachable on port `5173` (HTTP/Vite) and `8080` (WebSocket). For local Windows testing, Windows Firewall may need to allow Node.js for Private networks. Browsers only allow microphones on HTTPS or `localhost`, and an open microphone is required to enter a room, so other PCs cannot play over plain `http://<lan-ip>`. Use the hosted HTTPS deployment, or a tunnel with HTTPS.
 
 Useful scripts:
 
@@ -48,7 +48,7 @@ One player is **the Unseen**; everyone else is **human**. The HUD always shows y
 | V (hold) | walkie-talkie | — |
 | Enter / H / Esc | chat / hide controls / free cursor | same |
 
-Your flashlight flickers when the Unseen is close. Voice is optional and opt-in in the lobby; see the disclosure there about Mimic.
+Your flashlight flickers when the Unseen is close. Voice is required: the microphone opens on entering a room and stays open (see the notice on the first screen about Mimic). Browsers only allow microphones on `https://` or `localhost`, so a plain `http://` LAN address can no longer be used to play. `P` toggles full screen.
 
 ## Multiplayer
 

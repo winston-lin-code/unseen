@@ -786,8 +786,13 @@ export class FeelController {
     return friend.player;
   }
 
-  /** The Unseen hears the three most frightened hearts, faster the more afraid they are. */
+  /**
+   * The Unseen hears the three most frightened hearts, faster the more afraid they are, but only
+   * while it stands still: under its own steps the beats sound like a second set of footfalls.
+   */
   private preyHearts(players: readonly PlayerState[], localNow: number): void {
+    const { x, z } = this.predictor.velocity;
+    if (Math.hypot(x, z) > 0.5) return;
     for (const { id, level } of this.prey.slice(0, 3)) {
       const player = players.find(p => p.id === id);
       if (!player?.alive || localNow < (this.nextHeart.get(id) ?? 0)) continue;

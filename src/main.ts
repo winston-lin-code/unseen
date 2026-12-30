@@ -2,7 +2,8 @@ import './style.css';
 import { FacilityWorld } from './world';
 import { GameAudio } from './audio';
 import { VoiceClient } from './voice/VoiceClient';
-import { renderVoiceControls } from './voice/ui';
+import { MIC_HELP, renderVoiceNote } from './voice/ui';
+import { installFullscreen } from './ui/fullscreen';
 import { mimicTargetFromAim } from '../shared/voiceProtocol';
 import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
@@ -26,7 +27,7 @@ import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, isTypin
 import { hasLantern, bearingArrow, directionToPoint, isEcho, resolveLightView, resolvePhaseBanner, activeWardChannels, batteryLevel, channelLabel, channelProgress, cooldownFraction, type CooldownTrack, findReviver, formatCooldown, hungerState, isRevivable, MIN_VISIBLE_COOLDOWN_MS, resolveContainment, resolveInteractionPrompt, resolveMotionToast, resolveVeilView, trackCooldown, wardDisplayState, type MotionToast } from './ui/hudState';
 
 const app=document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"><label for="mapTurn">Map</label><select id="mapTurn"><option value="player">Turns with you</option><option value="north">North up</option></select></div>`;
+app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"><label for="mapTurn">Map</label><select id="mapTurn"><option value="player">Turns with you</option><option value="north">North up</option></select><button class="fs-button" type="button" data-fullscreen></button></div><button class="fs-button fs-lobby" type="button" data-fullscreen></button>`;
 
 const gameEl=document.querySelector<HTMLDivElement>('#game')!;
 const lobbyEl=document.querySelector<HTMLDivElement>('#lobby')!;
@@ -102,14 +103,14 @@ function renderLobby() {
   const nameInput=document.querySelector<HTMLInputElement>('#name')!;const codeInput=document.querySelector<HTMLInputElement>('#code')!;const joinCodeStatus=document.querySelector<HTMLElement>('#joinCodeStatus')!;const submitButton=document.querySelector<HTMLButtonElement>('#submitJoin')!;
   const syncJoinLabel=()=>{submitButton.textContent=codeInput.value.length===6?`Join ${codeInput.value}`:'Join room';};
   const commitName=()=>{nameInput.value=normalizeDisplayName(nameInput.value);saveDisplayName(nameInput.value);return nameInput.value;};
-  const create=()=>{lastJoinCode='';connect(commitName(),'create');};
+  const create=()=>{lastJoinCode='';void enter(commitName(),'create');};
   const submitJoin=()=>{
     codeInput.value=normalizeRoomCodeInput(codeInput.value);
     const reason=getRoomJoinUnavailableReason(codeInput.value);
     if(reason){joinCodeStatus.textContent=reason;codeInput.setAttribute('aria-invalid','true');codeInput.focus();return;}
     joinCodeStatus.textContent='';codeInput.removeAttribute('aria-invalid');
     lastJoinCode=codeInput.value;
-    connect(commitName(),'join',codeInput.value);
+    void enter(commitName(),'join',codeInput.value);
   };
   document.querySelector('#create')!.addEventListener('click',create);
   submitButton.addEventListener('click',submitJoin);
@@ -127,6 +128,36 @@ function renderLobby() {
   if(code){nameInput.focus();nameInput.select();}
   else if(matchMedia('(pointer:fine)').matches){nameInput.focus();nameInput.select();}
 }
+
+/** Nobody enters without an open microphone: voice is how this game is played. */
+async function enter(name:string,action:'create'|'join',code='') {
+  if(!canOpenConnection(joined,leavingRoom,socket?.readyState))return;
+  void audio.unlock();
+  lobbyEl.innerHTML=renderStatusMarkup({kicker:'Microphone',message:MIC_HELP.requesting,busy:true});
+  const state=await voice.openMic();
+  if(state==='on'){connect(name,action,code);return;}
+  lobbyEl.innerHTML=renderStatusMarkup({kicker:'Microphone needed',title:'WE CAN\'T HEAR YOU',message:MIC_HELP[state],tone:'error',actions:'<button class="primary" id="micRetry" type="button">Try again</button><button class="secondary" id="micBack" type="button">Back</button>'});
+  const retry=document.querySelector<HTMLButtonElement>('#micRetry')!;
+  retry.addEventListener('click',()=>void enter(name,action,code));
+  document.querySelector('#micBack')!.addEventListener('click',renderLobby);
+  retry.focus();
+}
+
+/** The microphone went away while in a room (unplugged, permission withdrawn): play waits until it is back. */
+const micGate=document.createElement('div');
+micGate.className='overlay mic-gate hidden';
+document.body.append(micGate);
+voice.onChange(({micState})=>{
+  const lost=joined&&!!snapshot&&(micState==='denied'||micState==='error'||micState==='unsupported');
+  const was=!micGate.classList.contains('hidden');
+  if(!lost){if(was&&micState!=='requesting'){micGate.classList.add('hidden');micGate.innerHTML='';}return;}
+  releaseInputs();
+  if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
+  micGate.innerHTML=renderStatusMarkup({kicker:'Microphone lost',title:'WE CAN\'T HEAR YOU',message:MIC_HELP[micState],tone:'error',actions:'<button class="primary" id="micReopen" type="button">Turn it back on</button><button class="secondary" id="micLeave" type="button">Leave room</button>'});
+  micGate.classList.remove('hidden');
+  micGate.querySelector('#micReopen')!.addEventListener('click',()=>void voice.openMic());
+  micGate.querySelector('#micLeave')!.addEventListener('click',leaveCurrentRoom);
+});
 
 function connect(name:string,action:'create'|'join',code='') {
   if(!canOpenConnection(joined,leavingRoom,socket?.readyState))return;
@@ -182,6 +213,14 @@ function showConnectionFailure(message:string) {
   retry?.focus();
 }
 
+let voiceAt=0;
+/** Runs every frame, and on snapshots while this tab is in the background, so nobody drops out of the conversation. */
+function updateVoice(){
+  if(!snapshot||!localId)return;
+  voiceAt=performance.now();
+  voice.update(snapshot,localId,{position:world.camera.position,yaw});
+}
+
 function send(msg:ClientMessage){socket?.readyState===WebSocket.OPEN&&socket.send(JSON.stringify(msg));}
 
 function leaveCurrentRoom() {
@@ -224,6 +263,7 @@ function handleServerMessage(msg:ServerMessage) {
     if(!wasPlaying&&snapshot.phase==='playing'&&navigator.userActivation?.isActive&&!isTypingTarget(document.activeElement))lockPointer();
     if(wasPlaying&&snapshot.phase!=='playing'&&document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
     if(joined) renderLobbyState();
+    if(joined&&performance.now()-voiceAt>250)updateVoice();
   }
   if(msg.type==='fear'){ownFear=msg.self??0;prey=msg.prey??[];feel.setFear(ownFear,prey);}
   if(msg.type==='phantom')feel.onPhantom(msg.phantom);
@@ -291,7 +331,7 @@ function renderLobbyState() {
       const scrollTop=previousPanel?.scrollTop??0;
       const howtoOpen=lobbyEl.querySelector<HTMLDetailsElement>('.room-panel .howto')?.open??false;
       lobbyEl.innerHTML=renderRoomLobbyMarkup({snapshot,localId,startReason:getRoundStartUnavailableReason(snapshot.phase,snapshot.hostId,localId),result:lastRoundStatus||undefined,winner:lastRoundStatus?lastRoundWinner:undefined});
-      voiceControls?.destroy();{const slot=document.createElement('div');slot.id='voiceSlot';const actions=lobbyEl.querySelector('.lobby-actions');if(actions?.parentElement)actions.parentElement.insertBefore(slot,actions);else lobbyEl.querySelector('.panel')?.append(slot);voiceControls=renderVoiceControls(slot,voice);}
+      voiceControls?.destroy();{const slot=document.createElement('div');slot.id='voiceSlot';const actions=lobbyEl.querySelector('.lobby-actions');if(actions?.parentElement)actions.parentElement.insertBefore(slot,actions);else lobbyEl.querySelector('.panel')?.append(slot);voiceControls=renderVoiceNote(slot,voice);}
       document.querySelector('#mode')?.addEventListener('change',(e)=>send({type:'setMode',mode:(e.target as HTMLSelectElement).value as Mode}));
       bindLoadout(lobbyEl,choice=>send({type:'setLoadout',...choice}));
       document.querySelector('#roundLength')?.addEventListener('change',(e)=>send({type:'setSetting',key:'roundLength',value:Number((e.target as HTMLSelectElement).value)}));
@@ -897,7 +937,7 @@ function animate(time=0){
     const wantLight=local?.role==='entity'?false:(local?.flashlightOn??flashOn);
     if(wantLight!==flashOn){flashOn=wantLight;world.setFlashlight(flashOn);}
     const typing=isTypingTarget(document.activeElement);
-    if(local&&localId)voice.update(snapshot,localId,{position:world.camera.position,yaw});
+    if(local&&localId)updateVoice();
     feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),yaw,pitch});
   }else{renderedSnapshot=undefined;feel.frame(now,{forward:0,strafe:0,sprint:false,crouch:false,yaw,pitch});}
   world.render();
@@ -913,5 +953,6 @@ mapTurn.value=loadChoice('map-turn',MINIMAP_TURNS,'player');
 mapTurn.addEventListener('change',()=>{const turn=mapTurn.value==='north'?'north':'player';minimap.setTurn(turn);saveChoice('map-turn',turn);});
 // Browsers only start audio from a real gesture; retry on every click/key until it runs.
 for(const type of ['pointerdown','keydown'] as const)addEventListener(type,()=>{if(joined)void audio.unlock();},{capture:true});
+installFullscreen(()=>{if(document.pointerLockElement)document.exitPointerLock();});
 installHudHotkeys(()=>joined&&snapshot?.phase==='playing');
 renderLobby();animate();

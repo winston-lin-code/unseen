@@ -48,12 +48,10 @@ export const VOICE_GATE_START_MARGIN = 3;
 export const VOICE_GATE_STOP_MARGIN = 6;
 
 export const DEFAULT_ICE_SERVERS: VoiceIceServer[] = [{ urls: 'stun:stun.l.google.com:19302' }];
-export const VOICE_CONSENT_STORAGE_KEY = 'unseen.voice.allowMimic';
-export const VOICE_FEAR_STORAGE_KEY = 'unseen.voice.readFear';
 
-/** Exact lobby disclosure text (shown wherever the mic / consent controls appear). */
+/** Shown on the entrance screen, before the microphone opens, and in the lobby. */
 export const VOICE_DISCLOSURE_TEXT =
-  'Voice is optional. In this game the Unseen can record short clips of your voice and replay them to others in this room. Clips stay in that player\'s browser and are deleted at round end. If you allow it, your own browser also judges how frightened you sound and sends the game a number, never the sound itself; the Unseen can then sense it.';
+  'Your microphone opens when you enter a room and stays on: players near you hear you. The Unseen can record short clips of your voice and replay them to the room; they stay in that player\'s browser and are deleted at round end. Your own browser also judges how scared you sound and sends only a number.';
 /** HUD control hints (30-second onboarding: every control readable in the HUD). */
 export const VOICE_HUD_HINTS = {
   human: 'Hold V: radio to all humans (30 s battery, dies in blackouts)',
@@ -225,8 +223,9 @@ export const LOS_LOWPASS = 700;
 export function proximityVoiceMix(
   listener: VoiceClass, speaker: VoiceClass, distance: number, losBlocked: boolean, phase: 'lobby' | 'playing' = 'playing',
 ): VoiceMix {
+  // In the lobby everyone talks to everyone, whatever role they are about to play.
+  if (phase === 'lobby') return { mode: 'flat', gain: 0.8, lowpass: 20000, muffled: false };
   if (speaker === 'entity') return SILENT;
-  if (phase === 'lobby') return speaker === 'human' || listener === 'echo' ? { mode: 'flat', gain: 0.8, lowpass: 20000, muffled: false } : SILENT;
   if (speaker === 'echo') {
     if (listener === 'echo') return { mode: 'flat', gain: 0.85, lowpass: 20000, muffled: false };
     if (listener === 'entity') return SILENT;
@@ -280,8 +279,8 @@ export function shouldSendVoice(opts: {
 }): boolean {
   const { speaker, receiver, distance, phase, radioTransmitting, mimicActive, currentlySending } = opts;
   const margin = currentlySending ? VOICE_GATE_STOP_MARGIN : VOICE_GATE_START_MARGIN;
+  if (phase === 'lobby') return true;
   if (speaker === 'entity') return mimicActive && receiver !== 'entity';
-  if (phase === 'lobby') return speaker === 'human' || receiver === 'echo';
   if (speaker === 'echo') {
     if (receiver === 'echo') return true;
     if (receiver === 'entity') return false;

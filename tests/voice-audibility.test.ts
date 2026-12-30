@@ -51,10 +51,11 @@ describe('proximity audibility matrix (listener × speaker × distance × LOS)',
     expect(proximityVoiceMix('human', 'echo', 2, false).gain).toBeLessThanOrEqual(0.25);
   });
 
-  it('lobby: living humans are flat for everyone, the Unseen is still never heard', () => {
+  it('lobby: living humans are flat for everyone, so is whoever plays the Unseen next', () => {
     expect(proximityVoiceMix('human', 'human', 200, true, 'lobby').mode).toBe('flat');
     expect(proximityVoiceMix('entity', 'human', 200, true, 'lobby').mode).toBe('flat');
-    expect(proximityVoiceMix('human', 'entity', 1, false, 'lobby').mode).toBe('silent');
+    expect(proximityVoiceMix('human', 'entity', 1, false, 'lobby').mode).toBe('flat');
+    expect(proximityVoiceMix('human', 'entity', 1, false, 'playing').mode).toBe('silent');
   });
 
   it('mimic plays as a human voice at the mimic origin, never to the Unseen itself', () => {

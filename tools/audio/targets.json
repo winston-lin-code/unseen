@@ -4,7 +4,7 @@
  "stepWood": 0.3495,
  "stepGrass": 0.2693,
  "stepGravel": 0.3114,
- "stepEntity": 0.4382,
+ "stepEntity": 0.28,
  "attack": 0.4741,
  "screech": 0.4899,
  "shriek": 0.4109,

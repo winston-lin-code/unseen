@@ -3,6 +3,16 @@
 ## Status (2026-12-29, integration of the polish + feature wave)
 Playable locally. `npm test` passes 351/351 (26 files, including real-WebSocket suites) and `npm run build` succeeds. The compiled server was smoke-tested on loopback: `/health`, static client, deep links, `/ws`, 8-player rooms, 9th-player rejection, host handover on leave, late join. Browser-checked in the built-in browser on an AMD integrated GPU: all three maps render with the new lighting, 60 fps at 1920x1080 medium and at pane size with 7 players (p99 17 ms), HUD at 1280x720, ~700 px and 360x640. Not yet hosted online.
 
+## Open mic, full screen, cleaner steps (2026-12-30)
+
+- **Voice is required.** The microphone opens on the way into a room and stays open; without one you cannot enter, and losing it mid-round pauses you behind a "turn it back on" screen (a second microphone is tried first). The tick boxes for the mic, Mimic, fear sensing and the host's Mimic switch are gone. The first screen says what happens to your voice before the browser asks. This is enforced in the browser only: the server cannot tell a silent microphone from a missing one.
+- In the lobby everyone hears everyone, including whoever plays the Unseen next. In a round the Unseen's own voice is still never sent; it speaks through Mimic. V is still the long-range radio.
+- Fixed: voice only connected while the tab was being drawn, so a host in another tab could not be heard by people joining.
+- **Full screen**: `P` or the button. Esc frees the mouse without leaving it where the browser allows (Chrome, Edge).
+- **Steps**: the Unseen's step was a 60-70 Hz boom lasting up to 0.22 s, heard as a second sound; it is now one soft 0.09 s footfall. Tile steps (the mall) carried a second tap in the recording; trimmed. The Unseen hears frightened hearts only while standing still.
+- Checked: unit and live-server suites; voice between two browser tabs with generated tones; full screen and microphone capture in Edge with its fake microphone. Not checked: real voices, speakers causing echo, connections between strict home networks (no TURN relay), or how the steps sound.
+- Limit: browsers allow microphones only on HTTPS or localhost, so plain `http://` LAN play no longer works.
+
 ## Places worth remembering (2026-12-29)
 
 Review against comparable hide-and-hunt games found four gaps: every map was flat, long views ran end to end, nothing in a place could be operated, and six maps shared three sound characters.

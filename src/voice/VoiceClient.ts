@@ -10,7 +10,7 @@ import { NerveMeter } from './nerves';
 import { getMap } from '../../shared/maps/registry';
 import type { BlackoutState, Vec3 } from '../../shared/protocol';
 import {
-  DEFAULT_ICE_SERVERS, MIMIC_CLIP_MS, VOICE_CONSENT_STORAGE_KEY, VOICE_FEAR_STORAGE_KEY, VOICE_LOS_INTERVAL_MS,
+  DEFAULT_ICE_SERVERS, MIMIC_CLIP_MS, VOICE_LOS_INTERVAL_MS,
   horizontalDistance, isPolitePeer, isVoiceMessageType, mayCaptureVoice, mimicVoiceMix, proximityVoiceMix,
   radioReception, shouldSendVoice, voiceClass, voiceLineBlocked,
   type ClientVoiceMessage, type RadioReception, type ServerVoiceMessage, type VoiceClass, type VoiceIceServer,
@@ -39,10 +39,6 @@ export interface VoiceSnapshotView {
 }
 export interface VoiceUiState {
   micState: MicState;
-  allowMimic: boolean;
-  readFear: boolean;
-  mimicEnabled: boolean;
-  isHost: boolean;
   radioBattery: number;
   radioTransmitting: boolean;
   radioJammed: boolean;
@@ -118,7 +114,6 @@ export class VoiceClient {
   private micSource?: MediaStreamAudioSourceNode;
   private micState: MicState = 'off';
   private micRequest = 0;
-  private allowMimic = true;
   private radioHeld = false;
   private radioSent = false;
   private selfWasTransmitting = false;
@@ -127,7 +122,6 @@ export class VoiceClient {
   private mimicPlayingUntil = 0;
   /** The playing mimic is meant for this player alone. */
   private mimicOnlyFor?: string;
-  private readFear = true;
   private nerves = new NerveMeter();
   private nerveAnalyser?: AnalyserNode;
   private nerveFrame?: Float32Array<ArrayBuffer>;
@@ -141,22 +135,16 @@ export class VoiceClient {
   /** Signals that arrived before our first snapshot told us our id. */
   private pendingSignals: Extract<ServerVoiceMessage, { type: 'voice-signal' }>[] = [];
 
-  constructor(private readonly host: VoiceAudioHost = {}) {
-    try {
-      const stored = typeof localStorage !== 'undefined' ? localStorage.getItem(VOICE_CONSENT_STORAGE_KEY) : null;
-      this.allowMimic = stored !== 'false';
-    } catch { this.allowMimic = true; }
-    try { this.readFear = window.localStorage.getItem(VOICE_FEAR_STORAGE_KEY) !== 'false'; } catch { /* storage blocked: default */ }
-  }
+  constructor(private readonly host: VoiceAudioHost = {}) {}
 
   // -------------------------------------------------------------------------
   // Public API
   // -------------------------------------------------------------------------
-  /** Begin voice for this socket session. Sends the persisted consent flag. */
+  /** Begin voice for this socket session. Entering a room is agreeing to the disclosure shown before it. */
   start(sendFn: (msg: ClientVoiceMessage) => void) {
     this.sendFn = sendFn;
     this.disposed = false;
-    this.send({ type: 'voice-consent', allow: this.allowMimic });
+    this.send({ type: 'voice-consent', allow: true });
   }
 
   /** Route a server message. Returns true if it was a voice-* message. */
@@ -218,16 +206,9 @@ export class VoiceClient {
     this.emit(false);
   }
 
-  /** Opt-in mic. Call from a user gesture (click/keypress) so the audio context can start. */
-  async setMicEnabled(enabled: boolean): Promise<MicState> {
+  /** Open the microphone, required to enter a room. Call from a click or key press so audio can start. */
+  async openMic(): Promise<MicState> {
     const request = ++this.micRequest;
-    if (!enabled) {
-      this.stopMic();
-      this.micState = 'off';
-      if (this.radioSent) this.setPushToTalkRadio(false);
-      this.emit(true);
-      return this.micState;
-    }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia || typeof RTCPeerConnection === 'undefined') {
       this.micState = 'unsupported'; this.emit(true); return this.micState;
     }
@@ -240,6 +221,8 @@ export class VoiceClient {
       });
     } catch (err) {
       const name = (err as { name?: string })?.name;
+      if (request !== this.micRequest) return this.micState;
+      this.stopMic();
       this.micState = name === 'NotAllowedError' || name === 'SecurityError' ? 'denied' : 'error';
       this.emit(true);
       return this.micState;
@@ -247,6 +230,8 @@ export class VoiceClient {
     if (request !== this.micRequest || this.disposed) { stream.getTracks().forEach(t => t.stop()); return this.micState; }
     this.stopMic();
     this.micStream = stream;
+    // Unplugged or taken away mid-game: try the next microphone once, by itself.
+    stream.getAudioTracks()[0]?.addEventListener('ended', () => { if (this.micStream === stream) void this.openMic(); });
     this.ensureGraph();
     this.connectMic();
     this.micState = 'on';
@@ -268,23 +253,6 @@ export class VoiceClient {
     this.lastMixAt = 0;
   }
 
-  /** "Allow my voice to be mimicked" (persisted, sent to the server). */
-  setAllowMimic(allow: boolean) {
-    this.allowMimic = allow;
-    try { localStorage.setItem(VOICE_CONSENT_STORAGE_KEY, String(allow)); } catch { /* private mode */ }
-    this.send({ type: 'voice-consent', allow });
-    this.emit(true);
-  }
-  getAllowMimic(): boolean { return this.allowMimic; }
-
-  /** "Let the game hear when I sound scared" (persisted; analysed here, only a number is sent). */
-  setReadFear(allow: boolean) {
-    this.readFear = allow;
-    try { window.localStorage.setItem(VOICE_FEAR_STORAGE_KEY, String(allow)); } catch { /* storage blocked */ }
-    if (!allow) this.sendNerve(0, Date.now());
-    this.emit(true);
-  }
-
   private sendNerve(level: number, now: number) {
     if (level === this.nerveSent && (level === 0 || now - this.nerveSentAt < 1000)) return;
     this.nerveSent = level; this.nerveSentAt = now;
@@ -294,7 +262,7 @@ export class VoiceClient {
   /** Ten looks a second at our own mic while alive in a round; at most two small messages a second. */
   private readNerves(now: number) {
     const local = this.localPlayer(), analyser = this.nerveAnalyser;
-    if (!analyser || !this.readFear || this.micState !== 'on' || now - this.nerveFedAt < 100) return;
+    if (!analyser || this.micState !== 'on' || now - this.nerveFedAt < 100) return;
     this.nerveFedAt = now;
     this.nerveFrame ??= new Float32Array(analyser.fftSize);
     analyser.getFloatTimeDomainData(this.nerveFrame);
@@ -302,9 +270,6 @@ export class VoiceClient {
     if (this.snapshot?.phase !== 'playing' || !local || voiceClass(local) !== 'human' || !local.alive) return;
     if (now - this.nerveSentAt >= 500) this.sendNerve(level < 0.05 ? 0 : Math.round(level * 20) / 20, now);
   }
-
-  /** Host room setting "Mimic enabled" (server ignores non-hosts). */
-  setHostMimicEnabled(enabled: boolean) { this.send({ type: 'voice-mimic-enabled', enabled }); }
 
   /** Entity: replay stolen voice `slot` (0-based) at a world position. Returns false if not possible locally. */
   mimic(slot: number, targetPosition: Vec3, targetId?: string): boolean {
@@ -324,8 +289,7 @@ export class VoiceClient {
   getUiState(): VoiceUiState {
     const self = this.snapshot?.voice?.radio.find(r => r.id === this.localId);
     return {
-      micState: this.micState, allowMimic: this.allowMimic, readFear: this.readFear, mimicEnabled: this.snapshot?.voice?.mimicEnabled ?? true,
-      isHost: !!this.snapshot && this.snapshot.hostId === this.localId,
+      micState: this.micState,
       radioBattery: self?.battery ?? 1, radioTransmitting: !!self?.transmitting, radioJammed: !!self?.jammed, lastError: this.lastError,
     };
   }
@@ -373,7 +337,7 @@ export class VoiceClient {
   private emit(force: boolean) {
     if (!this.listeners.size) return;
     const s = this.getUiState();
-    const key = JSON.stringify([s.micState, s.allowMimic, s.readFear, s.mimicEnabled, s.isHost, Math.round(s.radioBattery * 20), s.radioTransmitting, s.radioJammed, s.lastError]);
+    const key = JSON.stringify([s.micState, Math.round(s.radioBattery * 20), s.radioTransmitting, s.radioJammed, s.lastError]);
     if (!force && key === this.lastUiKey) return;
     this.lastUiKey = key;
     for (const cb of this.listeners) cb(s);
@@ -638,8 +602,8 @@ export class VoiceClient {
     const selfMimicActive = this.mimicPlayingUntil > now;
     let staticLevel = selfRadio?.transmitting && selfRadio.jammed ? 0.08 : 0;
     let activity = 0;
-    if (g) toTarget(g.micGain.gain, localClass === 'entity' ? 0 : 1, g.ctx);
-    const micLive = this.micState === 'on' && localClass !== 'entity';
+    if (g) toTarget(g.micGain.gain, localClass === 'entity' && phase !== 'lobby' ? 0 : 1, g.ctx);
+    const micLive = this.micState === 'on' && (localClass !== 'entity' || phase === 'lobby');
 
     for (const peer of this.peers.values()) {
       const speaker = snap.players.find(p => p.id === peer.id);
