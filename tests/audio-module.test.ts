@@ -809,6 +809,29 @@ describe('GameAudio world sounds and landings', () => {
     return { audio, context: MockAudioContext.instances.at(-1)! };
   }
 
+  it('separates grunts, heavy cries, monster pain and door sounds',async()=>{
+    const {audio}=await ready();
+    const play=vi.spyOn(audio as unknown as {playClip:(name:string,options:unknown)=>unknown},'playClip');
+    audio.hurt('human',35);
+    audio.hurt('human',60,near);
+    audio.hurt('entity',50,near);
+    audio.door('+',near);
+    audio.door('x',near);
+    expect(play.mock.calls.map(c=>c[0])).toEqual(['grunt','painCry','beastHurt','creakDoor','slam','branch','slam','clatter']);
+    audio.dispose();
+  });
+
+  it('hits once on the lunge, without warning or distance falloff, and leaves apparitions quiet', async () => {
+    const { audio } = await ready();
+    const play = vi.spyOn(audio as unknown as {playClip:(name:string,options:unknown)=>unknown},'playClip');
+    audio.phantom('jumpscare', { x: 500, y: 0, z: 0 });
+    expect(play.mock.calls).toEqual([['lunge', { gain: 0.7, rate: 1, delay: 0.13 }]]);
+    play.mockClear();
+    audio.phantom('apparition', near);
+    expect(play.mock.calls.map(([name]) => name)).toEqual(['whisper']);
+    audio.dispose();
+  });
+
   it('plays one air rush per real throw and stops following props on landing or removal',async()=>{
     const {audio}=await ready();
     const playing=vi.spyOn(audio as unknown as {playClip:(name:string,options:unknown)=>unknown},'playClip');

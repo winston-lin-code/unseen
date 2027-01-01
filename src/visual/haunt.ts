@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { HauntKind } from '../../shared/fear';
+import { LUNGE_START_SECONDS, type HauntKind } from '../../shared/fear';
 import type { Vec3 } from '../../shared/protocol';
 
 const smooth = THREE.MathUtils.smoothstep;
@@ -113,8 +113,8 @@ export class HauntVisual {
     if (t >= (close ? 0.82 : 6.5) || (close && reduced)) { this.clear(); return; }
     let alpha: number;
     if (close) {
-      // A beat of breath, a lunge, then dissolve. No camera displacement or flash.
-      const rush = smooth(t,0.13,0.34);
+      // A moment of silence, a lunge, then dissolve. No camera displacement or flash.
+      const rush = smooth(t,LUNGE_START_SECONDS,0.34);
       const depth = 1.78 - 1.31*rush + 0.28*smooth(t,0.47,0.82);
       this.root.scale.setScalar(0.55);
       this.root.position.set(0.08*(1-rush),-1.81*0.55,-(depth+0.12)*0.55);

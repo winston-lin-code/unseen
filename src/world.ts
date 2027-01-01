@@ -1,3 +1,4 @@
+import { DoorVisuals } from './visual/doors';
 import * as THREE from 'three';
 import type { BlackoutState, ShotVisual, MapId, NoiseState, PlayerState, PropState, RoomSnapshot, WardState } from '../shared/protocol';
 import { GlassShards } from './visual/shatter';
@@ -251,6 +252,7 @@ export class FacilityWorld {
   private nearWallTarget = 1;
   private polaroid?: PolaroidRenderer;
   private activeMap?: GrayboxMap;
+  private doors?: DoorVisuals;
   private readonly collisionTops = new Map<string, number>();
   private omen?: OmenState;
   private omenLevels: OmenGrade = { stutter: 0, blood: 0, wind: 0, hush: 0 };
@@ -486,6 +488,8 @@ export class FacilityWorld {
     const map = getMap(mapId);
     const built = buildMapVisuals(map, this.textures, MAP_POINT_LIGHTS);
     this.built = built;
+    const steel = ['research-facility','halcyon-ferry','starfall-galleria'].includes(mapId);
+    this.doors = new DoorVisuals(mapId,built.group,this.textures.surface(steel?'metal':'wood',built.theme),steel);
     this.dread = new DreadScene(this.scene,map,built,this.renderer);
     this.scene.add(built.group);
     this.rig.adopt(built.group);
@@ -545,8 +549,10 @@ export class FacilityWorld {
    * real work only when the snapshot object changes. Per-frame animation happens in render().
    * `now` is the client clock (Date.now()); the server offset comes from snapshot.serverTime.
    */
-  updateWorldState(snapshot: RoomSnapshot, localId: string, now: number) {
+  updateWorldState(snapshot: RoomSnapshot, localId: string, now: number, collisionMap: GrayboxMap) {
     if (snapshot === this.lastWorldSnapshot) return;
+    this.activeMap = collisionMap;
+    this.doors?.sync(snapshot.doors,now,this.calmMotion || this.lastWorldSnapshot?.phase!=='playing' || snapshot.phase!=='playing');
     this.lastWorldSnapshot = snapshot;
     this.latestLocalId = localId || this.latestLocalId;
     this.serverTimeOffset = snapshot.serverTime - now;
@@ -1422,6 +1428,7 @@ export class FacilityWorld {
       this.built.update?.(time, this.worldBlackouts, serverNow, this.entityVision, this.machine.spot);
     }
     this.machine.update(dt, time, this.calmMotion, serverNow);
+    this.doors?.update(now);
     this.reactive.update(time, serverNow, this.camera.position, this.calmMotion);
     const regionFill = this.wardLights.length ? this.updateWardLights(dt, time, serverNow) : 1;
     this.updateWave3Frame(dt, time, now, serverNow);

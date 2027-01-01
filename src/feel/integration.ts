@@ -6,6 +6,7 @@
  * role, inventory and cooldown value; this controller only smooths what the
  * snapshots already say and plays cosmetic feedback.
  */
+import { mapWithDoors } from '../../shared/doors';
 import type { HauntKind, PhantomEvent, PhantomKind } from '../../shared/fear';
 import type { AbilityName, MotionBearing, NoiseState, PlayerState, PropState, RoomSnapshot, Role, RoundWinner, ServerMessage, Vec3 } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
@@ -289,8 +290,7 @@ export function localCueReady(options: {
   return sinceLastCueMs >= mirrorMs;
 }
 
-export function createMapCollider(mapId: string): CollideFn {
-  const map = getMap(mapId);
+export function createMapCollider(mapId: string, map = getMap(mapId)): CollideFn {
   return (from, dx, dz) => { const { x, z } = walk(map, { x: from.x, y: from.y ?? 0, z: from.z }, dx, dz); return { x, z }; };
 }
 
@@ -341,6 +341,7 @@ export class FeelController {
   private readonly lastLocalCue = new Map<LocalAbility, number>();
   private snapshot?: RoomSnapshot;
   private map = getMap(undefined);
+  get collisionMap() { return this.map; }
   private localId = '';
   private roomKey = '';
   private lastFrameAt = 0;
@@ -396,16 +397,19 @@ export class FeelController {
   /** Call for every `snapshot` message. */
   onSnapshot(snapshot: RoomSnapshot, localId: string, localNow = Date.now()): void {
     const key = `${snapshot.roomCode}:${snapshot.mapId}`;
-    if (key !== this.roomKey || localId !== this.localId) {
+    const changed = key !== this.roomKey || localId !== this.localId;
+    if (changed || this.snapshot?.doors !== snapshot.doors) {
+      this.map = mapWithDoors(snapshot.mapId,snapshot.doors);
+      this.unseen.setMap(this.map);
+      this.predictor.setCollision(createMapCollider(snapshot.mapId,this.map), (x, z) => groundAt(this.map, x, z));
+    }
+    if (changed) {
       this.interpolator.clear();
       this.predictor.reset();
       this.unseen.reset();
       this.remoteLeaps.clear();
       this.remoteSteps.clear();
       this.remoteSpeed.clear();
-      this.map = getMap(snapshot.mapId);
-      this.unseen.setMap(this.map);
-      this.predictor.setCollision(createMapCollider(snapshot.mapId), (x, z) => groundAt(this.map, x, z));
       this.interpolator.ground = (x, z) => groundAt(this.map, x, z);
       this.renderClock.reset();
       this.audio.setAmbienceMap(snapshot.mapId);
@@ -460,7 +464,15 @@ export class FeelController {
       case 'pounce': {
         const at = msg.position ?? this.playerPosition(msg.playerId);
         // Our own leaps were heard the moment we made them; only a body bowled over is news.
-        if (msg.targetId) { if (this.dedup.claim(`bowled:${msg.targetId}`, localNow, 600)) { this.audio.pounceLand?.(msg.targetId === this.localId ? undefined : at); if (at) this.world.playWave3Effect?.('pounceLand', at); if (msg.playerId === this.localId) this.camera.addTrauma(0.25); } break; }
+        if (msg.targetId) {
+          if (!this.dedup.claim(`bowled:${msg.targetId}`,localNow,600)) break;
+          this.audio.pounceLand?.(msg.targetId === this.localId ? undefined : at);
+          // Purge knocks a soldier over without sending a damage event.
+          if (this.snapshot?.mode==='purge') this.cry(msg.targetId,'human',25,localNow);
+          if (at) this.world.playWave3Effect?.('pounceLand',at);
+          if (msg.playerId===this.localId) this.camera.addTrauma(0.25);
+          break;
+        }
         if (msg.playerId !== this.localId) this.audio.pounce?.(at);
         break;
       }
@@ -914,7 +926,7 @@ export class FeelController {
     const room = this.snapshot, me = this.localPlayer();
     if (!room || !isSoloSandbox(room) || !me?.alive) return;
     const origin = this.lastPredicted ?? me.position;
-    const position = walkableAlong(getMap(room.mapId), origin, { x: -Math.sin(yaw), z: -Math.cos(yaw) }, 6);
+    const position = walkableAlong(this.map, origin, { x: -Math.sin(yaw), z: -Math.cos(yaw) }, 6);
     if ((kind === 'apparition' || this.reducedMotion) && Math.hypot(position.x-origin.x, position.z-origin.z) < 1) {
       return 'Face an open space to preview the apparition';
     }
@@ -1424,13 +1436,14 @@ export class FeelController {
       case 'localIncapacitated':
         this.audio.setHeartbeat(0);
         this.audio.playCue('incapacitated');
+        if (this.localPlayer()?.role === 'human') this.audio.hurt?.('human', 60, undefined, voiceOf(this.localId));
         effect?.('incapacitated');
         this.bleed(this.localId, 60, this.felledBy.get(this.localId), true);
         break;
       case 'remoteIncapacitated':
         this.audio.playCue('remoteIncapacitated', event.position);
         effect?.('incapacitated', event.position);
-        this.audio.hurt?.('human', 60, event.position, voiceOf(event.playerId));
+        if (this.snapshot?.players.find(p=>p.id===event.playerId)?.role === 'human') this.audio.hurt?.('human', 60, event.position, voiceOf(event.playerId));
         this.bleed(event.playerId, 60, this.felledBy.get(event.playerId), true);
         break;
       case 'localRespawned':

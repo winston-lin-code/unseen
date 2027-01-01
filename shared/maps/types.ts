@@ -35,6 +35,8 @@ export interface MapBox {
 
 /** Horizontal, axis-aligned server collision footprint in room units. */
 export interface MapCollision {
+  /** Moving surfaces stop a leap without supporting a grip. */
+  noGrip?: boolean;
   id: string;
   minX: number;
   maxX: number;

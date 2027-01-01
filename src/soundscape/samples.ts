@@ -184,9 +184,9 @@ const RECIPES = {
   /** Hurt, mouth half shut: a hard start on the breath, then the voice drops. */
   grunt: { seconds: 0.6, variants: 5, build: (c) => {
     const k = c.between(0.92, 1.08);
-    c.voice({ dur: 0.46, gain: 1.6, pitch: [[0, 128 * k], [0.18, 186 * k], [1, 98 * k]], rough: 0.4, breath: 1.4,
+    c.voice({ dur: 0.46, gain: 1.6, pitch: [[0, 128 * k], [0.18, 186 * k], [1, 98 * k]], rough: 0.4, breath: 0.55,
       formants: [[[[0, 700], [1, 470]], 4, 1], [1120, 5, 0.7], [2500, 6, 0.35]], level: [[0, 0], [0.06, 1], [0.35, 0.6], [1, 0]] });
-    c.drive(1.4);
+    c.drive(2.4);
   } },
   /** Down on the floor: long, low, through the teeth. */
   moan: { seconds: 1.6, variants: 3, build: (c) => {
@@ -471,6 +471,27 @@ const RECIPES = {
       at+=dur+c.between(.025,.085);
     }
   }},
+  // A dry crack and chest impact give the scream an immediate edge even on small speakers.
+  lunge: { seconds: 0.68, variants: 3, build: (c) => {
+    const pitch = c.between(0.91, 1.07);
+    c.noise({ dur: 0.085, gain: 1.25, freq: [[0, 3600], [1, 720]], q: 0.8, attack: 0.0006, tau: 0.014 });
+    boom(c, 0, 1.25, 0.105, 148, 41);
+    c.voice({ dur: 0.63, gain: 2.6, rough: 0.78, breath: 0.48,
+      pitch: [[0, 390 * pitch], [0.09, 660 * pitch], [0.34, 410 * pitch], [1, 79]],
+      formants: [[[[0, 1140], [1, 390]], 3, 1], [[[0, 2440], [1, 960]], 5, 0.78], [3150, 4, 0.32]],
+      level: [[0, 0], [0.009, 1], [0.26, 0.88], [0.58, 0.31], [1, 0]] });
+    c.drive(3.1);
+  } },
+  // A voiced open vowel that breaks into a breath. Distinct from the distorted mask lunge.
+  painCry: { seconds: 0.91, variants: 4, build: (c) => {
+    const k = c.between(0.92,1.1);
+    c.voice({ dur:0.83, gain:1.8, rough:0.26, breath:0.32, vibrato:0.035,
+      pitch:[[0,166*k],[0.1,368*k],[0.25,330*k],[0.39,345*k],[0.66,220*k],[1,107*k]],
+      formants:[[[[0,660],[0.15,920],[1,490]],4,1],[[[0,1200],[0.24,1470],[1,1050]],5,0.8],[2650,6,0.42]],
+      level:[[0,0],[0.046,1],[0.29,0.88],[0.61,0.54],[0.78,0.18],[1,0]] });
+    c.noise({at:0.49,dur:0.4,gain:0.14,freq:[[0,1490],[1,670]],q:1.1,attack:0.055,tau:0.11});
+    c.drive(2.1);
+  } },
 } satisfies Record<string, Recipe>;
 
 export type SampleName = keyof typeof RECIPES;

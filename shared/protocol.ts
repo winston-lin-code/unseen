@@ -123,6 +123,8 @@ export interface PropState {
 }
 export interface NoiseState { id: string; position: Vec3; kind: 'whisper' | 'footsteps' | 'disturb' | 'decoy' | 'ward' | 'gunfire' | 'bell' | 'voice'; expiresAt: number; /** Who made it, when known (sound-sight colouring). */ sourceId?: string }
 export interface RoomSnapshot {
+  /** Per-frame closed, swung or smashed state in doorsFor(mapId) order. */
+  doors?: string;
   botsPaused?: boolean;
   roomCode: string;
   mode: Mode;
@@ -189,6 +191,7 @@ export interface InputIntent {
   pitch?: number;
 }
 export type ClientMessage =
+  | { type: 'door'; index: number }
   | { type: 'join'; name: string; roomCode?: string }
   | { type: 'create'; name: string }
   | { type: 'setBots'; count: number }

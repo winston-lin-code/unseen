@@ -1,5 +1,18 @@
 # Progress
 
+## Swinging doors and survivor reactions (2027-01-01)
+
+- Added 61 double doors across eight playable maps and two in the test facility. Aim and tap E within 2.6 m. The Unseen can swing one within sight up to 18 m or slash it up close to smash it until reset. Door motion, creaks and impacts follow room state. Closed panels block movement, sight and shots. Occupied thresholds stay open. Open leaves and falling debris are cosmetic.
+- Survivors grunt on regular hits and damage-free Purge pounces, and cry out on hits of at least 45 damage or when downed. The victim hears a local voice. Others hear it from the victim's position. Human voice chat is separate.
+- Tests found a blocked opening by a bed in Hollow Lane, a leap sticking to a moving door and a practice bot spawning out of sight. Removed that opening from the set, made doors non-grippable and checked practice placement against the current doors. Bots can route through and open them. All 40 live server tests passed including two-player swing, close, smash and restart. Two graphics tests timed out during a concurrent build and passed in isolation and in the final 901-test unit run. Production build passed with Vite's existing large chunk warning.
+- Inspected the Starfall double doors closed, swinging, open and falling in a local WebGL scene. A Chromium Sandbox run with a bot and synthetic microphone scheduled one jumpscare clip at 130 ms. Still worth checking on real hardware with headphones and friends, particularly visibility in dark corners and the relative volume of cries.
+
+## Survivor item descriptions and jumpscare audio (2027-01-01)
+
+- Every survivor tool has a short description on the loadout card, G prompt and controls in Hunt and Sandbox. Sandbox shows unlimited uses and the med kit only offers a revive when enabled.
+- The private jumpscare now has three synthesized takes of a sharp impact and scream. The sound and mask lunge share a 130 ms start. Normal volume, limiter and reduced-motion fallback still apply.
+- 117 focused tests and all 884 unit tests passed. Production build passed with the existing bundle warning. Chromium showed all four descriptions on test lobby snapshots from 320 to 1280 px and a Sandbox G tip. Offline Web Audio measured the first 200 ms at about 9 dB louder than the prior attack sample in isolation. Check the subjective balance on headphones in a real match.
+
 ## Stalk, disguises and private scares (2027-01-01)
 
 - Stalk tracks a living human within 30 m with server aim and visibility checks. Keep watching to build private cues at 3 and 6 seconds, then use T after 10 seconds for a hallucination or wait for the 15-second reveal. A cast costs the charge and starts a 20-second cooldown. Frozen bots can be used for practice. A failed bot escape test uncovered a pathfinding issue near furniture. Bots now pick an open escape lane.

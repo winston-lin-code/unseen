@@ -224,6 +224,26 @@ describe('FeelController wave 3', () => {
     expect(self.audio.hurt).toHaveBeenCalledWith('human', 40, undefined, expect.any(Number));
   });
 
+  it('grunts once even when a Purge pounce knocks you down without damage',()=>{
+    const {world,audio}=fakes(), feel=createFeelController(world,audio);
+    feel.onSnapshot(snapshot(1000,[soldier()]),'me',0);
+    const msg={type:'event',kind:'pounce',text:'',playerId:'u',targetId:'me'} as const;
+    feel.onEvent(msg,10);
+    feel.onEvent(msg,20);
+    expect(audio.hurt).toHaveBeenCalledTimes(1);
+    expect(audio.hurt).toHaveBeenCalledWith('human',25,undefined,expect.any(Number));
+  });
+
+  it('cries out once in first person on the hit that takes you down',()=>{
+    const {world,audio}=fakes(), feel=createFeelController(world,audio);
+    feel.onSnapshot(snapshot(1000,[player('me')]),'me',0);
+    feel.onEvent({type:'event',kind:'incapacitated',text:'',playerId:'me',by:'u'},10);
+    feel.onSnapshot(snapshot(1050,[player('me',{alive:false,health:0})]),'me',50);
+    feel.onSnapshot(snapshot(1100,[player('me',{alive:false,health:0})]),'me',100);
+    expect(audio.hurt).toHaveBeenCalledTimes(1);
+    expect(audio.hurt).toHaveBeenCalledWith('human',60,undefined,expect.any(Number));
+  });
+
   it('smashes a thrown bottle where the server says it broke', () => {
     const { world, audio } = fakes(), feel = createFeelController(world, audio);
     feel.onSnapshot(snapshot(1000, [player('me')]), 'me', 0);

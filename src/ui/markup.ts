@@ -1,3 +1,4 @@
+import { HAUNT_DOOR_REACH } from '../../shared/doors';
 // Pure HTML builders for the lobby and HUD. No DOM access here so the copy is unit-testable.
 import { VOICE_DISCLOSURE_TEXT } from '../../shared/voiceProtocol';
 import { METER_BARS, micMarkup } from '../voice/ui';
@@ -10,7 +11,7 @@ import { reelHeadline } from '../reel/reelMath';
 import { MAP_IDS, getMap } from '../../shared/maps/registry';
 import { CROWD_GRACE_MS, CROWD_RADIUS, AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, FLARE_RANGE, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
 import { DEFAULT_TOOL, NEXT_ROUND_MS, PRIMARY_WEAPONS, PURGE_ROUND_MS, TOOL_KINDS, type PrimaryWeapon, type ToolKind } from '../../shared/wave3';
-import { type ContainmentView, type InteractionPrompt, type KeycapSlot, type LightView, loadoutLabel, resolveRoundWinner, roleDisplayName, secondsText, TOOL_COPY, type WardDisplayState, WEAPON_COPY } from './hudState';
+import { type ContainmentView, type InteractionPrompt, type KeycapSlot, type LightView, loadoutLabel, resolveRoundWinner, roleDisplayName, secondsText, toolBlurb, TOOL_COPY, type WardDisplayState, WEAPON_COPY } from './hudState';
 import { icon, keycapIcon, toolIcon } from './icons';
 
 const ESCAPES:Record<string,string>={'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'};
@@ -100,14 +101,7 @@ export function getObjectiveShortText(mode:Mode,role:Role,goal=4):string {
 
 export interface ControlEntry { keys:string[]; action:string }
 
-export interface LoadoutContext { mode?:Mode; tool?:ToolKind }
-
-const TOOL_ACTION:Record<ToolKind,string>={
-  camera:'Instant camera · Photograph it to mark it and burn its veil',
-  scanner:'Scanner · Find the Unseen even in a blackout',
-  medkit:'Med kit · Revive a nearby ally or heal yourself',
-  battery:'Spare battery · Refill your light and extend the next dropped flame',
-};
+export interface LoadoutContext { mode?:Mode; tool?:ToolKind; respawn?:boolean }
 
 export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[] {
   const purge=ctx.mode==='purge';
@@ -127,6 +121,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       purge
         ?{keys:['E'],action:'On a body: feed (heals you) / wreck the machine / grab'}
         :{keys:['E'],action:'Snuff lit ward or lantern / wreck the machine / grab'},
+      {keys:['E'],action:`Swing a door within ${HAUNT_DOOR_REACH} m. Click up close to smash it.`},
     ]
     :purge
       ?[
@@ -135,16 +130,16 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
         {keys:['Q'],action:'Swap: primary ⇄ pistol'},
         {keys:['F'],action:'Flashlight (uses battery)'},
         {keys:['G'],action:'Trip alarm: point at a wall within reach'},
-        {keys:['E'],action:'Start the machine / grab'},
+        {keys:['E'],action:'Open or close a door / start the machine / grab'},
         {keys:['V'],action:'Hold: walkie-talkie (the Unseen hears the squelch)'},
       ]
       :[
-        {keys:['E'],action:'Tap once to take or place a flame, bind, revive or grab'},
+        {keys:['E'],action:'Use a door, take or place a flame, bind, revive or grab'},
         {keys:['Right-click'],action:'Focus beam (burns the Unseen, drains battery)'},
         {keys:['R','Click'],action:`Flare · Marks the Unseen and burns its veil within ${FLARE_RANGE} m`},
         {keys:['F'],action:'Flashlight (uses battery)'},
         {keys:['Q'],action:'Motion scan · Detects movement or decoy steps'},
-        {keys:['G'],action:ctx.tool?TOOL_ACTION[ctx.tool]??'Use your tool':'Use your tool (picked in the lobby)'},
+        {keys:['G'],action:ctx.tool?`${TOOL_COPY[ctx.tool].name} · ${toolBlurb(ctx.tool,ctx.mode??'hunt',ctx.respawn)}`:'Use your tool (picked in the lobby)'},
         {keys:['V'],action:'Hold: walkie-talkie (the Unseen hears the squelch)'},
       ];
   return [
@@ -217,7 +212,7 @@ function roleCards(localRole?:Role,mode?:Mode):string {
   return `<div class="role-cards">${(['human','entity'] as Role[]).map(role=>{const copy=getRoleCopy(role,mode);return `<div class="role-card role-${role}${localRole===role?' is-you':''}"><div class="role-card-head"><span class="role-glyph" aria-hidden="true"></span><span class="role-card-name">${escapeHtml(copy.name)}</span>${localRole===role?'<span class="you-tag">You</span>':''}</div><p>${escapeHtml(copy.line)}</p></div>`;}).join('')}</div>`;
 }
 
-export interface LoadoutModel { mode:Mode; local?:Pick<PlayerState,'role'|'tool'|'primary'> }
+export interface LoadoutModel { mode:Mode; respawn?:boolean; local?:Pick<PlayerState,'role'|'tool'|'primary'> }
 
 /**
  * Per-player loadout picker. Buttons carry `data-loadout="tool"|"primary"` and `data-value`;
@@ -230,15 +225,12 @@ export function renderLoadoutMarkup(model:LoadoutModel):string {
   if(purge){
     const chosen:PrimaryWeapon=model.local?.primary&&PRIMARY_WEAPONS.includes(model.local.primary)?model.local.primary:'rifle';
     const cards=PRIMARY_WEAPONS.map(w=>loadoutCard('primary',w,WEAPON_COPY[w].name,WEAPON_COPY[w].mag,WEAPON_COPY[w].line,w===chosen)).join('');
-    return `<section class="loadout loadout-weapons${entity?' is-entity':''}" aria-labelledby="loadoutHeading"><div class="section-title" id="loadoutHeading">Your weapon · pistol always carried (Q)</div>${note}<div class="loadout-cards" role="group" aria-label="Primary weapon">${cards}</div>${picked(WEAPON_COPY[chosen].line)}</section>`;
+    return `<section class="loadout loadout-weapons${entity?' is-entity':''}" aria-labelledby="loadoutHeading"><div class="section-title" id="loadoutHeading">Your weapon · pistol always carried (Q)</div>${note}<div class="loadout-cards" role="group" aria-label="Primary weapon">${cards}</div></section>`;
   }
   const chosen:ToolKind=model.local?.tool&&TOOL_KINDS.includes(model.local.tool)?model.local.tool:DEFAULT_TOOL;
-  const cards=TOOL_KINDS.map(t=>loadoutCard('tool',t,TOOL_COPY[t].name,TOOL_COPY[t].charges,TOOL_COPY[t].line,t===chosen)).join('');
-  return `<section class="loadout${entity?' is-entity':''}" aria-labelledby="loadoutHeading"><div class="section-title" id="loadoutHeading">Your tool · use it with <kbd>G</kbd></div>${note}<div class="loadout-cards" role="group" aria-label="Tool">${cards}</div>${picked(TOOL_COPY[chosen].line)}</section>`;
+  const cards=TOOL_KINDS.map(t=>loadoutCard('tool',t,TOOL_COPY[t].name,model.mode==='sandbox'?'Unlimited uses':TOOL_COPY[t].charges,toolBlurb(t,model.mode,model.respawn),t===chosen)).join('');
+  return `<section class="loadout${entity?' is-entity':''}" aria-labelledby="loadoutHeading"><div class="section-title" id="loadoutHeading">Your tool · use it with <kbd>G</kbd></div>${note}<div class="loadout-cards" role="group" aria-label="Tool">${cards}</div></section>`;
 }
-
-/** Narrow screens hide the per-card lines and show only the picked one. */
-function picked(line:string):string { return `<p class="loadout-picked">${escapeHtml(line)}</p>`; }
 
 function loadoutCard(kind:'tool'|'primary',value:string,name:string,meta:string,line:string,pressed:boolean):string {
   return `<button type="button" class="loadout-card loadout-${escapeHtml(value)}" data-loadout="${kind}" data-value="${escapeHtml(value)}" aria-pressed="${pressed}"><span class="loadout-icon" aria-hidden="true">${icon(kind==='tool'?toolIcon(value as ToolKind):'fire')}</span><span class="loadout-name">${escapeHtml(name)}</span><span class="loadout-meta">${escapeHtml(meta)}</span><span class="loadout-line">${escapeHtml(line)}</span></button>`;
@@ -332,7 +324,7 @@ export function renderRoomLobbyMarkup(model:LobbyModel):string {
 </header>
 ${model.result?renderResultMarkup(model.result,model.winner,model.resultMode??snapshot.mode):''}
 ${snapshot.nextRoundAt?`<p class="next-round" id="nextRound" role="status"><strong id="nextRoundTime"></strong> <span>${escapeHtml(nextUnseenText(snapshot,localId))}</span></p>`:''}
-${renderLoadoutMarkup({mode:snapshot.mode,local})}
+${renderLoadoutMarkup({mode:snapshot.mode,local,respawn:s.respawn})}
 <div class="lobby-grid">
 <section class="players" aria-labelledby="playersHeading"><div class="section-title" id="playersHeading">Players ${snapshot.players.length}/8${host?' · tap a role to assign':''}</div><ul class="player-list">${snapshot.players.map(p=>playerRow(p,snapshot,localId,host)).join('')}</ul>${snapshot.players.length<2?'<p class="muted small">Waiting for friends? Send the invite link. You can also start solo to explore.</p>':''}</section>
 <section class="settings" aria-labelledby="settingsHeading"><div class="section-title" id="settingsHeading">${host?'Host settings':`Settings · set by ${escapeHtml(hostName)}`}</div>
@@ -404,7 +396,7 @@ ${renderPauseCardMarkup(m)}
 <div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat</label><input id="chatInput" maxlength="120" placeholder="Enter to chat" autocomplete="off" enterkeyhint="send"></div><div class="vitals"><div id="micMeter" class="mic" aria-label="Your microphone">${micMarkup(true)}</div>${entity
   ?`<div id="healthRow" class="state-line"><span id="healthLabel"></span></div>${purge?'':meter('hunger','Hunger','hunger-meter')}${meter('stamina','Stamina','stamina-meter',LEAP_COST)}${purge?OWN_HEALTH:meter('veil','Veil','veil-meter primary-meter')}`
   :`<div class="gear">${meter('battery','Battery','battery-meter')}</div><div id="healthRow" class="meter primary-meter health-meter"><span class="meter-label" id="healthLabel"></span><div class="meter-track"><div id="healthFill" class="meter-fill"></div></div><span class="meter-value" id="healthValue"></span></div>`}</div></div>
-<div class="hud-area hud-br">${entity?'<div class="disguise-hint" id="disguiseHint"></div>':''}${hunt&&!entity?'<div id="huntTool" class="hunt-tool hidden"><kbd>G</kbd><span></span></div>':''}${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
+<div class="hud-area hud-br">${entity?'<div class="disguise-hint" id="disguiseHint"></div>':''}${!purge&&!entity?'<div id="huntTool" class="hunt-tool hidden"><kbd>G</kbd><span></span></div>':''}${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
 <div id="downOverlay" class="down-overlay hidden" role="alert"></div>`;
 }
 
@@ -429,7 +421,7 @@ export function renderPauseCardMarkup(m:HudModel):string {
   return `<div id="pointerHint" class="pointer-hint role-${m.role}" role="region" aria-label="Paused">
 <div class="pause-head"><div class="pause-role">${escapeHtml(getRoleCopy(m.role,m.mode).name)}</div><div class="pause-place">${escapeHtml((MODE_COPY[m.mode]??MODE_COPY.hunt).name)} · ${escapeHtml(m.mapName)} · Room ${escapeHtml(m.roomCode)}</div><div id="gameObjective" class="game-objective"></div></div>
 <button id="resume" class="play-cta" type="button">Click to play</button>
-<section id="controlsPanel" class="controls-panel${collapsed?' collapsed':''}"><button id="controlsToggle" class="controls-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="gameControls"><span>Controls</span><kbd>H</kbd></button>${briefActions(getRoleBrief(m.mode,m.role).actions)}<ul id="gameControls" class="game-controls">${getControlEntries(m.role,{mode:m.mode,tool:m.tool}).map(c=>`<li><span class="keys">${kbd(c.keys)}</span><span>${escapeHtml(c.action)}</span></li>`).join('')}</ul></section>
+<section id="controlsPanel" class="controls-panel${collapsed?' collapsed':''}"><button id="controlsToggle" class="controls-toggle" type="button" aria-expanded="${!collapsed}" aria-controls="gameControls"><span>Controls</span><kbd>H</kbd></button>${briefActions(getRoleBrief(m.mode,m.role).actions)}<ul id="gameControls" class="game-controls">${getControlEntries(m.role,m).map(c=>`<li><span class="keys">${kbd(c.keys)}</span><span>${escapeHtml(c.action)}</span></li>`).join('')}</ul></section>
 <section class="pause-side"><h2 class="pause-title">Settings</h2><div id="settingsSlot"></div><div class="room-actions">${m.isHost?'<button id="endRound" class="secondary hud-button end-round" type="button" aria-label="End the round and return everyone to the lobby">End round for everyone</button>':''}<button id="leaveRoom" class="secondary hud-button" type="button" aria-label="Leave room and return to the intro">Leave room</button></div></section>
 </div>`;
 }
@@ -459,6 +451,7 @@ export function getDownMessage(mode:Mode,respawn:boolean,opts:{revivable?:boolea
 /** HTML for the E context prompt (and the held-prop prompt). */
 export function renderInteractionPrompt(prompt:InteractionPrompt):string {
   switch(prompt.kind){
+    case 'door':return `<kbd>E</kbd> ${prompt.verb} door${prompt.remote?' from here':''}${prompt.smash?' <span class="sep">·</span> <kbd>Click</kbd> Smash':''}`;
     case 'drop':return `<kbd>E</kbd> Drop <span class="sep">·</span> <kbd>Click</kbd> Throw <span class="sep">·</span> <span class="held">Holding ${escapeHtml(prompt.item)}</span>`;
     case 'bind':return `<kbd>E</kbd> <strong>Bind the Unseen</strong>`;
     case 'revive':return `<kbd>E</kbd> Revive <strong>${escapeHtml(prompt.name)}</strong>`;

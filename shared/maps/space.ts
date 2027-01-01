@@ -126,7 +126,7 @@ export function raiseWalls(map: GrayboxMap, lift: number, roofed: boolean, from 
 
 // ---- Solids ----
 
-export interface Solid { minX: number; maxX: number; minZ: number; maxZ: number; lo: number; hi: number }
+export interface Solid { noGrip?: boolean; minX: number; maxX: number; minZ: number; maxZ: number; lo: number; hi: number }
 export interface MapSpace {
   map: GrayboxMap;
   ceilings: CeilingPlane[];
@@ -162,7 +162,7 @@ export function spaceOf(map: GrayboxMap): MapSpace {
   ].map(asSolid);
   const solids: Solid[] = [...map.collisions.map((c) => {
     const [lo, hi] = spans.get(c.id) ?? [0, Infinity];
-    return { minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, lo: lo < 0.3 ? -1 : lo, hi };
+    return { noGrip: c.noGrip, minX: c.minX, maxX: c.maxX, minZ: c.minZ, maxZ: c.maxZ, lo: lo < 0.3 ? -1 : lo, hi };
   }), ...overhead];
   const cells = new Map<string, Solid[]>();
   const reach = 0.8;

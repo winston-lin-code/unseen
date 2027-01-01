@@ -66,7 +66,7 @@ export const copyMotion = (m: UnseenMotion): UnseenMotion => ({ ...m, velocity: 
 export interface UnseenRules { /** Speed factor; 0 holds it still. */ speed: number; /** Able to hold on and leap. */ able: boolean }
 export type UnseenIntent = MovementIntent & { pitch: number };
 
-interface Block { /** Height of its top. */ top: number; /** The edge of the world: solid, but nothing to hold. */ edge?: boolean }
+interface Block { /** Height of its top. */ top: number; /** A boundary or a door stops the body without supporting a grip. */ edge?: boolean }
 const EDGE: Block = { top: Infinity, edge: true };
 
 /** What stops a body at this point, if anything: the tallest thing in the way. */
@@ -78,6 +78,7 @@ function blockAt(space: MapSpace, p: Vec3): Block | undefined {
   if (floor > y + 1e-4) top = floor;
   for (const s of space.near(x, z)) {
     if (x + r <= s.minX || x - r >= s.maxX || z + r <= s.minZ || z - r >= s.maxZ || y >= s.hi - 1e-4 || y + UNSEEN_HEIGHT <= s.lo) continue;
+    if (s.noGrip) return EDGE;
     if (s.hi > top) top = s.hi;
   }
   const lid = lidAt(space, x, z);

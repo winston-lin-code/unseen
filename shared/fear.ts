@@ -18,6 +18,8 @@ export const ALONE_RANGE = 12;
 export const FEAR_SEND_MS = 500;
 
 export type HauntKind = 'apparition' | 'jumpscare';
+/** Seconds from the private scare event to the start of the mask's lunge and its sound. */
+export const LUNGE_START_SECONDS = 0.13;
 export const HAUNT_COOLDOWN_MS = 20000;
 
 /** As with Disturb, walls don't stop a haunting. Choose by bearing, then distance.

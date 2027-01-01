@@ -1,4 +1,4 @@
-import { groundAt, pointInBounds, STEP_UP } from '../shared/maps/mapRules.js';
+import { groundAt, pointBlocked, pointInBounds, STEP_UP } from '../shared/maps/mapRules.js';
 import { spaceOf } from '../shared/maps/space.js';
 import type { GrayboxMap } from '../shared/maps/types.js';
 import type { PlayerState, Vec3 } from '../shared/protocol.js';
@@ -101,15 +101,15 @@ export class PracticeRoutes {
   }
 
   /** Solo practice starts near the player, with space to react and a route back to them. */
-  nearby(player: PlayerState, others: PlayerState[]) {
+  nearby(player: PlayerState, others: PlayerState[], liveMap = this.grid.map) {
     let best: Vec3 | undefined, score = -Infinity;
     for (let k = 0; k < Math.min(this.count, 1800); k++) {
       const p = this.grid.point(this.queue[k]), d = distance(p, player.position);
       if (d < 7 || d > 14 || others.some(o => distance(p, o.position) < (player.role === 'human' && o.role === 'entity' ? 7 : 2))) continue;
       const ahead = -Math.sin(player.rotation) * (p.x - player.position.x) - Math.cos(player.rotation) * (p.z - player.position.z);
       const rank = ahead / d - Math.abs(9 - d) * 0.12;
-      if (rank <= score) continue;
-      const value = rank - (sees(this.grid.map, player.position, p) ? 0 : 3);
+      if (rank <= score || pointBlocked(liveMap,p.x,p.z)) continue;
+      const value = rank - (sees(liveMap, player.position, p) ? 0 : 3);
       if (value > score) { best = p; score = value; }
     }
     return best;

@@ -28,7 +28,7 @@ import { isMapId, type SoundPlace } from '../shared/maps/registry';
 import type { DreadKind } from "../shared/stalk";
 import type { MapId, ServerMessage, PropState, MotionBearing, Role, RoundWinner } from '../shared/protocol';
 import type { OmenKind, ScanBand, ToolKind, WeaponKind } from '../shared/wave3';
-import type { PhantomKind } from '../shared/fear';
+import { LUNGE_START_SECONDS, type PhantomKind } from '../shared/fear';
 import { SoundBank } from './soundscape/bank';
 import { footingAt, gripAt, wallsBetween, type Footing } from './soundscape/mapAcoustics';
 import { nextPlaceSound, placeSounds, type Emitter } from './soundscape/placeSounds';
@@ -892,7 +892,7 @@ export class GameAudio {
       case 'incapacitated':
         this.playClip('hit', { gain: 0.42, rate: 0.85 });
         this.playClip('bodyFall', { gain: 0.42, delay: 0.16 });
-        this.playClip('moan', { gain: 0.3, delay: 0.3, rate: 0.9 });
+        this.playClip('moan', { gain: 0.19, delay: 0.74, rate: 0.9 });
         this.playClip('boom', { gain: 0.28, delay: 0.2 });
         this.playTone({ frequency: 3100, duration: 3.5, gain: 0.018, attack: 0.3, bus: 'dry' });
         break;
@@ -1078,7 +1078,24 @@ export class GameAudio {
     if (spatial?.attenuation === 0) return;
     const hard = clampNumber(damage / 45, 0, 1);
     if (role === 'entity') this.playClip('beastHurt', { gain: 0.34 + 0.16 * hard, rate: (1.1 - 0.2 * hard) * this.vary(0.06), spatial });
-    else this.playClip('grunt', { gain: 0.4 + 0.14 * hard, rate: (0.88 + 0.26 * clampNumber(voice, 0, 1)) * this.vary(0.04), delay: 0.04, spatial });
+    else {
+      // Let the initial impact through before the survivor's voice.
+      const rate = (0.88 + 0.26 * clampNumber(voice, 0, 1)) * this.vary(0.04);
+      this.playClip(damage >= 45 ? 'painCry' : 'grunt', { gain: 0.52 + 0.15 * hard, rate, delay: 0.075, spatial });
+    }
+  }
+
+  door(state: string, position: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position);
+    if (state === 'x') {
+      this.playClip('branch', {gain:0.6,rate:0.75,spatial});
+      this.playClip('slam', {gain:0.44,rate:0.88,delay:0.04,spatial});
+      this.playClip('clatter', {gain:0.32,delay:0.23,spatial});
+    } else {
+      this.playClip('creakDoor', {gain:0.34,rate:1.34,length:0.52,spatial});
+      this.playClip('slam', {gain:state==='c'?0.42:0.2,delay:0.27,spatial});
+    }
   }
 
   /** Someone lying wounded. */
@@ -2267,13 +2284,14 @@ export class GameAudio {
 
   /** A sound only this player hears (shared/fear.ts). It must pass for the real thing, so it uses the same clips. */
   phantom(kind: PhantomKind, position: AudioPosition): void {
-    const pose = this.listener;
-    if (!this.canPlay() || !pose) return;
+    if (!this.canPlay()) return;
     if (kind === 'jumpscare') {
-      this.playClip('breath', { gain: 0.21, rate: 1.16, length: 0.28 });
-      this.playClip('attack', { gain: 0.33, rate: 0.78, delay: 0.18, length: 0.54 });
+      // One close hit with no warning breath or distance falloff. Keep the normal SFX mix.
+      this.playClip('lunge', { gain: 0.7, rate: 1, delay: LUNGE_START_SECONDS });
       return;
     }
+    const pose = this.listener;
+    if (!pose) return;
     if (kind === 'apparition') {
       this.playClip('whisper', { gain: 0.42, rate: 0.78, spatial: this.place(position, pose) });
       return;

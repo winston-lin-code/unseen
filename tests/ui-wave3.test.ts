@@ -83,6 +83,15 @@ describe('Wave-3 controls and keycaps', () => {
     expect(getAbilityKeys('entity').map((a) => a.key)).toEqual(['1', '2', '3', 'F', 'Q', 'R', 'E']);
     expect(getAbilityKeys('human').map((a) => a.key)).toEqual(['RMB', 'R', 'F', 'Q', 'E']);
   });
+  it('matches door keycaps to remote swings and close-range smashes',()=>{
+    const entity=mk('u','entity');
+    const door={kind:'door',verb:'Open',remote:true,smash:false} as const;
+    expect(renderInteractionPrompt(door)).toContain('Open door from here');
+    expect(resolveKeycaps(entity,'hunt',door,0).use).toEqual({label:'Open',usable:true});
+    const close={...door,remote:false,smash:true};
+    expect(resolveKeycaps(entity,'hunt',close,0).click?.label).toBe('Smash');
+    expect(renderInteractionPrompt(close)).toContain('Smash');
+  });
   it('adds the leap, the G tool and the soldier kit with a mode', () => {
     expect(getAbilityKeys('entity', false, { mode: 'hunt' }).map((a) => a.ability ?? a.key)).toEqual(['attack', 'Space', 'E', 'blackout', 'decoy', 'reveal', 'whisper', 'disturb']);
     expect(getAbilityKeys('entity', false, { mode: 'purge' }).find((a) => a.key === 'E')?.label).toBe('Feed');
@@ -157,6 +166,27 @@ describe('Lobby: Purge mode and loadout', () => {
     expect(html).toContain(`${TOOL_CHARGES.scanner} scans`);
     expect(html).toContain('class="loadout-tag" title="Loadout">Med kit<');
   });
+  it('explains every tool before selection and uses the same tips in Sandbox and Hunt', () => {
+    const human = mk('me', 'human', {tool:'medkit'});
+    for (const mode of ['hunt', 'sandbox'] as const) {
+      const room = snap(mode, [human]);
+      const html = renderLoadoutMarkup({mode,local:human});
+      expect(html.match(/class="loadout-line"/g)).toHaveLength(4);
+      for (const tool of ['camera','scanner','medkit','battery'] as const) {
+        const tip = huntTool({...human,tool},room);
+        expect(tip.length).toBeGreaterThan(10);
+        expect(tip.length).toBeLessThan(75);
+        expect(html).toContain(`class="loadout-line">${tip}</span>`);
+        expect(getControlEntries('human',{mode,tool}).find(c=>c.keys[0]==='G')?.action).toContain(tip);
+      }
+      expect(html.includes('Unlimited uses')).toBe(mode==='sandbox');
+      expect(html.includes('Revive')).toBe(mode==='hunt');
+      const hud=renderHudMarkup({roomCode:'AB12CD',mode,mapName:'x',role:'human',isHost:false,respawn:false,controlsCollapsed:true,pointerLocked:true,tool:'medkit'});
+      expect(hud).toContain('id="huntTool"');
+    }
+    expect(renderLoadoutMarkup({mode:'hunt',respawn:true,local:human})).not.toContain('Revive');
+  });
+
   it('shows weapon cards and soldier names in Purge', () => {
     const html = renderRoomLobbyMarkup({ snapshot: snap('purge', [mk('me', 'human', { primary: 'shotgun' }), mk('g', 'entity')]), localId: 'me' });
     expect(html).toContain('THE PURGE');

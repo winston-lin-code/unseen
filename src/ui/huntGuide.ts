@@ -3,9 +3,9 @@ import {
   LONG_DARK_MS, MACHINE_RUN_MS, MACHINE_START_MS, MACHINE_WRECK_MS, MACHINE_WRECKED_MS,
   REVIVE_CHANNEL_MS, snuffChannelMs, SPARK_CHANNEL_MS, TIMER_WIN_LIT_WARDS, WARD_RANGE,
 } from '../../shared/features';
-import { BATTERY_LANTERN_BONUS_MS, MEDKIT_HEAL, MEDKIT_REACH } from '../../shared/wave3';
+import { MEDKIT_REACH } from '../../shared/wave3';
 import type { PlayerState, RoomSnapshot, Vec3 } from '../../shared/protocol';
-import { isBindingHour, isUnveiled, longDarkRemaining, secondsText, type InteractionPrompt } from './hudState';
+import { isBindingHour, isUnveiled, longDarkRemaining, secondsText, toolBlurb, type InteractionPrompt } from './hudState';
 
 export interface HuntGuide {
   title: string;
@@ -68,18 +68,13 @@ export function huntClock(role: PlayerState['role']) {
 }
 
 export function huntTool(me: PlayerState, room: RoomSnapshot) {
-  if (!me.alive || me.role !== 'human' || !me.tool || room.mode !== 'hunt') return '';
+  if (!me.alive || me.role !== 'human' || !me.tool || room.mode === 'purge') return '';
   if (me.toolCharges === 0) return me.tool === 'camera' ? 'Camera recharging' : 'No uses left this round';
-  switch (me.tool) {
-    case 'camera': return 'Photograph the Unseen to mark it and burn its veil';
-    case 'scanner': return 'Get its direction and rough distance, even in a blackout';
-    case 'medkit': {
-      const ally = room.players.find(p => !p.alive && p.role === 'human' && p.downedAt !== undefined && distance(p.position,me.position) <= MEDKIT_REACH);
-      if (!room.settings.respawn && ally) return 'Revive a nearby teammate instantly';
-      return `Heal up to ${MEDKIT_HEAL} HP${room.settings.respawn ? '' : ' or revive a nearby teammate'}`;
-    }
-    case 'battery': return `Refill your light · Next dropped flame lasts ${secondsText(BATTERY_LANTERN_BONUS_MS)} longer`;
+  if (me.tool === 'medkit' && room.mode === 'hunt' && !room.settings.respawn) {
+    const ally = room.players.some(p => !p.alive && p.role === 'human' && p.downedAt !== undefined && distance(p.position,me.position) <= MEDKIT_REACH);
+    if (ally) return 'Revive a nearby teammate instantly';
   }
+  return toolBlurb(me.tool, room.mode, room.settings.respawn);
 }
 
 /** Short second line under the crosshair. E starts an action on keydown. */

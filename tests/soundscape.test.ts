@@ -24,6 +24,15 @@ describe('sound library', () => {
     }
   }, 30000);
 
+  it('hits within 10 ms and fades before the mask disappears', () => {
+    for (let v = 0; v < sampleVariants('lunge'); v++) {
+      const clip = renderSample('lunge', v, RATE);
+      expect(peakOf(clip.subarray(0, RATE * 0.01))).toBeGreaterThan(0.65);
+      expect(peakOf(clip.subarray(-RATE * 0.04))).toBeLessThan(0.05);
+      expect(clip.length / RATE).toBeLessThan(0.7);
+    }
+  });
+
   it('is deterministic per take and different between takes', () => {
     expect(renderSample('stepWood', 1, RATE)).toEqual(renderSample('stepWood', 1, RATE));
     expect(renderSample('stepWood', 1, RATE)).not.toEqual(renderSample('stepWood', 2, RATE));

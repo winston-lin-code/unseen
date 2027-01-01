@@ -1,3 +1,4 @@
+import { aimDoor, doorsFor, DOOR_REACH } from '../shared/doors';
 import { ScareDirector, locations, previews, previewNames, stalkHint, type StalkProgress, type Scare } from './dread';
 import { STALK_CAST_SECONDS, STALK_REVEAL_SECONDS } from '../shared/stalk';
 import type { PhotoEvent } from '../shared/wave3';
@@ -310,6 +311,12 @@ function handleServerMessage(msg:ServerMessage) {
     previousCarriers=new Map(msg.snapshot.props.map(prop=>[prop.id,prop.carrierId]));
     hasPreviousSnapshot=true;
     const wasPlaying=snapshot?.phase==='playing',wasAlive=!!localPlayer()?.alive;
+    const nextDoors=msg.snapshot.doors;
+    if(wasPlaying && msg.snapshot.phase==='playing' && nextDoors && snapshot?.doors && snapshot.mapId===msg.snapshot.mapId && snapshot.doors!==nextDoors){
+      for(const {index,box} of doorsFor(snapshot.mapId)){
+        if(snapshot.doors[index]!==nextDoors[index])audio.door(nextDoors[index],box.position);
+      }
+    }
     snapshot=msg.snapshot;
     if(wasAlive&&!me?.alive)clearScares();
     audio.trackThrows(snapshot.props);
@@ -598,6 +605,8 @@ function updateGameInfo(local:PlayerState) {
       const metres=`${Math.round(dir.distance)} m`;
       if(target.lastElementChild!.textContent!==metres)target.lastElementChild!.textContent=metres;
     }
+  }
+  if(local.role==='human'&&snapshot.mode!=='purge'){
     const tool=hudEl.querySelector<HTMLElement>('#huntTool');
     if(tool){
       const tip=huntTool(local,snapshot);
@@ -1006,6 +1015,10 @@ addEventListener('keydown',(e)=>{
   if(localPlayer()?.echo){if(e.code==='KeyQ'){keyFeedback('Q');useAbility('ping');}return;}
   if(!localPlayer()?.alive)return;
   keyFeedback(e.code.replace(/^(Key|Digit)/,''));
+  if(e.code==='KeyE'){
+    const aimed=targetDoor();
+    if(aimed){send({type:'door',index:aimed.door.index});return;}
+  }
   if(isSoloSandbox(snapshot) && (e.code==='KeyY'||e.code==='KeyU')){
     if(e.code==='KeyY')previewIndex=(previewIndex+(e.shiftKey?-1:1)+previews.length)%previews.length;
     else scare(previews[previewIndex],undefined,true);
@@ -1127,8 +1140,16 @@ function updateMinimap(time:number){
 
 function resolvePrompt(local:PlayerState,current:RoomSnapshot):InteractionPrompt{
   const now=Date.now()+serverTimeOffset;
+  const door=targetDoor();
+  if(door)return {kind:'door',verb:door.closed?'Open':'Close',remote:door.distance>DOOR_REACH,smash:door.smash};
   const players=fedOn.size?current.players.filter(p=>p.alive||!fedOn.has(p.id)):current.players;
   return resolveInteractionPrompt(local,{...current,players},localId,now);
+}
+
+function targetDoor(){
+  const me=localPlayer();
+  if(!me || !snapshot?.doors || snapshot.phase!=='playing')return;
+  return aimDoor(feel.collisionMap,snapshot.doors,{...me,rotation:yaw},pitch,Date.now()+serverTimeOffset);
 }
 
 function updateInteraction(){
@@ -1151,7 +1172,7 @@ function animate(time=performance.now()){
     if(snapshot!==renderedSnapshot){
       world.setMap(snapshot.mapId);
       world.updateNoises(snapshot.noises);
-      world.updateWorldState(snapshot,localId,Date.now());
+      world.updateWorldState(snapshot,localId,Date.now(),feel.collisionMap);
       renderedSnapshot=snapshot;
       const me=localPlayer(), dread=world.dread;
       if(me && dread && document.pointerLockElement===world.renderer.domElement){

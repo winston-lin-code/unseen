@@ -268,6 +268,7 @@ export function wardDisplayState(ward: WardState, players: PlayerState[]): WardD
 // Context prompt (E)
 
 export type InteractionPrompt =
+  | { kind: 'door'; verb: 'Open'|'Close'; remote: boolean; smash: boolean }
   | { kind: 'none' }
   | { kind: 'drop'; item: PropState['kind'] }
   | { kind: 'bind'; targetId: string }
@@ -418,11 +419,16 @@ export function roleDisplayName(role: PlayerState['role'], mode?: Mode): string 
 }
 
 export const TOOL_COPY: Record<ToolKind, { name: string; key: string; charges: string; line: string }> = {
-  camera: { name: 'Instant camera', key: 'Camera', charges: `${TOOL_CHARGES.camera} shots · +1 every ${secondsText(CAMERA_RECHARGE_MS)}`, line: 'Aim at the Unseen and take a photo to reveal it to everyone and weaken its veil.' },
-  scanner: { name: 'Scanner', key: 'Scan+', charges: `${TOOL_CHARGES.scanner} scans`, line: 'Get the Unseen’s direction and rough distance, even in a blackout. Only you see the result.' },
-  medkit: { name: 'Med kit', key: 'Medkit', charges: `${TOOL_CHARGES.medkit} use`, line: `Revive a nearby teammate instantly. Otherwise heal yourself for up to ${MEDKIT_HEAL} HP.` },
-  battery: { name: 'Spare battery', key: 'Battery', charges: `${TOOL_CHARGES.battery} use`, line: `Refills your flashlight. Your next dropped lantern burns ${secondsText(BATTERY_LANTERN_BONUS_MS)} longer.` },
+  camera: { name: 'Instant camera', key: 'Camera', charges: `${TOOL_CHARGES.camera} shots · +1 every ${secondsText(CAMERA_RECHARGE_MS)}`, line: 'Photograph the Unseen to reveal it and weaken its veil.' },
+  scanner: { name: 'Scanner', key: 'Scan+', charges: `${TOOL_CHARGES.scanner} scans`, line: 'Find the Unseen’s direction and rough distance.' },
+  medkit: { name: 'Med kit', key: 'Medkit', charges: `${TOOL_CHARGES.medkit} use`, line: `Revive a nearby ally or recover up to ${MEDKIT_HEAL} HP.` },
+  battery: { name: 'Spare battery', key: 'Battery', charges: `${TOOL_CHARGES.battery} use`, line: `Refill your flashlight. Your next dropped lantern lasts ${secondsText(BATTERY_LANTERN_BONUS_MS)} longer.` },
 };
+
+export function toolBlurb(tool: ToolKind, mode: Mode, respawn = false): string {
+  if (tool === 'medkit' && (mode === 'sandbox' || respawn)) return `Heal yourself for up to ${MEDKIT_HEAL} HP.`;
+  return TOOL_COPY[tool].line;
+}
 
 const reserveText = (n: number) => (Number.isFinite(n) ? String(n) : 'unlimited');
 export const WEAPON_COPY: Record<WeaponKind, { name: string; mag: string; line: string }> = {
@@ -546,7 +552,7 @@ export type KeycapSlot = 'click' | 'space' | 'use' | 'focus' | 'reload' | 'black
 export interface KeycapState { label: string; usable: boolean }
 
 const USE_VERBS: Record<InteractionPrompt['kind'], string> = {
-  none: '', drop: 'Drop', bind: 'Bind', revive: 'Revive', ward: 'Light', snuff: 'Snuff', take: 'Take', place: 'Place', pickup: 'Pick up',
+  none: '', door:'', drop: 'Drop', bind: 'Bind', revive: 'Revive', ward: 'Light', snuff: 'Snuff', take: 'Take', place: 'Place', pickup: 'Pick up',
   snuffLantern: 'Snuff', needFlame: '', flameWait: '', grab: 'Grab', feed: 'Feed', machine: 'Start', wreck: 'Wreck', machineWait: '', reactive: 'Use',
 };
 
@@ -555,12 +561,12 @@ const USE_VERBS: Record<InteractionPrompt['kind'], string> = {
  * takes the verb of the prompt on screen. Keys that would do nothing now stay visible but dim.
  */
 export function resolveKeycaps(local: PlayerState, mode: Mode, prompt: InteractionPrompt, serverNow: number, snapshot?: Pick<RoomSnapshot, 'mapId' | 'reactive'>): Partial<Record<KeycapSlot, KeycapState>> {
-  const verb = prompt.kind === 'reactive' ? prompt.verb : USE_VERBS[prompt.kind];
+  const verb = prompt.kind === 'reactive' || prompt.kind === 'door' ? prompt.verb : USE_VERBS[prompt.kind];
   const carrying = !!local.carrying;
   if (local.role === 'entity') {
     const unveiled = isUnveiled(local, serverNow);
     return {
-      click: { label: carrying ? 'Throw' : 'Slash', usable: carrying || !unveiled },
+      click: { label: carrying ? 'Throw' : prompt.kind==='door' && prompt.smash ? 'Smash' : 'Slash', usable: carrying || !unveiled },
       space: { label: 'Leap', usable: !unveiled && !resolveGripView(local).low },
       use: { label: verb || (mode === 'purge' ? 'Feed' : 'Snuff'), usable: !!verb },
       blackout: { label: 'Blackout', usable: !unveiled },
