@@ -25,6 +25,7 @@ class MockGainNode extends MockNode {
 
 class MockFilterNode extends MockNode {
   type = 'lowpass';
+  readonly gain = new MockAudioParam();
   readonly frequency = new MockAudioParam();
   readonly Q = new MockAudioParam();
 }
@@ -48,6 +49,8 @@ class MockSourceNode extends MockNode {
   readonly frequency = new MockAudioParam();
   type = 'sine';
   buffer: unknown;
+  loop = false;
+  readonly playbackRate = new MockAudioParam();
   finish() { this.onended?.(); }
 }
 
@@ -148,7 +151,7 @@ describe('GameAudio module', () => {
     expect(oneShots.length).toBeGreaterThan(0);
 
     audio.stopAmbience();
-    expect(oneShots.every(source => source.stop.mock.calls.some(([when]) => when === undefined))).toBe(true);
+    expect(oneShots.every(source => source.stop.mock.calls.some(([when]) => when !== undefined && when <= context.currentTime + 0.3))).toBe(true);
 
     expect(await audio.unlock()).toBe(true);
     audio.startAmbience();
@@ -232,15 +235,17 @@ describe('GameAudio module', () => {
   it('computes bounded listener-relative pan and attenuation', () => {
     const listener = { position: { x: 0, y: 0, z: 0 }, yaw: 0 };
     expect(calculateSpatialAudioMix({ x: 0, y: 0, z: -5 }, listener)).toMatchObject({ pan: 0, attenuation: expect.any(Number) });
-    expect(calculateSpatialAudioMix({ x: 5, y: 0, z: 0 }, listener).pan).toBe(1);
-    expect(calculateSpatialAudioMix({ x: -5, y: 0, z: 0 }, listener).pan).toBe(-1);
+    expect(calculateSpatialAudioMix({ x: 5, y: 0, z: 0 }, listener).pan).toBeCloseTo(0.92);
+    expect(calculateSpatialAudioMix({ x: -5, y: 0, z: 0 }, listener).pan).toBeCloseTo(-0.92);
+    // Something at arm's length is not in one ear only, nor is something overhead.
+    expect(calculateSpatialAudioMix({ x: 0.5, y: 0, z: 0 }, listener).pan).toBeLessThan(0.7);
     const midDistance = calculateSpatialAudioMix({ x: 0, y: 0, z: -16 }, listener);
     expect(midDistance.attenuation).toBeGreaterThan(0);
     expect(midDistance.attenuation).toBeLessThan(1);
     expect(calculateSpatialAudioMix({ x: 0, y: 0, z: -40 }, listener).attenuation).toBe(0);
 
     const rotated = calculateSpatialAudioMix({ x: 0, y: 0, z: -5 }, { ...listener, yaw: Math.PI / 2 });
-    expect(rotated.pan).toBeCloseTo(1);
+    expect(rotated.pan).toBeCloseTo(0.92);
     expect(calculateSpatialAudioMix({ x: 0, y: 0, z: 0 }, listener).attenuation).toBe(1);
   });
 
@@ -253,7 +258,7 @@ describe('GameAudio module', () => {
 
     const context = MockAudioContext.instances[0];
     expect(context.panners.length).toBeGreaterThan(0);
-    expect(context.panners.every(panner => panner.pan.value === 1)).toBe(true);
+    expect(context.panners.every(panner => panner.pan.value > 0.9 && panner.pan.value <= 0.92)).toBe(true);
     audio.dispose();
   });
 
@@ -749,5 +754,94 @@ describe('GameAudio wave 3 (Purge, omens, tools)', () => {
     expect(audio.activeLayerCount).toBe(layers + 1);
     audio.setChannel(undefined);
     expect(audio.activeLayerCount).toBe(layers);
+  });
+});
+
+describe('GameAudio world sounds and landings', () => {
+  beforeEach(() => { MockAudioContext.instances = []; MockAudioContext.resumeFailures = 0; installAudioEnvironment(); });
+  afterEach(() => { vi.restoreAllMocks(); restoreGlobal('window', originalWindow); restoreGlobal('navigator', originalNavigator); });
+  const KINDS = ['carAlarm', 'busHorn', 'garageDoor', 'television', 'mailbox', 'pumpkin', 'streetlight', 'window', 'doorbell'];
+  const near = { x: 4, y: 1, z: 0 };
+  async function ready() {
+    const audio = new GameAudio();
+    await audio.unlock();
+    audio.setListener({ position: { x: 0, y: 1.6, z: 0 }, yaw: 0 });
+    return { audio, context: MockAudioContext.instances.at(-1)! };
+  }
+
+  it('gives every kind a voice for start and sabotage, and ignores what it does not know', async () => {
+    const { audio, context } = await ready();
+    for (const kind of KINDS) {
+      const before = context.sources.length;
+      audio.reactive(kind, 'start', near, kind);
+      expect(context.sources.length, kind).toBeGreaterThan(before);
+      audio.reactive(kind, 'stop', near, kind);
+      const broken = context.sources.length;
+      context.currentTime += 3;
+      audio.reactive(kind, 'sabotage', near, kind);
+      expect(context.sources.length, kind).toBeGreaterThan(broken);
+    }
+    const count = context.sources.length;
+    audio.reactive('teapot', 'start', near, 'x'); audio.reactive('teapot', 'stop', near, 'x');
+    audio.reactive('carAlarm', 'start', { x: NaN, y: 0, z: 0 }, 'x');
+    expect(context.sources.length).toBe(count);
+    audio.dispose();
+  });
+
+  it('gives up by itself when nobody sends a stop, and never runs more than six at once', async () => {
+    const { audio, context } = await ready();
+    for (let i = 0; i < 12; i++) audio.reactive('carAlarm', 'start', { x: i, y: 1, z: 0 }, `car-${i}`);
+    expect(audio.activeReactionCount).toBe(6);
+    for (let i = 0; i < 60; i++) { context.currentTime += 1; audio.update(); }
+    expect(audio.activeReactionCount).toBe(0);
+    const count = context.sources.length;
+    context.currentTime += 1; audio.update();
+    expect(context.sources.length).toBe(count);
+    audio.dispose();
+  });
+
+  it('breaks a thing once, whoever tells of it', async () => {
+    const { audio, context } = await ready();
+    audio.reactive('machine', 'sabotage', near, 'truck');
+    const count = context.sources.length;
+    audio.reactive('machine', 'sabotage', near, 'truck');
+    audio.machineTurn('wrecked', near);
+    expect(context.sources.length).toBe(count);
+    audio.dispose();
+  });
+
+  it('plays one sound per step, and a landing in place of a step', async () => {
+    const { audio, context } = await ready();
+    const made = (run: () => void) => { const before = context.sources.length; run(); return context.sources.length - before; };
+    expect(made(() => audio.footstep('human'))).toBe(1);
+    expect(made(() => audio.footstep('entity'))).toBe(1);
+    expect(made(() => audio.clingScrape(undefined, 1))).toBe(1);
+    context.currentTime += 1;
+    expect(made(() => audio.land('human', 4.5))).toBe(1);
+    expect(made(() => audio.footstep('human'))).toBe(0);
+    context.currentTime += 0.3;
+    expect(made(() => audio.footstep('human'))).toBe(1);
+    expect(made(() => audio.land('human', 1))).toBe(0);
+    audio.dispose();
+  });
+
+  it('goes quiet by the clock alone: the same dice give the same lulls, whatever the players feel', async () => {
+    const run = async (afraid: boolean) => {
+      const dice = vi.spyOn(Math, 'random').mockImplementation(() => 0.5);
+      const { audio, context } = await ready();
+      audio.startAmbience();
+      const lulls: number[] = [];
+      for (let i = 0; i < 400; i++) {
+        context.currentTime += 1;
+        if (afraid) { audio.setTension(1); audio.setHeartbeat(1); audio.setPresence(1, 0.5); }
+        audio.update();
+        if ((audio as unknown as { lull: number }).lull) lulls.push(i);
+      }
+      audio.dispose(); dice.mockRestore();
+      return lulls;
+    };
+    const calm = await run(false);
+    expect(calm.length).toBeGreaterThan(5);
+    expect(await run(true)).toEqual(calm);
   });
 });

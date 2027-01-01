@@ -32,9 +32,11 @@ function expectFullChannel(channel: ChannelState | undefined, length: number, fi
 }
 
 /** Stand still (zero input) so the server records no displacement. */
-function idle(peer: Peer, crouch = false) {
-  peer.send({ type: 'input', forward: 0, strafe: 0, sprint: false, crouch, jump: false, yaw: 0 });
+function idle(peer: Peer, crouch = false, yaw = 0) {
+  peer.send({ type: 'input', forward: 0, strafe: 0, sprint: false, crouch, jump: false, yaw });
 }
+/** A blow only lands on what it faces. */
+const facing = (from: { x: number; z: number }, to: { x: number; z: number }) => Math.atan2(-(to.x - from.x), -(to.z - from.z));
 
 describe('ward, lantern, revive and equipment features over real WebSockets', () => {
   const use = (peer: Peer) => peer.send({ type: 'interact', action: 'use' });
@@ -194,7 +196,8 @@ describe('ward, lantern, revive and equipment features over real WebSockets', ()
     const pa = player(initial, a).position, pb = player(initial, b).position;
     const len = Math.hypot(pa.x - pb.x, pa.z - pb.z);
     const approach: [number, number] = [pa.x + (pa.x - pb.x) / len * 1.2, pa.z + (pa.z - pb.z) / len * 1.2];
-    await route(host, initial, [[16, 14], [-12, 13.5], approach]);
+    const there = await route(host, initial, [[16, 14], [-12, 13.5], approach]);
+    idle(host, false, facing(player(there, host).position, pa));
     host.send({ type: 'ability', ability: 'attack' });
     let state = await host.next('a downed', s => !player(s, a).alive);
     expect(player(state, a)).toMatchObject({ alive: false, echo: true });
@@ -335,11 +338,12 @@ describe('ward, lantern, revive and equipment features over real WebSockets', ()
   it('adds ambush damage after crouching still for AMBUSH_STILL_MS', async () => {
     const { host, humans: [human], initial } = await start('sandbox', 1, { health: 100 });
     const t = player(initial, human).position;
-    await route(host, initial, [[16, 14], [-12, 13.5], [t.x + 1.5, t.z - 0.5]]);
-    idle(host, true);
+    const there = await route(host, initial, [[16, 14], [-12, 13.5], [t.x + 1.5, t.z - 0.5]]);
+    const yaw = facing(player(there, host).position, t);
+    idle(host, true, yaw);
     await host.settled(host);
     await host.after(AMBUSH_STILL_MS + 100);
-    idle(host, false);
+    idle(host, false, yaw);
     host.send({ type: 'ability', ability: 'attack' });
     const hit = await host.next('ambush hit', s => player(s, human).health < 100);
     expect(player(hit, human).health).toBe(100 - Math.round(BASE_ATTACK_DAMAGE * AMBUSH_MULTIPLIER));

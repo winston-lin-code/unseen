@@ -13,19 +13,23 @@ import { CombatEffects } from './visual/combat';
 import { MirrorVisuals } from './visual/mirrors';
 import { PolaroidRenderer } from './visual/polaroid';
 import { SoundSight } from './visual/soundSight';
+import { PurgeGear } from './visual/purgeGear';
 import { MimicMarker } from './visual/mimicMarker';
 import { Viewmodel } from './visual/viewmodel';
 import { groundAt } from '../shared/maps/mapRules';
 import { MachineView } from './visual/machine';
+import { ReactiveVisuals } from './visual/reactive';
 import { rayWallDistance, collisionSpans, segmentBoxEntry } from '../shared/wave3Rules';
 import { HandsView, type HandGesture, type HandsState } from './visual/hands';
+import type { CreatureMoment, CreatureMotion } from './visual/clawHands';
 import { drawsTracer, inferShotWeapon, omenGrade, omenStutter, WEAPON_FEEL, type OmenGrade } from './visual/wave3Math';
 import type { MapMood } from './visual/mapMood';
 import { blackoutStrengthAt, ObjectiveVisuals } from './visual/objectives';
 import { createLanternModel, veilOf } from './visual/avatars';
+import { unseenManifestTarget } from './visual/unseenAvatar';
 import { PostFX } from './visual/postfx';
 import { PropVisuals } from './visual/props';
-import { lowerQuality, QUALITY_PROFILES, type QualityLevel, qualityPixelRatio, ResolutionScaler } from './visual/quality';
+import { beamDim, lowerQuality, QUALITY_PROFILES, type QualityLevel, qualityPixelRatio, ResolutionScaler } from './visual/quality';
 import { LightRig } from './visual/lightRig';
 import { createWarmStage, drawEverythingOnce } from './visual/warmStage';
 import { TextureLibrary } from './visual/textures';
@@ -104,7 +108,7 @@ const BLOOD_FOG = new THREE.Color(0x2a0806);
 export interface ShotVisual { by: string; from: Vec3Like; to: Vec3Like[]; hit: boolean; damage?: number }
 type Vec3Like = { x: number; y: number; z: number };
 /** One-shot wave-3 world effects routed from the feel controller. */
-export type Wave3EffectKind = 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
+export type Wave3EffectKind = 'blast' | 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
 
 /** Below this health a human bleeds onto the floor, one drop every so many metres. */
 const BLEEDING_HEALTH = 35;
@@ -223,17 +227,21 @@ export class FacilityWorld {
   // ---- Wave 3 ----
   private readonly combat: CombatEffects;
   private readonly viewmodel: Viewmodel;
+  private calmMotion = this.reducedMotion;
   private readonly hands: HandsView;
   private readonly shards = new GlassShards();
   /** Barrel end of the player who just fired, or zero when unknown. */
   private readonly shotFrom = new THREE.Vector3();
   /** Where each badly hurt player last left a drop. */
   private readonly drips = new Map<string, { x: number; z: number }>();
-  private readonly handsState: HandsState = { mode: 'none', light: 0, focus: 0, cling: false };
+  private readonly handsState: HandsState = { mode: 'none', light: 0, focus: 0 };
   private readonly soundSight: SoundSight;
+  private readonly gear: PurgeGear;
+  private senseLevel = 0;
   private readonly mimicMarker: MimicMarker;
   private readonly mirrors: MirrorVisuals;
   private readonly machine: MachineView;
+  private readonly reactive: ReactiveVisuals;
   private nearWall = 1;
   private nearWallTarget = 1;
   private polaroid?: PolaroidRenderer;
@@ -307,11 +315,14 @@ export class FacilityWorld {
     this.camera.add(this.hands.root);
     this.soundSight = new SoundSight(this.textures);
     this.scene.add(this.soundSight.root);
+    this.gear = new PurgeGear(this.textures);
+    this.scene.add(this.gear.root);
     this.mimicMarker = new MimicMarker(this.textures);
     this.scene.add(this.mimicMarker.root);
     this.mirrors = new MirrorVisuals(this.textures);
-    this.machine = new MachineView(this.textures);
-    this.scene.add(this.machine.group);
+    this.machine = new MachineView(this.textures, this.effects);
+    this.reactive = new ReactiveVisuals(this.textures, this.effects);
+    this.scene.add(this.machine.group, this.reactive.root);
     this.scene.add(this.mirrors.root);
     this.post = new PostFX(this.renderer, this.scene, this.camera);
 
@@ -459,6 +470,7 @@ export class FacilityWorld {
     this.effects.clear();
     this.combat.clear(); this.shards.clear();
     this.soundSight.clear();
+    this.gear.clear();
     this.loadMap(mapId);
   }
 
@@ -477,6 +489,7 @@ export class FacilityWorld {
     for (const box of map.geometry) if (box.collisionId) this.collisionTops.set(box.collisionId, box.position.y + box.size.y / 2);
     this.mirrors.build(map.mirrors, built.theme);
     this.machine.setMap(map);
+    this.reactive.setMap(mapId);
     this.flickerLights = built.lights.flatMap((entry) => (entry.light ? [entry.light] : []));
     this.lightDim.length = built.lights.length;
     this.lightDim.fill(0);
@@ -538,7 +551,8 @@ export class FacilityWorld {
     this.syncWardLights(snapshot.wards);
     this.objectives.syncBlackouts(snapshot.blackouts, serverNow);
     this.objectives.syncLanterns((snapshot as RoomSnapshot & { lanterns?: Array<{ id: string; position: { x: number; y: number; z: number }; gutterAt: number }> }).lanterns);
-    this.machine.setState(snapshot.phase === 'playing' ? snapshot.machine : undefined);
+    this.machine.setState(snapshot.phase === 'playing' ? snapshot.machine : undefined, snapshot.players.find((p) => p.channel?.kind === 'wreck')?.channel);
+    this.reactive.sync(snapshot.reactive, serverNow);
     this.updateWave3(snapshot, localId, now);
   }
 
@@ -696,6 +710,7 @@ export class FacilityWorld {
         hide(this.hands.root);
         hide(this.heldLantern.group);
         hide(this.soundSight.root);
+        hide(this.gear.root);
         hide(this.grabRing);
         for (const [id, p] of this.latestPlayers) if (p.role === 'entity') { const a = this.avatars.get(id); if (a) hide(a.group); }
         const restoreOverlays = this.effects.hideOverlays();
@@ -781,6 +796,11 @@ export class FacilityWorld {
         this.effects.burst(p, 18, 0x9a9184, { speed: 2.2, up: 0.5, life: 0.9, size: 0.08, gravity: 1, drag: 2.6, jitter: 0.4, alpha: 0.35 });
         if (this.camera.position.distanceTo(p) < 4) this.effects.addPulse(0.6);
         break;
+      case 'blast':
+        this.combat.lightFlash(p, 0xffa050, 26, 0.28, 16);
+        this.effects.burst(p, 46, 0x8d8478, { speed: 5.5, up: 1.6, life: 1.5, size: 0.16, gravity: 2.4, drag: 2.2, jitter: 0.3, alpha: 0.4 });
+        this.effects.burst(p, 18, 0xffb060, { speed: 8, up: 1.2, life: 0.45, size: 0.06, gravity: 5, drag: 1.4, jitter: 0.1, alpha: 0.8 });
+        break;
       case 'knockdown':
         this.effects.play('hit', undefined);
         break;
@@ -805,6 +825,7 @@ export class FacilityWorld {
     this.drips.clear();
     this.combat.clear(); this.shards.clear();
     this.soundSight.clear();
+    this.gear.clear();
   }
 
   /** Outward surface normal at an impact point from map collision data (undefined in open air). */
@@ -826,15 +847,16 @@ export class FacilityWorld {
   }
 
   /** What the local player has in hand, from server state. Soldiers' hands are on their gun. */
-  private updateHands(dt: number, time: number) {
+  private updateHands(dt: number, time: number, serverNow: number) {
     const p = this.localPlayer, s = this.handsState;
     const gun = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
     s.mode = !p || !p.alive ? 'none' : p.role === 'entity' ? 'claws' : p.carrying ? 'carry' : gun ? 'none' : veilOf(p).lantern ? 'lantern' : 'torch';
     s.tool = p?.tool && (p.toolCharges ?? 1) > 0 ? p.tool : undefined;
     s.light = this.flashlightPower * (1 - 0.9 * this.flashBlackout);
     s.focus = this.focus;
-    s.cling = !!p?.cling;
-    this.hands.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, s, this.reducedMotion);
+    // Its own hands show it how well it can be seen: solid in any light, or when it has shown itself.
+    s.solid = p?.role !== 'entity' ? 0 : unseenManifestTarget(p, serverNow) > 0 ? 1 : (p.exposedUntil ?? 0) > serverNow ? 0.8 : 0;
+    this.hands.update(dt, time, this.camera, this.localSpeed, s, this.calmMotion);
   }
 
   /** The walkie-talkie: in hand while the key is held, its lamp lit while it is really sending. */
@@ -844,7 +866,12 @@ export class FacilityWorld {
   setMimicMarker(position: Vec3Like | undefined, level = 0) { this.mimicMarker.set(position, level); }
 
   /** The local player's hands act out an ability the moment the key is pressed. */
-  playGesture(gesture: HandGesture) { this.hands.play(gesture); }
+  playGesture(gesture: HandGesture) { this.hands.play(gesture); if (gesture === 'slash') this.effects.slashSide = this.hands.cutting; }
+  /** What the local Unseen's body is doing, for its hands. */
+  setCreature(motion: CreatureMotion | undefined) { this.handsState.creature = motion; }
+  creatureMoment(moment: CreatureMoment, strength?: number) { this.hands.creatureMoment(moment, strength); }
+  /** The camera-motion setting. Flicker and flashes keep following the system's own preference. */
+  setCalmMotion(calm: boolean) { this.calmMotion = calm; }
 
   /** The local player's flare flies until it meets a wall. */
   throwFlare() {
@@ -899,12 +926,16 @@ export class FacilityWorld {
     const local = this.localPlayer;
     const wanted = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
     this.viewmodel.setKind(local && local.alive && local.role === 'human' && !local.carrying ? wanted : null);
-    this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.reducedMotion);
+    this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.calmMotion);
 
-    this.updateHands(dt, time);
+    this.updateHands(dt, time, serverNow);
     this.combat.update(dt, performance.now());
     this.shards.update(dt);
     this.soundSight.update(dt, now);
+    const scene = this.wave3Snapshot, sensing = !!scene && scene.phase === 'playing' && !!local && local.alive && local.role === 'entity' && (local.senseUntil ?? 0) > serverNow;
+    this.senseLevel += ((sensing ? 1 : 0) - this.senseLevel) * Math.min(1, dt * 6);
+    this.gear.update(scene?.bombs ?? [], scene?.alarms ?? [], serverNow, dt);
+    this.gear.sense([...this.latestPlayers.values()], this.senseLevel, scene?.settings.humanHealth ?? 100, time);
     this.mimicMarker.update(dt);
 
     // Mirrors show only the Unseen.
@@ -1275,7 +1306,7 @@ export class FacilityWorld {
     if (this.activeMap && this.frameIndex % 4 === 0) {
       const at = this.flashlight.position, near = rayWallDistance(this.activeMap, at, this.flashDir, NEAR_WALL);
       const floor = this.flashDir.y < -0.05 ? (at.y - groundAt(this.activeMap, at.x, at.z)) / -this.flashDir.y : NEAR_WALL;
-      this.nearWallTarget = Math.max(0.1, Math.min(1, (Math.min(near, floor) / NEAR_WALL) ** 1.6));
+      this.nearWallTarget = beamDim(Math.min(near, floor), NEAR_WALL);
     }
     this.nearWall += (this.nearWallTarget - this.nearWall) * Math.min(1, dt * 9);
     return this.nearWall;
@@ -1354,14 +1385,16 @@ export class FacilityWorld {
       const lights = this.built.lights;
       for (let i = 0; i < lights.length; i++) {
         const p = lights[i].planned.position;
-        const target = blackoutStrengthAt(this.worldBlackouts, p.x, p.z, serverNow);
+        const target = Math.max(blackoutStrengthAt(this.worldBlackouts, p.x, p.z, serverNow), this.reactive.lightDim(p));
         const current = this.lightDim[i] ?? 0;
         this.lightDim[i] = current + (target - current) * Math.min(1, dt * (target > current ? 6 : 1.5));
         lights[i].dim = this.lightDim[i];
       }
       updateMapLights(lights, time);
+      this.built.update?.(time, this.worldBlackouts, serverNow, this.entityVision, this.machine.spot);
     }
-    this.machine.update(dt, time, this.reducedMotion);
+    this.machine.update(dt, time, this.calmMotion, serverNow);
+    this.reactive.update(time, serverNow, this.camera.position, this.calmMotion);
     const regionFill = this.wardLights.length ? this.updateWardLights(dt, time, serverNow) : 1;
     this.updateWave3Frame(dt, time, now, serverNow);
     this.objectives.syncRevives(this.worldPlayers, serverNow);

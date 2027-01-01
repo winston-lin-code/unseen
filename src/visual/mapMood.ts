@@ -4,6 +4,7 @@
  * the only per-map knowledge is the mood profile keyed by the stable map id.
  */
 import { groundAt } from '../../shared/maps/mapRules';
+import { OLD_LANTERN } from './hollowLane/landmarks';
 import type { AtmosphereCue, GrayboxMap, MapBox, MapPoint } from '../../shared/maps/types';
 
 export type MapTheme = 'facility' | 'suburb' | 'manor';
@@ -80,6 +81,11 @@ export function themeForMap(map: Pick<GrayboxMap, 'id' | 'floors' | 'geometry'>)
 
 /** Each real place keeps its family's rendering rules but has its own colour and air. */
 const PLACES: Record<string, Partial<MapMood>> = {
+  // A low moon over the dead end: half of every thing lit, the other half left to the lamps.
+  'hollow-lane': {
+    background: 0x0d1424, fogColor: 0x18203a, fogDensity: 0.0096, hemiSky: 0x6f82b4, hemiGround: 0x3c3a3c, hemiIntensity: 0.78,
+    moonColor: 0xbccbf2, moonIntensity: 1.15, moonDirection: { x: 0.68, y: 0.72, z: -0.42 }, practicalColor: 0xff9c46,
+  },
   'starfall-galleria': {
     carpet: 'arcade', background: 0x0e0b16, fogColor: 0x1d1830, fogDensity: 0.012, hemiSky: 0xa79ad0, hemiGround: 0x5c4a58, hemiIntensity: 0.72,
     moonColor: 0xb8a8e0, moonIntensity: 0.26, practicalScale: 20, practicalColor: 0xffb9d8, flashlightColor: 0xfff4e4,
@@ -126,6 +132,8 @@ export interface PlannedLight {
   seed: number;
   /** Height of the floor beneath the fixture for fake volumetric cones. */
   coneHeight: number;
+  /** Metres from the fixture up to the ceiling it hangs from. */
+  cord?: number;
 }
 
 export function hashString(text: string) {
@@ -198,12 +206,13 @@ export function planMapLights(map: GrayboxMap, theme: MapTheme, mood: MapMood = 
     for (const box of map.geometry) {
       if (!isLampPost(box)) continue;
       const top = box.position.y + box.size.y / 2;
-      const position = { x: box.position.x, y: top - 0.15, z: box.position.z };
+      const position = box.id === 'old-lamp-pole' ? { ...OLD_LANTERN } : { x: box.position.x, y: top - 0.15, z: box.position.z };
       const duplicate = planned.some((light) => Math.hypot(light.position.x - position.x, light.position.z - position.z) < 3);
       if (duplicate) continue;
       const seed = hash01(box.id);
       planned.push({
         id: `${box.id}-lamp`,
+        ...(box.id === 'old-lamp-pole' ? { cord: 0.9 } : {}),
         position,
         color: mood.practicalColor,
         intensity: 0.85 * mood.practicalScale,
@@ -219,97 +228,7 @@ export function planMapLights(map: GrayboxMap, theme: MapTheme, mood: MapMood = 
   return planned.sort((a, b) => b.intensity - a.intensity || a.id.localeCompare(b.id));
 }
 
-/** Highest top of wall/building geometry, used to place a render-only ceiling indoors. */
-export function ceilingHeight(map: GrayboxMap, fallback = 4) {
-  let top = 0;
-  for (const box of map.geometry) {
-    if (box.kind !== 'wall' && box.kind !== 'building') continue;
-    top = Math.max(top, box.position.y + box.size.y / 2);
-  }
-  return top > 1.5 ? top : fallback;
-}
-
-/** Clear height of a doorway under a header, and the gap widths that count as a doorway. */
-const DOOR_CLEAR = 3;
-const DOOR_MIN = 1.4;
-const DOOR_MAX = 5.6;
-
-/**
- * Render-only headers over doorways: wherever two pieces of the same straight wall leave a door-sized
- * gap, fill it from the header height to the wall top and trim its lower edge. A room then ends at its
- * door instead of bleeding through a full-height slot. Kept above every body, so shots are unaffected.
- */
-export function doorHeaders(map: Pick<GrayboxMap, 'geometry' | 'rises'>): MapBox[] {
-  const headers: MapBox[] = [];
-  const walls = map.geometry.filter((b) => (b.kind === 'wall' || b.kind === 'building') && b.collisionId && b.position.y - b.size.y / 2 < 0.1 && b.size.y > 2.8);
-  for (const along of ['x', 'z'] as const) {
-    const across = along === 'x' ? 'z' : 'x';
-    const runs = new Map<string, MapBox[]>();
-    for (const b of walls) {
-      if (b.size[along] <= b.size[across]) continue;
-      const key = `${b.position[across].toFixed(2)}|${b.size[across].toFixed(2)}|${b.size.y.toFixed(2)}`;
-      runs.set(key, [...(runs.get(key) ?? []), b]);
-    }
-    for (const run of runs.values()) {
-      run.sort((a, b) => a.position[along] - b.position[along]);
-      for (let i = 1; i < run.length; i++) {
-        const a = run[i - 1], b = run[i];
-        const from = a.position[along] + a.size[along] / 2, to = b.position[along] - b.size[along] / 2;
-        const gap = to - from;
-        if (gap < DOOR_MIN || gap > DOOR_MAX) continue;
-        const middle = { x: 0, z: 0 }; middle[along] = (from + to) / 2; middle[across] = a.position[across];
-        // A doorway on a raised floor is as tall as any other, measured from that floor.
-        const top = a.size.y, base = groundAt(map, middle.x, middle.z), clear = base + Math.min(DOOR_CLEAR, (top - base) * 0.74), thick = a.size[across];
-        const piece = (id: string, y0: number, y1: number, length: number, depth: number, color: number, material: MapBox['material']) => {
-          const position = { x: 0, y: (y0 + y1) / 2, z: 0 }, size = { x: 0, y: y1 - y0, z: 0 };
-          position[along] = (from + to) / 2; position[across] = a.position[across];
-          size[along] = length; size[across] = depth;
-          headers.push({ id: `${a.id}:${id}`, kind: 'detail', position, size, color, material });
-        };
-        piece('header', clear, top, gap, thick, a.color, a.material === 'glass' ? 'wood' : a.material);
-        piece('trim', clear - 0.14, clear + 0.04, gap, thick + 0.1, 0x2c2119, 'wood');
-      }
-    }
-  }
-  return headers;
-}
-
-export interface CeilingPlane { x: number; z: number; width: number; depth: number; height: number }
-
-/**
- * One render-only ceiling per floor rectangle, at the tallest wall touching that floor, so a tall
- * foyer and a low parlour each get a sensible lid. Maps without floors get one plane over bounds.
- */
-export function ceilingPlanes(map: GrayboxMap, fallback = 4): CeilingPlane[] {
-  const global = ceilingHeight(map, fallback);
-  const b = map.bounds;
-  if (!map.floors.length) {
-    return [{ x: (b.minX + b.maxX) / 2, z: (b.minZ + b.maxZ) / 2, width: b.maxX - b.minX + 2, depth: b.maxZ - b.minZ + 2, height: global }];
-  }
-  const walls = map.geometry.filter((box) => box.kind === 'wall' || box.kind === 'building');
-  return map.floors.filter((floor) => !floor.openSky).map((floor, index) => {
-    const minX = floor.x - floor.width / 2 - 0.6, maxX = floor.x + floor.width / 2 + 0.6;
-    const minZ = floor.z - floor.depth / 2 - 0.6, maxZ = floor.z + floor.depth / 2 + 0.6;
-    let top = 0;
-    for (const wall of walls) {
-      const wx = wall.size.x / 2, wz = wall.size.z / 2;
-      if (wall.position.x + wx < minX || wall.position.x - wx > maxX || wall.position.z + wz < minZ || wall.position.z - wz > maxZ) continue;
-      top = Math.max(top, wall.position.y + wall.size.y / 2);
-    }
-    // Tiny per-floor offset avoids z-fighting where floor rectangles overlap.
-    return { x: floor.x, z: floor.z, width: floor.width, depth: floor.depth, height: (top > 1.5 ? top : global) + index * 0.0005 };
-  });
-}
-
-/** Ceiling height above a point, or undefined if no plane covers it. */
-export function ceilingAt(planes: CeilingPlane[], x: number, z: number) {
-  let best: number | undefined;
-  for (const plane of planes) {
-    if (Math.abs(x - plane.x) > plane.width / 2 || Math.abs(z - plane.z) > plane.depth / 2) continue;
-    best = best === undefined ? plane.height : Math.min(best, plane.height);
-  }
-  return best;
-}
+export { ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, type CeilingPlane } from '../../shared/maps/space';
 
 /**
  * Face-by-face UV scale for a THREE.BoxGeometry (face order +x,-x,+y,-y,+z,-z) so textures keep a

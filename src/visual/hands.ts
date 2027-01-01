@@ -7,10 +7,10 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ToolKind, WeaponKind } from '../../shared/wave3';
 import type { TextureLibrary } from './textures';
+import { ClawHands, clawMesh, isClawGesture, type ClawGesture, type CreatureMoment, type CreatureMotion } from './clawHands';
 import { Flesh, wrapHand, type GripOptions, type HandColors, type P3 } from './handSculpt';
 
 const SKIN = 0xb98d70, SKIN_DARK = 0x9a7159, SLEEVE = 0x3a4450, CUFF = 0x2a323b;
-const HIDE = 0x6b5c60, HIDE_DARK = 0x3f3338, HIDE_TIP = 0x1f181b, HIDE_CORD = 0x82706f, VEIN = 0x34283c, CLAW = 0x9c8d79, CLAW_DARK = 0x4a3f35;
 
 /** Collects coloured primitives and merges them into one geometry. */
 class Sculpt {
@@ -25,7 +25,7 @@ class Sculpt {
     return this;
   }
   /** A sculpted hand, ready-coloured, meshed when the parts are put together. */
-  flesh(flesh: Flesh, cell?: number): this { this.parts.push(flesh.steps(cell)); return this; }
+  flesh(flesh: Flesh): this { this.parts.push(flesh.steps()); return this; }
   box(w: number, h: number, d: number, color: number, at: P3, rot?: P3) { return this.add(new THREE.BoxGeometry(w, h, d), color, at, rot); }
   ball(r: number, color: number, at: P3, scale?: P3) { return this.add(new THREE.SphereGeometry(r, 10, 7), color, at, undefined, scale); }
   /** Cylinder along z. */
@@ -95,45 +95,6 @@ function openHand(s: Sculpt): void {
   forearm(s, wrist, [-0.06, -0.12, 0.36], BARE);
 }
 
-/**
- * The Unseen's right hand: too long, too thin, one joint too many. Starved skin sunk between the
- * bones, swollen joints, cords standing off the back, black at the finger ends where the claws
- * have split through.
- */
-function clawHand(s: Sculpt): void {
-  const f = new Flesh(), wrist: P3 = [0, -0.002, 0.066];
-  for (let i = 0; i < 4; i++) {
-    const x = (i - 1.5) * 0.0225, l = [0.9, 1.1, 1, 0.8][i], z = -0.035 - [0.003, 0.008, 0.005, 0][i];
-    const J: P3[] = [[x, 0.004, z], [x * 1.55, 0.034, z - 0.056 * l], [x * 2, 0.036, z - 0.1 * l], [x * 2.25, 0.019, z - 0.134 * l], [x * 2.35, -0.006, z - 0.152 * l]];
-    const mid = (a: P3, b: P3): P3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - 0.0012, (a[2] + b[2]) / 2];
-    // Thick at every joint, thin to the bone between them.
-    f.finger([J[0], mid(J[0], J[1]), J[1], mid(J[1], J[2]), J[2], mid(J[2], J[3]), J[3], J[4]], [0.0112, 0.0064, 0.0089, 0.0054, 0.0078, 0.0048, 0.007, 0.0056], HIDE);
-    f.finger([mid(J[2], J[3]), J[3], J[4]], [0.0046, 0.0068, 0.0058], HIDE_TIP);
-    f.mass([J[0], wrist], [0.0092, 0.0115], HIDE_DARK);
-    // Tendon from the wrist over the knuckle and along the first bone.
-    f.ridge([[wrist[0] + (i - 1.5) * 0.006, 0.0125, 0.058], [x * 0.7, 0.0155, 0.006], [x, 0.0165, z + 0.002], mid([x, 0.012, z], [J[1][0], J[1][1] + 0.0065, J[1][2]])], [0.0026, 0.0028, 0.0034, 0.0014], HIDE_CORD);
-    for (const j of [1, 2]) f.ridge([[J[j][0] - 0.004, J[j][1] + 0.0068, J[j][2]], [J[j][0] + 0.004, J[j][1] + 0.0068, J[j][2]]], [0.0022, 0.0022], HIDE_DARK);
-    // Claw: a thick ridged root, then a long hook.
-    const T = J[4];
-    f.claw([[T[0], T[1] + 0.003, T[2] + 0.004], [T[0] * 1.01, T[1] - 0.014, T[2] - 0.016], [T[0] * 1.01, T[1] - 0.036, T[2] - 0.024], [T[0] * 0.98, T[1] - 0.062, T[2] - 0.021]], [0.0058, 0.0046, 0.0028, 0.0003], CLAW);
-    f.claw([[T[0], T[1] + 0.0045, T[2] + 0.002], [T[0] * 1.01, T[1] - 0.0135, T[2] - 0.0195]], [0.0024, 0.0012], CLAW_DARK);
-  }
-  f.finger([[-0.024, -0.004, 0.026], [-0.046, 0.002, 0.004], [-0.067, 0.006, -0.02], [-0.078, 0.0, -0.045], [-0.081, -0.012, -0.066]], [0.0125, 0.0078, 0.0098, 0.0062, 0.0066], HIDE);
-  f.claw([[-0.081, -0.009, -0.062], [-0.081, -0.028, -0.084], [-0.076, -0.05, -0.092], [-0.07, -0.068, -0.089]], [0.0062, 0.0046, 0.0026, 0.0003], CLAW);
-  f.mass([[-0.02, -0.007, 0.012], wrist], [0.0115, 0.013], HIDE).mass([[0.024, -0.006, 0.004], wrist], [0.0095, 0.012], HIDE_DARK);
-  // Veins that wander between the tendons.
-  f.ridge([[0.012, 0.0135, -0.018], [0.018, 0.0125, 0.006], [0.009, 0.0135, 0.03], [0.011, 0.0135, 0.062]], [0.0012, 0.0017, 0.0017, 0.0018], VEIN);
-  f.ridge([[0.018, 0.0125, 0.006], [0.028, 0.006, 0.02], [0.019, 0.0085, 0.05]], [0.0012, 0.0015, 0.0014], VEIN);
-  f.ridge([[-0.012, 0.0135, -0.012], [-0.021, 0.009, 0.014], [-0.012, 0.011, 0.052]], [0.0012, 0.0016, 0.0015], VEIN);
-  // Wrist bones, then a forearm that is two bones and little else.
-  f.ridge([[0.012, 0.008, 0.074], [0.0125, 0.0085, 0.079]], [0.0085, 0.0085], HIDE);
-  f.mass([wrist, [0.01, -0.008, 0.115], [0.025, -0.038, 0.2], [0.05, -0.09, 0.32], [0.07, -0.13, 0.43]], [0.0125, 0.0105, 0.0135, 0.0185, 0.02], HIDE);
-  f.mass([[0.013, 0.004, 0.076], [0.026, -0.012, 0.15], [0.046, -0.05, 0.26], [0.082, -0.115, 0.43]], [0.0085, 0.0075, 0.0095, 0.014], HIDE_DARK);
-  f.ridge([[0.004, 0.0125, 0.066], [0.011, 0.004, 0.12], [0.022, -0.02, 0.19], [0.045, -0.066, 0.3]], [0.0024, 0.0026, 0.003, 0.0024], HIDE_CORD);
-  f.ridge([[0.011, 0.0135, 0.062], [0.021, 0.001, 0.115], [0.027, -0.008, 0.17], [0.05, -0.044, 0.26]], [0.0018, 0.0018, 0.002, 0.0016], VEIN);
-  s.flesh(f, 0.0027);
-}
-
 function torchModel(s: Sculpt): void {
   s.rod(0.019, 0.019, 0.17, 0x24272b, [0, 0, 0]);
   for (let i = 0; i < 5; i++) s.rod(0.0205, 0.0205, 0.006, 0x121416, [0, 0, 0.05 - i * 0.02]);
@@ -174,12 +135,13 @@ const TOOL_SCULPTS: Record<Held, (s: Sculpt) => void> = {
 const HELD = Object.keys(TOOL_SCULPTS) as Held[];
 
 const cache = new Map<string, THREE.BufferGeometry>();
-function sculpted(key: string, make: (s: Sculpt) => void): THREE.BufferGeometry {
+const sculpted = (key: string, make: (s: Sculpt) => void) => built(key, function* () { const s = new Sculpt(); make(s); return yield* s.steps(); });
+function built(key: string, make: () => Generator<void, THREE.BufferGeometry>): THREE.BufferGeometry {
   const made = cache.get(key);
   if (made) return made;
   const g = new THREE.BufferGeometry();
   cache.set(key, g);
-  waiting.push((function* () { const s = new Sculpt(); make(s); const built = yield* s.steps(); g.copy(built); built.dispose(); })());
+  waiting.push((function* () { const done = yield* make(); g.copy(done); done.dispose(); })());
   if (typeof window === 'undefined') finishHands();
   else if (waiting.length === 1) window.setTimeout(sculptNext, SCULPT_GAP_MS);
   return g;
@@ -249,8 +211,8 @@ export function skinMatcap(): THREE.Texture | null {
   return softMatcap;
 }
 
-const GESTURE_SECONDS = { slash: 0.42, throw: 0.5, scan: 1.3, tool: 0.8, toggle: 0.18, blackout: 0.95, whisper: 1.1, decoy: 0.55, reveal: 1.5, disturb: 0.6 } as const;
-export type HandGesture = keyof typeof GESTURE_SECONDS;
+const GESTURE_SECONDS = { throw: 0.5, scan: 1.3, tool: 0.8, toggle: 0.18 } as const;
+export type HandGesture = keyof typeof GESTURE_SECONDS | ClawGesture;
 
 export interface HandsState {
   mode: 'none' | 'torch' | 'lantern' | 'carry' | 'claws';
@@ -258,7 +220,9 @@ export interface HandsState {
   /** Torch output 0..1, and how far it is pushed into a focused beam. */
   light: number;
   focus: number;
-  cling: boolean;
+  /** The Unseen's body, and how visible it is (1 = anyone can see it). */
+  creature?: CreatureMotion;
+  solid?: number;
   /** Walkie-talkie raised to the mouth; `live` once it is really sending. */
   radio?: 'held' | 'live';
 }
@@ -288,13 +252,13 @@ export class HandsView {
   private readonly openLeft: THREE.Mesh;
   private readonly openRight: THREE.Mesh;
   private readonly toolLeft: THREE.Mesh;
-  private readonly claws: THREE.Mesh[];
+  private readonly claws: ClawHands;
+  private readonly clawSkin: THREE.MeshMatcapMaterial;
   private readonly tools = new Map<Held, THREE.Mesh>();
   private mode: HandsState['mode'] = 'none';
   private raise = 0;
-  private gesture?: HandGesture;
+  private gesture?: keyof typeof GESTURE_SECONDS;
   private gestureAt = 0;
-  private slashSide = -1;
   private bob = 0;
   private swayX = 0;
   private swayY = 0;
@@ -316,7 +280,9 @@ export class HandsView {
     this.toolLeft = mesh(this.left, sculpted('tool-hand', (s) => { grip(s, { at: [0, 0.012, 0], out: unit(-0.9, 0, 0.44), along: [0, -1, 0], ahead: unit(-0.44, 0, -0.9), hw: 0.026, hd: 0.022, elbow: [-0.1, -0.2, 0.3], colors: BARE }); }));
     this.openLeft = mesh(this.left, sculpted('open-hand', openHand));
     this.openRight = mesh(this.right, sculpted('open-hand', openHand), true);
-    this.claws = [mesh(this.right, sculpted('claw', clawHand)), mesh(this.left, sculpted('claw', clawHand), true)];
+    this.clawSkin = new THREE.MeshMatcapMaterial({ matcap: skinMatcap(), vertexColors: true, fog: false });
+    this.claws = new ClawHands(built('claw', clawMesh), this.clawSkin);
+    this.claws.root.visible = false;
     for (const kind of HELD) { const m = mesh(this.left, sculpted(`tool-${kind}`, TOOL_SCULPTS[kind])); m.position.y = 0.015; this.tools.set(kind, m); }
     const sprite = (parent: THREE.Group, color: number, y: number, z: number, size: number) => {
       const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures.glow(), color, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, fog: false }));
@@ -327,18 +293,23 @@ export class HandsView {
     this.glow = sprite(this.right, 0xdfe8ff, 0, -0.165, 0.13);
     this.flareGlow = sprite(this.left, 0xff7a48, 0.2, 0, 0.17);
     this.radioLamp = sprite(this.left, 0xff3a2a, 0.137, 0.02, 0.035);
-    this.root.add(this.right, this.left);
+    this.root.add(this.right, this.left, this.claws.root);
     this.root.scale.setScalar(SCALE);
     this.root.visible = false;
   }
 
   play(gesture: HandGesture): void {
+    if (isClawGesture(gesture)) { this.claws.play(gesture); return; }
     this.gesture = gesture;
     this.gestureAt = 0;
-    if (gesture === 'slash') this.slashSide = -this.slashSide;
   }
+  /** The creature's body took off, caught hold, came down, or its claws met flesh. */
+  creatureMoment(moment: CreatureMoment, strength?: number): void { this.claws.moment(moment, strength); }
+  /** The hand of the last slash: +1 right, -1 left. */
+  get cutting(): 1 | -1 { return this.claws.cutting; }
 
-  update(dt: number, time: number, yaw: number, pitch: number, speed: number, state: HandsState, reducedMotion: boolean): void {
+  update(dt: number, time: number, camera: { position: THREE.Vector3; quaternion: THREE.Quaternion; rotation: THREE.Euler }, speed: number, state: HandsState, reducedMotion: boolean): void {
+    const yaw = camera.rotation.y, pitch = camera.rotation.x;
     // A change of what is held lowers the hands and brings up the new thing.
     if (state.mode !== this.mode) {
       this.raise = this.mode === 'none' ? 0 : Math.max(0, this.raise - dt / 0.14);
@@ -365,14 +336,21 @@ export class HandsView {
       if (t >= 1) { this.gesture = undefined; t = 0; }
     }
     const g = this.gesture, claws = this.mode === 'claws', carry = this.mode === 'carry';
-    this.talk += ((state.radio && !claws ? 1 : 0) - this.talk) * Math.min(1, dt * 14);
-    const held: Held | undefined = claws || carry ? undefined : state.radio ? 'radio' : g === 'throw' ? (t < 0.42 ? 'flare' : undefined) : g === 'scan' ? 'scanner' : state.tool;
+    this.talk += ((state.radio ? 1 : 0) - this.talk) * Math.min(1, dt * 14);
+    const held: Held | undefined = carry ? undefined : state.radio ? 'radio' : g === 'throw' ? (t < 0.42 ? 'flare' : undefined) : g === 'scan' ? 'scanner' : state.tool;
     this.torchHand.visible = this.mode === 'torch';
     this.bareRight.visible = this.mode === 'lantern';
     this.openRight.visible = carry;
     this.toolLeft.visible = !!held;
-    this.openLeft.visible = !claws && !held;
-    for (const c of this.claws) c.visible = claws;
+    this.openLeft.visible = !held;
+    this.claws.root.visible = claws;
+    this.right.visible = this.left.visible = !claws;
+    if (claws) {
+      const loose = 1 - this.claws.holding;
+      this.claws.root.position.set(this.swayX * loose, this.swayY * loose - drop, 0);
+      this.claws.update(dt, time, camera.position, camera.quaternion, state.creature, state.solid ?? 0, calm);
+      return;
+    }
     for (const [kind, mesh] of this.tools) mesh.visible = kind === held;
     this.flareGlow.visible = held === 'flare';
     this.radioLamp.visible = held === 'radio' && state.radio === 'live';
@@ -380,11 +358,7 @@ export class HandsView {
     this.glow.material.opacity = 0.3 * Math.min(1, state.light);
 
     const R = this.right, L = this.left;
-    if (claws) {
-      const breathe = Math.sin(time * 1.1) * 0.006 * calm, up = state.cling ? 0.16 : 0;
-      R.position.set(0.27 + bx, -0.27 + by + breathe + up, -0.44); R.rotation.set(0.28 + up * 2, 0.24, -0.16);
-      L.position.set(-0.27 + bx, -0.275 - by * 0.6 + breathe + up, -0.42); L.rotation.set(0.28 + up * 2, -0.24, 0.16);
-    } else if (carry) {
+    if (carry) {
       R.position.set(0.25 + bx, -0.24 + by, -0.5); R.rotation.set(0.35, 0.35, 1);
       L.position.set(-0.25 + bx, -0.24 + by, -0.5); L.rotation.set(0.35, -0.35, -1);
     } else {
@@ -398,26 +372,12 @@ export class HandsView {
     R.position.x += this.swayX; L.position.x += this.swayX;
     R.position.y += this.swayY - drop; L.position.y += this.swayY - drop;
     // With the torch out the hands are barely there, like everything else.
-    this.material.color.setScalar(claws ? 0.75 : this.mode === 'lantern' ? 0.9 : 0.3 + 0.55 * Math.min(1, state.light));
+    this.material.color.setScalar(this.mode === 'lantern' ? 0.9 : 0.3 + 0.55 * Math.min(1, state.light));
   }
 
-  private pose(g: HandGesture, t: number, calm: number): void {
+  private pose(g: keyof typeof GESTURE_SECONDS, t: number, calm: number): void {
     const R = this.right, L = this.left, k = gestureArc(t) * (0.5 + 0.5 * calm);
-    const both = (dx: number, dy: number, dz: number, rx: number, rz: number) => {
-      R.position.x += dx * k; L.position.x -= dx * k; R.rotation.z += rz * k; L.rotation.z -= rz * k;
-      for (const H of [R, L]) { H.position.y += dy * k; H.position.z += dz * k; H.rotation.x += rx * k; }
-    };
     switch (g) {
-      case 'slash': {
-        // Raised already on the first frame, then torn down across the view.
-        const side = this.slashSide, H = side > 0 ? R : L;
-        const cut = Math.min(1, t / 0.42), e = 1 - (1 - cut) ** 3, back = Math.max(0, (t - 0.5) / 0.5), hold = 1 - back * back * (3 - 2 * back);
-        H.position.x += (side * (0.36 - 0.5 * e) - H.position.x) * hold;
-        H.position.y += (0.17 - 0.36 * e - H.position.y) * hold;
-        H.position.z += (-0.42 - 0.16 * Math.sin(cut * Math.PI) - H.position.z) * hold;
-        H.rotation.set(0.28 + (0.75 - 1.15 * e) * hold, side * (0.24 + 0.5 * e * hold), side * (-0.16 + (0.5 + 0.5 * e) * hold));
-        break;
-      }
       case 'throw': {
         const wind = gestureArc(t / 0.5, 0.55), fling = gestureArc((t - 0.3) / 0.7, 0.28);
         L.position.x += 0.1 * wind + 0.16 * fling; L.position.y += 0.26 * wind + 0.24 * fling; L.position.z += 0.08 * wind - 0.2 * fling;
@@ -430,17 +390,11 @@ export class HandsView {
         break;
       }
       case 'toggle': R.position.z += 0.012 * k; R.rotation.x += 0.05 * k; break;
-      // Both hands rise, then close: the light goes out in them.
-      case 'blackout': both(-0.1, 0.2, -0.05, 0.75, 0.5); break;
-      case 'reveal': both(0.06 + Math.sin(this.gestureAt * 71) * 0.004 * calm, 0.27, 0, 0.7, -0.35); break;
-      case 'whisper': R.position.x -= 0.15 * k; R.position.y += 0.12 * k; R.rotation.y += 0.7 * k; R.rotation.x += 0.35 * k; break;
-      case 'decoy': L.position.x += 0.1 * k; L.position.y += 0.1 * k; L.position.z -= 0.14 * k; L.rotation.x -= 0.35 * k; break;
-      case 'disturb': R.position.x -= 0.08 * k; R.position.y += 0.15 * k; R.position.z -= 0.16 * k; R.rotation.x += 0.6 * k; break;
     }
   }
 
   dispose(): void {
     this.root.removeFromParent();
-    this.material.dispose(); this.glow.material.dispose(); this.radioLamp.material.dispose(); this.flareGlow.material.dispose();
+    this.claws.dispose(); this.clawSkin.dispose(); this.material.dispose(); this.glow.material.dispose(); this.radioLamp.material.dispose(); this.flareGlow.material.dispose();
   }
 }

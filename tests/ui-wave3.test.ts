@@ -3,9 +3,9 @@ import type { PlayerState, RoomSnapshot } from '../shared/protocol';
 import { BIND_RANGE, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../shared/features';
 import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, TOOL_CHARGES, WEAPONS } from '../shared/wave3';
 import { getMap } from '../shared/maps/registry';
-import { resolveSpaceAction, shouldBlockBrowserKey } from '../src/clientInput';
-import { getRoleBrief, getAbilityKeys, getControlEntries, getDownMessage, getObjectiveShortText, getObjectiveText, getRoleCopy, renderHudMarkup, renderInteractionPrompt, renderLoadoutMarkup, renderRoomLobbyMarkup } from '../src/ui/markup';
-import { clingReady, entityStateText, isFeedWorthy, resolveKeycaps, resolvePhaseBanner, secondsText, abilityForKey, channelLabel, formatAmmo, isOwnHit, ownBlow, isRevivable, knockedRemaining, loadoutLabel, omenBannerRemaining, photoCaption, resolveAmmoView, resolveBossView, resolveClingView, resolveInteractionPrompt, resolveOmenView, resolveScanToast, resolveToolView, roleDisplayName, soldiersStanding, TOOL_COPY } from '../src/ui/hudState';
+import { shouldBlockBrowserKey } from '../src/clientInput';
+import { getRoleBrief, getAbilityKeys, getControlEntries, getDownMessage, getObjectiveShortText, getObjectiveText, getRoleCopy, nextUnseenText, renderHudMarkup, renderInteractionPrompt, renderLoadoutMarkup, renderRoomLobbyMarkup } from '../src/ui/markup';
+import { addFeedEntry, channelOutcome, entityStateText, type FeedEntry, placeEvent, resolveKeycaps, resolvePhaseBanner, secondsText, abilityForKey, channelLabel, formatAmmo, isOwnHit, ownBlow, isRevivable, knockedRemaining, loadoutLabel, omenBannerRemaining, photoCaption, resolveAmmoView, resolveBossView, resolveGripView, resolveInteractionPrompt, resolveOmenView, resolveScanToast, resolveToolView, roleDisplayName, soldiersStanding, TOOL_COPY } from '../src/ui/hudState';
 
 function mk(id: string, role: 'human' | 'entity', extra: Partial<PlayerState> = {}): PlayerState {
   return { id, name: id.toUpperCase(), role, position: { x: 0, y: 0, z: 0 }, rotation: 0, health: 100, alive: true, crouching: false, revealUntil: 0, markedUntil: 0, stunHits: 0, ready: false, lastInputAt: 0, ...extra };
@@ -13,15 +13,15 @@ function mk(id: string, role: 'human' | 'entity', extra: Partial<PlayerState> = 
 function snap(mode: RoomSnapshot['mode'], players: PlayerState[], extra: Partial<RoomSnapshot> = {}): RoomSnapshot {
   return { roomCode: 'AB12CD', mode, phase: 'lobby', hostId: 'me', roundEndsAt: 0, serverTime: 0, players, props: [], noises: [], settings: { roundLength: 480000, humanHealth: 100, respawn: false, friendlyFire: false }, mapId: 'research-facility', ...extra };
 }
-const soldier = (extra: Partial<PlayerState['weapon']> = {}, p: Partial<PlayerState> = {}) => mk('me', 'human', { primary: 'rifle', weapon: { primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: null as unknown as number } }, ...extra }, ...p });
+const soldier = (extra: Partial<PlayerState['weapon']> = {}, p: Partial<PlayerState> = {}) => mk('me', 'human', { primary: 'rifle', weapon: { primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: 72 } }, ...extra }, ...p });
 
 describe('Purge ammo counter', () => {
-  it('shows mag / reserve and ∞ for the pistol (Infinity arrives as null)', () => {
+  it('shows mag / reserve', () => {
     const v = resolveAmmoView(soldier(), 0)!;
     expect(v).toMatchObject({ weapon: 'rifle', name: 'Rifle', mag: 30, magSize: WEAPONS.rifle.magazine, reserve: 90, state: 'ok', hint: '', swapTo: 'pistol' });
     expect(formatAmmo(v)).toBe('30 / 90');
     const pistol = resolveAmmoView(soldier({ equipped: 'pistol' }), 0)!;
-    expect(formatAmmo(pistol)).toBe('12 / ∞');
+    expect(formatAmmo(pistol)).toBe('12 / 72');
     expect(pistol.swapTo).toBe('rifle');
     expect(resolveAmmoView(mk('x', 'human'), 0)).toBeUndefined();
   });
@@ -42,7 +42,7 @@ describe('Purge objective, boss bar and squad', () => {
   const entity = mk('u', 'entity', { health: 200, maxHealth: 800 });
   it('shows the Unseen health for everyone in Purge only', () => {
     expect(resolveBossView(snap('purge', [entity, mk('me', 'human')]), 'me')).toMatchObject({ fraction: 0.25, self: false, label: 'The Unseen', critical: true });
-    expect(resolveBossView(snap('purge', [entity]), 'u')).toMatchObject({ self: true, label: 'Your health' });
+    expect(resolveBossView(snap('purge', [entity]), 'u')).toMatchObject({ self: true, label: 'Health' });
     expect(resolveBossView(snap('hunt', [entity]), 'me')).toBeUndefined();
     expect(resolveBossView(snap('purge', [mk('u', 'entity', { health: 500 })]), 'me')!.fraction).toBe(1);
   });
@@ -51,18 +51,22 @@ describe('Purge objective, boss bar and squad', () => {
   });
   it('states Purge objectives, role names and down text', () => {
     expect(getObjectiveText('purge', 'human', false)).toMatch(/Kill the Unseen/);
-    expect(getObjectiveText('purge', 'entity', false)).toMatch(/Down every soldier, or survive until time-out\. Feed on the downed/);
+    expect(getObjectiveText('purge', 'entity', false)).toMatch(/Take every soldier, or survive until time-out\. Feed on the bodies/);
     expect(getObjectiveShortText('purge', 'human')).toMatch(/Kill the Unseen/);
     expect(getRoleCopy('human', 'purge').name).toBe('Soldier');
     expect(getRoleCopy('human', 'hunt').name).toBe('Human');
     expect(roleDisplayName('human', 'purge')).toBe('Soldier');
-    expect(getDownMessage('purge', false, { revivable: true })).toMatch(/feeds on you/);
-    expect(isRevivable(mk('me', 'human', { alive: false, downedAt: 1 }), { mode: 'purge', players: [mk('me', 'human'), mk('b', 'human')] })).toBe(true);
+    expect(getDownMessage('purge', false, { revivable: true })).toMatch(/next round/);
+    expect(isRevivable(mk('me', 'human', { alive: false, downedAt: 1 }), { mode: 'purge', players: [mk('me', 'human'), mk('b', 'human')] })).toBe(false); // Nobody gets back up in Purge.
+    expect(nextUnseenText({ players: [entity, mk('me', 'human')], nextEntityId: 'me' }, 'me')).toBe('You play the Unseen.');
+    expect(nextUnseenText({ players: [entity], nextEntityId: 'u' }, 'me')).toBe('U plays the Unseen.');
   });
-  it('prompts the Unseen to feed and soldiers to revive, never to bind', () => {
+  it('prompts the Unseen to feed, once per body, and soldiers never to bind or revive', () => {
     const me = mk('me', 'entity');
     const downed = mk('d', 'human', { alive: false, downedAt: 1, position: { x: 1, y: 0, z: 0 } });
     expect(resolveInteractionPrompt(me, { mode: 'purge', players: [me, downed], props: [], wards: [] }, 'me')).toEqual({ kind: 'feed', targetId: 'd', name: 'D' });
+    expect(resolveInteractionPrompt(me, { mode: 'purge', players: [me, { ...downed, ruined: true }], props: [], wards: [] }, 'me').kind).toBe('none');
+    expect(resolveInteractionPrompt(mk('me', 'human'), { mode: 'purge', players: [mk('me', 'human'), downed], props: [], wards: [] }, 'me').kind).toBe('none');
     expect(resolveInteractionPrompt(me, { mode: 'hunt', players: [me, downed], props: [], wards: [] }, 'me').kind).toBe('none');
     expect(renderInteractionPrompt({ kind: 'feed', targetId: 'd', name: '<D>' })).toContain('Feed on <strong>&lt;D&gt;</strong>');
     const s = mk('me', 'human');
@@ -78,11 +82,11 @@ describe('Wave-3 controls and keycaps', () => {
     expect(getAbilityKeys('entity').map((a) => a.key)).toEqual(['1', '2', '3', 'F', 'Q', 'R', 'E']);
     expect(getAbilityKeys('human').map((a) => a.key)).toEqual(['RMB', 'R', 'F', 'Q', 'E']);
   });
-  it('adds cling/pounce, the G tool and the soldier kit with a mode', () => {
-    expect(getAbilityKeys('entity', false, { mode: 'hunt' }).map((a) => a.ability ?? a.key)).toEqual(['attack', 'cling', 'E', 'blackout', 'decoy', 'reveal', 'whisper', 'disturb']);
+  it('adds the leap, the G tool and the soldier kit with a mode', () => {
+    expect(getAbilityKeys('entity', false, { mode: 'hunt' }).map((a) => a.ability ?? a.key)).toEqual(['attack', 'Space', 'E', 'blackout', 'decoy', 'reveal', 'whisper', 'disturb']);
     expect(getAbilityKeys('entity', false, { mode: 'purge' }).find((a) => a.key === 'E')?.label).toBe('Feed');
     expect(getAbilityKeys('human', false, { mode: 'hunt', tool: 'scanner' }).find((a) => a.key === 'G')).toMatchObject({ ability: 'tool', label: TOOL_COPY.scanner.key });
-    expect(getAbilityKeys('human', false, { mode: 'purge' }).map((a) => a.key)).toEqual(['Click', 'R', 'E', 'Q', 'F', 'V']);
+    expect(getAbilityKeys('human', false, { mode: 'purge' }).map((a) => a.key)).toEqual(['Click', 'R', 'E', 'G', 'Q', 'F', 'V']);
     expect(getAbilityKeys('human', true, { mode: 'hunt' }).map((a) => a.ability)).toEqual(['ping']);
   });
   it('documents every bound key per role and mode', () => {
@@ -90,13 +94,16 @@ describe('Wave-3 controls and keycaps', () => {
     for (const k of ['Click', 'R', 'Q', 'F', 'E', 'V', 'Space', 'Shift', 'C', 'Enter', 'H', 'Esc'])expect(keys('human', 'purge')).toContain(k);
     expect(keys('human', 'purge')).not.toContain('Right-click');
     expect(keys('human', 'hunt')).toContain('G');
-    expect(getControlEntries('entity', { mode: 'hunt' }).find((c) => c.keys[0] === 'Space')?.action).toMatch(/cling/);
-    expect(getControlEntries('entity', { mode: 'hunt' }).some((c) => /pounce/.test(c.action))).toBe(true);
+    expect(getControlEntries('entity', { mode: 'hunt' }).find((c) => c.keys[0] === 'Space')?.action).toMatch(/stick to walls and ceilings/);
+    for (const k of ['Right-click', 'G', 'R']) expect(keys('entity', 'purge')).toContain(k);
     expect(getControlEntries('entity', { mode: 'purge' }).find((c) => c.keys[0] === 'E')?.action).toMatch(/feed/);
     expect(getControlEntries('human', { mode: 'purge' }).find((c) => c.keys[0] === 'R')?.action).toBe('Reload');
     expect(abilityForKey('human', 'G')).toBe('tool');
     expect(abilityForKey('human', 'R', 'purge')).toBe('reload');
-    expect(abilityForKey('entity', 'Space')).toBe('cling');
+    expect(abilityForKey('entity', 'Space')).toBeUndefined();
+    expect(abilityForKey('entity', 'G', 'purge')).toBe('bomb');
+    expect(abilityForKey('entity', 'R', 'purge')).toBe('sense');
+    expect(abilityForKey('human', 'G', 'purge')).toBe('alarm');
   });
   it('renders the Purge HUD with boss bar, ammo, soldier crosshair and no flares', () => {
     const html = renderHudMarkup({ roomCode: 'AB12CD', mode: 'purge', mapName: 'x', role: 'human', isHost: false, respawn: false, controlsCollapsed: false, pointerLocked: true });
@@ -104,13 +111,13 @@ describe('Wave-3 controls and keycaps', () => {
     expect(html).toContain('crosshair soldier');
     expect(html).not.toContain('id="flareMeter"');
     expect(html).toContain('>Soldier<');
-    expect(html).toContain('Unseen alive at time-out');
+    expect(html).toContain('When time runs out, the Unseen wins.');
     const hunt = renderHudMarkup({ roomCode: 'AB12CD', mode: 'hunt', mapName: 'x', role: 'human', isHost: false, respawn: false, controlsCollapsed: false, pointerLocked: false, tool: 'camera' });
     expect(hunt).toContain('data-ability="tool"');
     expect(hunt).toContain('class="charges hidden"');
     expect(hunt).not.toContain('id="weaponPanel"');
     const entity = renderHudMarkup({ roomCode: 'AB12CD', mode: 'hunt', mapName: 'x', role: 'entity', isHost: false, respawn: false, controlsCollapsed: false, pointerLocked: false });
-    expect(entity).toContain('data-ability="cling"');
+    expect(entity).toContain('id="staminaMeter"');
     expect(entity).toContain('id="clingChip"');
   });
   it('puts everything that needs the cursor on one pause card, once', () => {
@@ -122,15 +129,27 @@ describe('Wave-3 controls and keycaps', () => {
       const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
       expect(new Set(ids).size).toBe(ids.length);
       // The human sees its veil with the round (top centre); the Unseen's own sits with its vitals.
-      expect(html.indexOf('id="veilMeter"') < html.indexOf('hud-tl')).toBe(role === 'human');
+      // In Purge the Unseen has health instead, in the same place.
+      const own = html.slice(html.indexOf('hud-bl'));
+      expect(own.includes('id="veilMeter"')).toBe(role === 'entity' && mode !== 'purge');
+      expect(own.includes('id="bossBar"')).toBe(role === 'entity' && mode === 'purge');
     }
   });
 });
 
 describe('Lobby: Purge mode and loadout', () => {
+  it('shows the next round\'s sides and that it starts by itself', () => {
+    const room = { ...snap('purge', [mk('me', 'human'), mk('u', 'entity')]), nextEntityId: 'me', nextRoundAt: 20_000 };
+    const html = renderRoomLobbyMarkup({ snapshot: room, localId: 'me', result: 'x', winner: 'humans' });
+    expect(html).toContain('You play the Unseen.');
+    expect(html).toContain('role-card role-entity is-you');
+    expect(html).toContain('The next round starts by itself.');
+    expect(html).not.toMatch(/Waiting for|Ready when/);
+    expect(renderRoomLobbyMarkup({ snapshot: { ...room, nextEntityId: undefined, nextRoundAt: undefined }, localId: 'me' })).toContain('role-card role-human is-you');
+  });
   it('offers Purge with a description and a tool picker in Hunt', () => {
     const html = renderRoomLobbyMarkup({ snapshot: snap('hunt', [mk('me', 'human', { tool: 'medkit' }), mk('g', 'entity')]), localId: 'me' });
-    expect(html).toContain('<option value="purge">Purge — soldiers vs a killable Unseen</option>');
+    expect(html).toContain('<option value="purge">Purge — guns against the Unseen</option>');
     for (const t of ['camera', 'scanner', 'medkit', 'battery'])expect(html).toContain(`data-loadout="tool" data-value="${t}"`);
     expect(html).toMatch(/data-value="medkit" aria-pressed="true"/);
     expect(html).toMatch(/data-value="camera" aria-pressed="false"/);
@@ -147,7 +166,7 @@ describe('Lobby: Purge mode and loadout', () => {
     expect(html).toContain('>Soldier</button>');
     expect(renderRoomLobbyMarkup({ snapshot: snap('purge', [mk('h', 'human'), mk('me', 'entity')], { hostId: 'h' }), localId: 'me' })).toContain('>SOLDIER<');
     expect(html).toContain('Soldier health');
-    expect(html).toMatch(/Soldiers win by killing the Unseen/);
+    expect(html).toMatch(/Kill it and you play it next/);
     expect(loadoutLabel({ role: 'human', primary: 'shotgun' }, 'purge')).toBe('Shotgun');
     expect(loadoutLabel({ role: 'entity', tool: 'camera' }, 'hunt')).toBe('');
   });
@@ -177,11 +196,10 @@ describe('Omens, tools, cling, knockdown, photos, hits', () => {
     expect(resolveScanToast('behind', 'far').arrow).toBe('↓');
     expect(resolveScanToast(undefined, undefined, 'Scanner: nothing').clear).toBe(true);
   });
-  it('shows cling time and knockdown time', () => {
-    const c = resolveClingView(mk('u', 'entity', { cling: { normal: { x: 1, z: 0 }, since: 0, until: 10_000 } }), 2500);
-    expect(c).toMatchObject({ clinging: true, remainingMs: 7500 });
-    expect(c.text).toMatch(/Click pounce · Space let go/);
-    expect(resolveClingView(mk('u', 'entity'), 0).clinging).toBe(false);
+  it('shows the grip, its stamina and knockdown time', () => {
+    const motion = { velocity: { x: 0, y: 0, z: 0 }, grip: { x: 1, y: 0, z: 0 }, air: false, leaping: false, held: false, stamina: 0.1 };
+    expect(resolveGripView(mk('u', 'entity', { motion }))).toMatchObject({ clinging: true, stamina: 0.1, low: true, text: 'Space leap · C let go' });
+    expect(resolveGripView(mk('u', 'entity'))).toMatchObject({ clinging: false, stamina: 1, low: false });
     expect(knockedRemaining(mk('me', 'human', { knockedUntil: 2000 }), 1500)).toBe(500);
     expect(knockedRemaining(mk('me', 'human', { knockedUntil: 2000, alive: false }), 1500)).toBe(0);
   });
@@ -208,33 +226,17 @@ describe('Omens, tools, cling, knockdown, photos, hits', () => {
 
 describe('Keycaps and prompts follow the moment', () => {
   const none = { kind: 'none' as const };
-  const cling = { normal: { x: 1, z: 0 }, since: 0, until: 9000 };
+  const cling = { normal: { x: 1, y: 0, z: 0 }, since: 0 };
   it('gives Click and Space one meaning at a time for the Unseen', () => {
     const ground = resolveKeycaps(mk('u', 'entity'), 'hunt', none, 0);
     expect(ground.click).toEqual({ label: 'Slash', usable: true });
-    expect(ground.space).toEqual({ label: 'Cling', usable: false });
-    expect(resolveKeycaps(mk('u', 'entity'), 'hunt', none, 0, true).space!.usable).toBe(true);
-    const wall = resolveKeycaps(mk('u', 'entity', { cling }), 'hunt', none, 0);
-    expect(wall.click!.label).toBe('Pounce');
-    expect(wall.space).toEqual({ label: 'Let go', usable: true });
+    expect(ground.space).toEqual({ label: 'Leap', usable: true });
     expect(resolveKeycaps(mk('u', 'entity', { unveiledUntil: 10 }), 'hunt', none, 0).click!.usable).toBe(false);
   });
   it('dims soldier keys that would do nothing, and names what E does', () => {
-    expect(resolveKeycaps(soldier(), 'purge', none, 0)).toMatchObject({ click: { label: 'Fire', usable: true }, reload: { usable: false }, use: { label: 'Revive', usable: false } });
+    expect(resolveKeycaps(soldier(), 'purge', none, 0)).toMatchObject({ click: { label: 'Fire', usable: true }, reload: { usable: false }, use: { label: 'Use', usable: false } });
     expect(resolveKeycaps(soldier({ ammo: { rifle: { mag: 3, reserve: 9 } } }), 'purge', { kind: 'grab', propId: 'p', item: 'crate' }, 0)).toMatchObject({ reload: { usable: true }, use: { label: 'Grab', usable: true } });
     expect(resolveKeycaps(mk('h', 'human', { lantern: true }), 'hunt', none, 0).focus!.usable).toBe(false);
-  });
-  it('offers cling only when the server would accept it, below any E prompt', () => {
-    const u = mk('u', 'entity');
-    const base = { players: [u], props: [], wards: [], mode: 'hunt' as const };
-    expect(resolveInteractionPrompt(u, base, 'u', 0, true).kind).toBe('cling');
-    expect(resolveInteractionPrompt(u, base, 'u', 0, false).kind).toBe('none');
-    const lit = { id: 'w', label: 'Hall', position: { x: 0, y: 0, z: 0 }, lit: true, progress: 1, region: 14 };
-    expect(resolveInteractionPrompt(u, { ...base, wards: [lit] }, 'u', 0, true).kind).toBe('snuff');
-    expect(clingReady(u, 0)).toBe(true);
-    expect(clingReady(mk('u', 'entity', { cooldowns: { cling: 5 } }), 0)).toBe(false);
-    expect(clingReady(mk('u', 'entity', { carrying: 'p' }), 0)).toBe(false);
-    expect(renderInteractionPrompt({ kind: 'cling' })).toContain('Space');
   });
   it('never prompts for what the server refuses', () => {
     const me = mk('me', 'human', { lantern: false });
@@ -263,25 +265,45 @@ describe('Keycaps and prompts follow the moment', () => {
     const away = mk('me', 'human', { position: { x: at.x + 5, y: 0, z: at.z } });
     expect(resolveInteractionPrompt(away, world(away), 'me', 0).kind).toBe('none');
   });
-  it('states the Unseen visibility in plain words and keeps chatter out of the feed', () => {
+  it('states the Unseen visibility in plain words', () => {
     expect(entityStateText(mk('u', 'entity'), 0)).toBe('Nearly invisible');
     expect(entityStateText(mk('u', 'entity', { exposedUntil: 5 }), 0)).toMatch(/light/);
-    expect(isFeedWorthy('noise', 'Mara toggled their flashlight')).toBe(false);
-    expect(isFeedWorthy('cling', 'Your grip gives out')).toBe(true);
-    expect(isFeedWorthy('incapacitated', 'Mara was taken by the Unseen')).toBe(true);
-    expect(isFeedWorthy(undefined, 'Mara: hi')).toBe(true);
+  });
+  it('sends news to the feed, refusals to the prompt, and the rest nowhere', () => {
+    const place = (kind: string, event = {}, view = {}) => placeEvent({ kind, text: 'x', ...event }, { localId: 'me', playing: true, ...view });
+    const position = { x: 0, y: 0, z: 0 };
+    for (const kind of ['noise', 'roundStart', 'unveiled', 'longDark', 'blackout', 'pounce', 'omen']) expect(place(kind)).toBe('none');
+    expect(place('alarm')).toBe('note');
+    expect(place('alarm', { playerId: 'me', position })).toBe('none');
+    expect(place('alarm', { targetId: 'a', position })).toBe('alert');
+    expect(place('tool', { playerId: 'me' })).toBe('note');
+    expect(place('tool', { playerId: 'b', position })).toBe('none');
+    expect(place('flare')).toBe('note');
+    expect(place('incapacitated', { playerId: 'b' })).toBe('alert');
+    expect(place('incapacitated', { playerId: 'me' })).toBe('none');
+    expect(place('feed', { playerId: 'u' })).toBe('feed');
+    expect(place('feed', { playerId: 'me' })).toBe('none');
+    expect(place('machine', { playerId: 'u' }, { actorRole: 'entity' })).toBe('feed');
+    expect(place('machine', { playerId: 'b' }, { actorRole: 'human' })).toBe('none');
+    expect(place('role', {}, { playing: false })).toBe('none');
+    expect(place('joined', {}, { playing: false })).toBe('none');
+    expect(place('joined', { text: ' ' })).toBe('none');
+  });
+  it('collapses a repeated line into one with a count while it still shows', () => {
+    const feed: FeedEntry[] = [];
+    addFeedEntry(feed, 'a', '', 0, 8000); addFeedEntry(feed, 'b', '', 10, 8000);
+    expect(addFeedEntry(feed, 'a', '', 20, 8000).count).toBe(2);
+    expect(feed.map((e) => e.text)).toEqual(['b', 'a']);
+    expect(addFeedEntry(feed, 'a', '', 9000, 8000).count).toBe(1);
+  });
+  it('tells a finished channel from a broken one', () => {
+    expect(channelOutcome({ endsAt: 1000 }, 1020)).toBe('done');
+    expect(channelOutcome({ endsAt: 1000 }, 950)).toBe('done');
+    expect(channelOutcome({ endsAt: 1000 }, 600)).toBe('broken');
   });
 });
 
 describe('Input decisions', () => {
-  const s = { clinging: false, clingReady: true, wallInReach: true, repeat: false };
-  it('clings at a wall, jumps otherwise, and ignores key repeat on a wall', () => {
-    expect(resolveSpaceAction(s)).toBe('cling');
-    expect(resolveSpaceAction({ ...s, clingReady: false })).toBe('jump');
-    expect(resolveSpaceAction({ ...s, wallInReach: false })).toBe('jump');
-    expect(resolveSpaceAction({ ...s, clinging: true })).toBe('letGo');
-    expect(resolveSpaceAction({ ...s, clinging: true, repeat: true })).toBeUndefined();
-  });
   it('keeps browser shortcuts away only while the mouse is captured', () => {
     expect(shouldBlockBrowserKey('KeyS', true)).toBe(true);
     expect(shouldBlockBrowserKey('KeyS', false)).toBe(false);

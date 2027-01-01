@@ -1,8 +1,10 @@
 // Pure HUD decisions for the ward / revive / battery / hunger / cooldown features.
 // No DOM here: everything is unit-testable and safe when the server has not shipped a field yet.
+import { LEAP_COST } from '../../shared/unseenMove';
 import type { Role, AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
 import { BIND_RANGE, MACHINE_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
+import { REACTIVE, reactiveInReach, reactiveInSight, reactiveObjects } from '../../shared/reactive';
 import { FEED_RANGE } from '../../shared/wave3Rules';
 import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, TOOL_CHARGES, WEAPONS, type OmenKind, type OmenState, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
 import { classifyRoundResult, type RoundWinner } from '../clientInput';
@@ -232,7 +234,7 @@ export function findReviver(players: PlayerState[], playerId: string): PlayerSta
 
 /** A downed human can be revived when the server tracks downs and another human is still up. */
 export function isRevivable(local: PlayerState, snapshot: Pick<RoomSnapshot, 'mode' | 'players'> & Partial<Pick<RoomSnapshot, 'settings'>>): boolean {
-  if (local.alive || local.role !== 'human' || snapshot.mode === 'sandbox' || local.downedAt === undefined) return false;
+  if (local.alive || local.role !== 'human' || snapshot.mode === 'sandbox' || snapshot.mode === 'purge' || local.downedAt === undefined) return false;
   // Hunt with respawn on: the server brings the fallen back itself and refuses revives.
   if (snapshot.mode === 'hunt' && snapshot.settings?.respawn) return false;
   return snapshot.players.some((p) => p.id !== local.id && p.role === 'human' && p.alive);
@@ -284,20 +286,19 @@ export type InteractionPrompt =
   | { kind: 'machine'; label: string }
   | { kind: 'wreck'; label: string }
   | { kind: 'machineWait'; label: string; wrecked: boolean; seconds: number }
-  /** The Unseen, empty-handed at a wall it could grab right now (Space). */
-  | { kind: 'cling' }
   /** Purge: the Unseen over a downed soldier (hold E). */
-  | { kind: 'feed'; targetId: string; name: string };
+  | { kind: 'feed'; targetId: string; name: string }
+  /** A thing in the street that can be set off, when E has nothing better to do. */
+  | { kind: 'reactive'; id: string; verb: string; noun: string };
 
 /**
  * One prompt at a time, in the server's E priority. Humans: drop > bind (unveiled / Binding Hour) >
- * revive > place flame > take flame > pick up lantern > start the machine > grab. The Unseen: drop > feed > snuff > wreck > grab >
- * cling (Space, `canCling`). Nobody gets a prompt for something the server would refuse.
+ * revive > place flame > take flame > pick up lantern > start the machine > grab > set something off. The Unseen: drop > feed > snuff > wreck > grab > set something off. Nobody gets a prompt for something the server would refuse.
  */
-export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'props' | 'wards' | 'machine'> & { mapId?: RoomSnapshot['mapId']; mode?: Mode; settings?: Partial<RoomSnapshot['settings']> }, localId: string, serverNow = Date.now(), canCling = false): InteractionPrompt {
+export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<RoomSnapshot, 'players' | 'props' | 'wards' | 'machine' | 'reactive'> & { mapId?: RoomSnapshot['mapId']; mode?: Mode; settings?: Partial<RoomSnapshot['settings']> }, localId: string, serverNow = Date.now()): InteractionPrompt {
   const carrying = snapshot.props.find((prop) => prop.carrierId === localId);
   if (!local.alive || isEcho(local)) return { kind: 'none' };
-  if (local.cling || local.pounce || local.channel || knockedRemaining(local, serverNow) > 0) return { kind: 'none' };
+  if (local.cling || local.motion?.air || local.channel || knockedRemaining(local, serverNow) > 0) return { kind: 'none' };
   if (carrying) return { kind: 'drop', item: carrying.kind };
   const switchAt = snapshot.machine && getMap(snapshot.mapId).machine?.position;
   const machine = switchAt && dist2d(switchAt, local.position) <= MACHINE_RANGE ? snapshot.machine : undefined;
@@ -308,7 +309,7 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
     if (entity && dist2d(entity.position, local.position) <= BIND_RANGE) return { kind: 'bind', targetId: entity.id };
     let best: PlayerState | undefined;
     let bestDistance = REVIVE_RANGE;
-    const revives = !(snapshot.mode === 'sandbox' || (snapshot.mode !== 'purge' && snapshot.settings?.respawn));
+    const revives = !(snapshot.mode === 'sandbox' || snapshot.mode === 'purge' || snapshot.settings?.respawn);
     for (const p of revives ? snapshot.players : []) {
       if (p.id === localId || p.role !== 'human' || p.alive || p.downedAt === undefined) continue;
       const d = dist2d(p.position, local.position);
@@ -353,7 +354,7 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
       let prey: PlayerState | undefined;
       let preyDistance = FEED_RANGE;
       for (const p of snapshot.players) {
-        if (p.role !== 'human' || p.alive || p.downedAt === undefined) continue;
+        if (p.role !== 'human' || p.alive || p.ruined || p.downedAt === undefined) continue;
         const d = dist2d(p.position, local.position);
         if (d <= preyDistance) { preyDistance = d; prey = p; }
       }
@@ -380,7 +381,11 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
   }
   if (prop) return { kind: 'grab', propId: prop.id, item: prop.kind };
   if (machine && local.role === 'human' && (machine.phase === 'resting' || machine.phase === 'wrecked')) return { kind: 'machineWait', label: machine.label, wrecked: machine.phase === 'wrecked', seconds: Math.max(0, Math.ceil((machine.until - serverNow) / 1000)) };
-  if (canCling && local.role === 'entity') return { kind: 'cling' };
+  // Never beside a ward or the machine: a hand means something else there.
+  if (!machine && !(snapshot.wards ?? []).some((w) => dist2d(w.position, local.position) <= WARD_RANGE)) {
+    const thing = reactiveInReach(reactiveObjects(snapshot.mapId), snapshot.reactive, local), use = thing && REACTIVE[thing.kind].use;
+    if (thing && use) return { kind: 'reactive', id: thing.id, verb: use[0], noun: use[1] };
+  }
   return { kind: 'none' };
 }
 
@@ -397,9 +402,9 @@ function nearestLantern(snapshot: object, local: PlayerState): DroppedLantern | 
 /** Keycap ability for each HUD key (E and other non-ability keys are absent). */
 export function abilityForKey(role: PlayerState['role'], key: string, mode?: Mode): AbilityName | undefined {
   const map: Record<string, AbilityName> = role === 'entity'
-    ? { '1': 'attack', '2': 'whisper', '3': 'disturb', F: 'blackout', Q: 'decoy', R: 'reveal', Space: 'cling' }
+    ? { '1': 'attack', '2': 'whisper', '3': 'disturb', F: 'blackout', Q: 'decoy', ...(mode === 'purge' ? { RMB: 'stab', G: 'bomb', R: 'sense' } as const : { R: 'reveal' } as const) }
     : mode === 'purge'
-      ? { R: 'reload', Q: 'swap', F: 'flashlight' }
+      ? { R: 'reload', Q: 'swap', F: 'flashlight', G: 'alarm' }
       : { R: 'flare', F: 'flashlight', Q: 'motion', G: 'tool' };
   return map[key];
 }
@@ -426,7 +431,7 @@ const reserveText = (n: number) => (Number.isFinite(n) ? String(n) : 'unlimited'
 export const WEAPON_COPY: Record<WeaponKind, { name: string; mag: string; line: string }> = {
   rifle: { name: 'Rifle', mag: `${WEAPONS.rifle.magazine}-round mag · ${reserveText(WEAPONS.rifle.reserve)} spare`, line: 'Fast and accurate at range. Keep up steady pressure.' },
   shotgun: { name: 'Shotgun', mag: `${WEAPONS.shotgun.magazine} shells · ${reserveText(WEAPONS.shotgun.reserve)} spare`, line: `${WEAPONS.shotgun.pellets} pellets. Brutal up close, useless past ${WEAPONS.shotgun.range} m.` },
-  pistol: { name: 'Pistol', mag: `${WEAPONS.pistol.magazine}-round mag · unlimited`, line: 'Always carried. Q swaps to it.' },
+  pistol: { name: 'Pistol', mag: `${WEAPONS.pistol.magazine}-round mag · ${reserveText(WEAPONS.pistol.reserve)} spare`, line: 'Always carried. Q swaps to it.' },
 };
 
 /** Loadout label for the roster ("Camera", "Shotgun"), or '' for the Unseen / unknown. */
@@ -464,7 +469,7 @@ export function resolveAmmoView(local: PlayerState | undefined, serverNow: numbe
   const mag = Math.max(0, Math.round(ammo?.mag ?? 0));
   const rawReserve = ammo?.reserve as number | null | undefined;
   // Infinity (pistol) arrives as null over JSON.
-  const reserve = weapon === 'pistol' || rawReserve === null || rawReserve === Infinity ? null : Math.max(0, Math.round(Number(rawReserve) || 0));
+  const reserve = rawReserve === null || rawReserve === Infinity ? null : Math.max(0, Math.round(Number(rawReserve) || 0));
   const reloading = (w.reloadUntil ?? 0) > serverNow;
   const reloadProgress = reloading ? Math.max(0, Math.min(1, 1 - (w.reloadUntil! - serverNow) / spec.reloadMs)) : 0;
   const hasReserve = reserve === null || reserve > 0;
@@ -493,7 +498,7 @@ export function resolveBossView(snapshot: Pick<RoomSnapshot, 'mode' | 'players'>
   const health = Math.max(0, Math.min(max, entity.health));
   const fraction = health / max;
   const self = entity.id === localId;
-  return { health, max, fraction, self, label: self ? 'Your health' : 'The Unseen', critical: fraction <= 0.25 };
+  return { health, max, fraction, self, label: self ? 'Health' : 'The Unseen', critical: fraction <= 0.25 };
 }
 
 /** Purge: soldiers still on their feet. */
@@ -527,51 +532,44 @@ export function resolveScanToast(bearing: MotionBearing | undefined, band: ScanB
   return { arrow: bearing ? bearingArrow(bearing) : '•', text: parts.join(' · '), clear: false, band };
 }
 
-export interface ClingView { clinging: boolean; remainingMs: number; text: string }
+export interface GripView { clinging: boolean; stamina: number; /** Too little left for another leap. */ low: boolean; text: string }
 
-export function resolveClingView(local: PlayerState | undefined, serverNow: number): ClingView {
-  const cling = local?.role === 'entity' ? local.cling : undefined;
-  if (!cling || !local?.alive) return { clinging: false, remainingMs: 0, text: '' };
-  const remainingMs = Math.max(0, cling.until - serverNow);
-  const pounceIn = Math.max(0, (local.cooldowns?.pounce ?? 0) - serverNow);
-  const pounce = pounceIn > 0 ? `Pounce in ${Math.ceil(pounceIn / 1000)} s` : 'Click pounce';
-  return { clinging: true, remainingMs, text: `Clinging ${Math.ceil(remainingMs / 1000)} s · ${pounce} · Space let go` };
-}
-
-/** True when the server would accept a wall-cling from the Unseen right now, given a wall in reach. */
-export function clingReady(local: PlayerState | undefined, serverNow: number): boolean {
-  return !!local && local.role === 'entity' && local.alive && !local.cling && !local.pounce && !local.channel && !local.carrying
-    && !isUnveiled(local, serverNow) && (local.cooldowns?.cling ?? 0) <= serverNow;
+/** The Unseen's grip: how much it has left, and what the two keys do while it hangs. */
+export function resolveGripView(local: PlayerState | undefined): GripView {
+  const motion = local?.role === 'entity' && local.alive ? local.motion : undefined;
+  const stamina = motion ? Math.max(0, Math.min(1, motion.stamina)) : 1;
+  const clinging = !!motion?.grip;
+  return { clinging, stamina, low: stamina < LEAP_COST, text: clinging ? 'Space leap · C let go' : '' };
 }
 
 /** Keycaps by HUD slot (`data-slot`): what the key does this moment, and whether it would do anything. */
-export type KeycapSlot = 'click' | 'space' | 'use' | 'focus' | 'reload' | 'blackout' | 'decoy';
+export type KeycapSlot = 'click' | 'space' | 'use' | 'focus' | 'reload' | 'blackout' | 'decoy' | 'disturb';
 export interface KeycapState { label: string; usable: boolean }
 
 const USE_VERBS: Record<InteractionPrompt['kind'], string> = {
   none: '', drop: 'Drop', bind: 'Bind', revive: 'Revive', ward: 'Light', snuff: 'Snuff', take: 'Take', place: 'Place', pickup: 'Pick up',
-  snuffLantern: 'Snuff', needFlame: '', flameWait: '', grab: 'Grab', cling: '', feed: 'Feed', machine: 'Start', wreck: 'Wreck', machineWait: '',
+  snuffLantern: 'Snuff', needFlame: '', flameWait: '', grab: 'Grab', feed: 'Feed', machine: 'Start', wreck: 'Wreck', machineWait: '', reactive: 'Use',
 };
 
 /**
- * One key, one meaning at a time: Click is Slash, Pounce on a wall, or Throw with a prop in hand; E
+ * One key, one meaning at a time: Click is Slash, or Throw with a prop in hand; E
  * takes the verb of the prompt on screen. Keys that would do nothing now stay visible but dim.
  */
-export function resolveKeycaps(local: PlayerState, mode: Mode, prompt: InteractionPrompt, serverNow: number, wallInReach = false): Partial<Record<KeycapSlot, KeycapState>> {
-  const verb = USE_VERBS[prompt.kind];
+export function resolveKeycaps(local: PlayerState, mode: Mode, prompt: InteractionPrompt, serverNow: number, snapshot?: Pick<RoomSnapshot, 'mapId' | 'reactive'>): Partial<Record<KeycapSlot, KeycapState>> {
+  const verb = prompt.kind === 'reactive' ? prompt.verb : USE_VERBS[prompt.kind];
   const carrying = !!local.carrying;
   if (local.role === 'entity') {
     const unveiled = isUnveiled(local, serverNow);
-    const clinging = !!local.cling;
     return {
-      click: { label: carrying ? 'Throw' : clinging ? 'Pounce' : 'Slash', usable: carrying || !unveiled },
-      space: { label: clinging ? 'Let go' : 'Cling', usable: clinging || (wallInReach && clingReady(local, serverNow)) },
+      click: { label: carrying ? 'Throw' : 'Slash', usable: carrying || !unveiled },
+      space: { label: 'Leap', usable: !unveiled && !resolveGripView(local).low },
       use: { label: verb || (mode === 'purge' ? 'Feed' : 'Snuff'), usable: !!verb },
       blackout: { label: 'Blackout', usable: !unveiled },
       decoy: { label: 'Decoy', usable: !unveiled },
+      disturb: { label: disturbLabel(local, snapshot), usable: true },
     };
   }
-  const use = { label: verb || (mode === 'purge' ? 'Revive' : 'Use'), usable: !!verb };
+  const use = { label: verb || 'Use', usable: !!verb };
   if (mode === 'purge') {
     const ammo = resolveAmmoView(local, serverNow);
     return {
@@ -587,6 +585,12 @@ export function resolveKeycaps(local: PlayerState, mode: Mode, prompt: Interacti
   };
 }
 
+/** The Disturb key names what it would set off from here; with nothing in view it flings a prop. */
+export function disturbLabel(local: Pick<PlayerState, 'position' | 'rotation'>, snapshot?: Pick<RoomSnapshot, 'mapId' | 'reactive'>): string {
+  const thing = snapshot && reactiveInSight(reactiveObjects(snapshot.mapId), snapshot.reactive, local);
+  return thing ? REACTIVE[thing.kind].name : 'Disturb';
+}
+
 /** The Unseen's one-line state, worst news first. */
 export function entityStateText(local: PlayerState, serverNow: number): string {
   if (isUnveiled(local, serverNow)) return 'Unveiled: everyone sees you';
@@ -596,14 +600,49 @@ export function entityStateText(local: PlayerState, serverNow: number): string {
   return 'Nearly invisible';
 }
 
+/** feed: news. alert: news you may have to act on. note: an answer to your own key press, shown by the prompt. */
+export type EventPlace = 'feed' | 'alert' | 'note' | 'none';
+
+/** Already on screen (banner, toast, bar, chip) or plain to see and hear in the world. */
+const SHOWN_ELSEWHERE = new Set(['noise', 'propMove', 'omen', 'motion', 'scan', 'roundStart', 'roundEnd', 'killed', 'unveiled', 'bindingHour', 'longDark', 'blackout', 'pounce', 'cling', 'hit']);
+
 /**
- * The feed is for news. Drops lines another HUD element already shows (toasts, omen banner, cling
- * chip) and chatter nobody acts on (flashlight clicks, thrown props).
+ * Where a server event's text goes. The feed is for news: nobody is told what they just did
+ * themselves, or what another part of the HUD or the world already shows.
  */
-export function isFeedWorthy(kind: string | undefined, text: string): boolean {
-  if (!text.trim()) return false;
-  if (kind === 'cling') return /gives out/i.test(text);
-  return kind !== 'noise' && kind !== 'propMove' && kind !== 'omen' && kind !== 'motion' && kind !== 'scan' && !/^you pounce$/i.test(text.trim());
+export function placeEvent(event: { kind?: string; text: string; playerId?: string; targetId?: string; position?: unknown }, view: { localId: string; playing: boolean; actorRole?: Role }): EventPlace {
+  const { kind } = event;
+  if (!event.text.trim() || (kind && SHOWN_ELSEWHERE.has(kind))) return 'none';
+  const own = event.playerId === view.localId;
+  switch (kind) {
+    case 'incapacitated': return own ? 'none' : 'alert';
+    // Refusals and private results carry no position; the same kind with one is an act everybody sees.
+    case 'alarm': return !event.position ? 'note' : event.targetId ? 'alert' : 'none';
+    case 'tool': case 'ping': return event.position ? 'none' : 'note';
+    case 'flare': return event.playerId ? 'none' : 'note';
+    // A running machine has its own line under the map; a wrecked one is news.
+    case 'machine': return !own && view.actorRole === 'entity' ? 'feed' : 'none';
+    case 'snuff': case 'ward': case 'feed': case 'revive': return own ? 'none' : 'feed';
+    // Who came and who plays what was settled in the lobby.
+    case 'role': case 'joined': case 'left': return view.playing ? 'feed' : 'none';
+    default: return 'feed';
+  }
+}
+
+export interface FeedEntry { text: string; tone: '' | 'alert' | 'chat'; at: number; count: number }
+
+/** Adds a line to the news. The same words while they still show become one line with a count, back on top. */
+export function addFeedEntry(history: FeedEntry[], text: string, tone: FeedEntry['tone'], now: number, lifetimeMs: number): FeedEntry {
+  const same = history.findIndex((e) => e.text === text && now - e.at < lifetimeMs);
+  const entry = { text, tone, at: now, count: same < 0 ? 1 : history.splice(same, 1)[0].count + 1 };
+  history.push(entry);
+  if (history.length > 30) history.shift();
+  return entry;
+}
+
+/** How a channel that was running a moment ago came to its end (80 ms: one snapshot and a little). */
+export function channelOutcome(channel: { endsAt: number }, serverNow: number): 'done' | 'broken' {
+  return serverNow >= channel.endsAt - 80 ? 'done' : 'broken';
 }
 
 export interface OmenView { kind: OmenKind; title: string; line: string; remainingMs: number; chip: string; key: string }

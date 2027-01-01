@@ -5,7 +5,7 @@
 import type { Role, RoomSnapshot, ServerMessage } from '../../shared/protocol';
 import { pulseClass } from './dom';
 import { escapeHtml, renderOmenBannerMarkup } from './markup';
-import { formatAmmo, knockedRemaining, omenBannerRemaining, ownBlow, resolveAmmoView, resolveBossView, resolveClingView, resolveOmenView, resolveScanToast, resolveToolView, soldiersStanding } from './hudState';
+import { formatAmmo, knockedRemaining, omenBannerRemaining, ownBlow, resolveAmmoView, resolveBossView, resolveGripView, resolveOmenView, resolveScanToast, resolveToolView, soldiersStanding } from './hudState';
 
 export type ServerEvent = Extract<ServerMessage, { type: 'event' }>;
 
@@ -55,7 +55,8 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
       setWidth(q('#bossFill'), boss.fraction);
       setWidth(q('#bossLag'), boss.fraction);
       setText(q('#bossLabel'), boss.label);
-      setText(q('#bossValue'), `${Math.ceil(boss.health)} / ${Math.round(boss.max)}`);
+      setText(q('#bossValue'), String(Math.ceil(boss.health)));
+      setClass(bossEl, 'quiet', boss.self && boss.fraction >= 1);
       const pct = String(Math.round(boss.fraction * 100));
       if (bossEl.getAttribute('aria-valuenow') !== pct) bossEl.setAttribute('aria-valuenow', pct);
       setClass(bossEl, 'critical', boss.critical);
@@ -132,16 +133,25 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
     }
 
     // The Unseen: cling chip + keycaps.
-    const cling = resolveClingView(local, now);
+    const cling = resolveGripView(local);
+    const stamina = q('#staminaMeter');
+    if (stamina) {
+      setHidden(stamina, !playing || local?.role !== 'entity' || !local.alive);
+      setWidth(q('#staminaFill'), cling.stamina);
+      setText(q('#staminaValue'), `${Math.round(cling.stamina * 100)}%`);
+      setClass(stamina, 'low', cling.low);
+      setClass(stamina, 'quiet', cling.stamina >= 0.995);
+    }
     const clingChip = q('#clingChip');
     setText(clingChip, cling.text);
     setHidden(clingChip, !cling.clinging || !playing);
     setClass(q('.ability[data-slot="space"]'), 'clinging', cling.clinging);
-    // One Click cap: its cooldown ring follows whichever move Click makes right now.
-    const click = q('.ability[data-slot="click"]');
-    if (click && local?.role === 'entity') {
-      const ability = cling.clinging ? 'pounce' : 'attack';
-      if (click.dataset.ability !== ability) click.dataset.ability = ability;
+    // Pipe bombs and trip alarms: how many are left.
+    const gadget = q('.ability[data-ability="bomb"],.ability[data-ability="alarm"]');
+    if (gadget) {
+      const left = local?.gadgets ?? 0, charges = gadget.querySelector<HTMLElement>('.charges');
+      setText(charges, `×${left}`); setHidden(charges, false);
+      setClass(gadget, 'depleted', left <= 0);
     }
 
     // Pounced human: knocked down.

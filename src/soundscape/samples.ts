@@ -1,6 +1,6 @@
 /**
  * The game's sound library, synthesised from scratch (no recordings, no licences). Each recipe layers
- * what the real event does: a shoe is a heel, a toe and grit; a gun is a crack, a body, a mechanism;
+ * what the real event does: a shoe is a heel and grit; a gun is a crack, a body, a mechanism;
  * a door is friction ringing a plank. Several seeds per recipe keep repeats from sounding cloned.
  */
 import type { SoundPlace } from '../../shared/maps/registry';
@@ -15,11 +15,10 @@ const WOOD = [[112, 0.06, 1], [187, 0.05, 0.8], [318, 0.035, 0.55], [540, 0.02, 
 const STEEL = [[212, 0.35, 0.7], [437, 0.3, 1], [791, 0.24, 0.8], [1370, 0.16, 0.6], [2213, 0.1, 0.45], [3390, 0.06, 0.3], [5120, 0.03, 0.2]] as const;
 const LATCH = [[1850, 0.012, 1], [2940, 0.01, 0.8], [4310, 0.008, 0.6], [6870, 0.005, 0.4]] as const;
 
-/** Heel, then toe: the 60-90 ms gap between them is what reads as a walking person. */
+/** One footfall, one sound: a second strike for the toe is heard as an extra noise on top of the step. */
 function step(c: Clip, thump: number, heel: (at: number, level: number) => void) {
   c.tone({ dur: 0.12, gain: thump, freq: [[0, 105 * c.between(0.92, 1.08)], [1, 52]], attack: 0.003, tau: 0.026 });
   heel(0, 1);
-  heel(c.between(0.06, 0.088), c.between(0.32, 0.5));
 }
 
 function latch(c: Clip, at: number, gain: number, pitch = 1) {
@@ -75,13 +74,11 @@ const RECIPES = {
     c.strike(at, 0.4 * l, [[980, 0.011, 1], [1760, 0.009, 0.8], [2890, 0.006, 0.5]], 0.07);
     c.grains(at + 0.015, 0.07, 4, 0.14 * l, 3000, 6500, 0.002);
   }) },
-  stepWood: { seconds: 0.42, variants: 6, build: (c, v) => {
+  stepWood: { seconds: 0.3, variants: 6, build: (c) => {
     step(c, 0.55, (at, l) => {
       c.strike(at, 0.8 * l, WOOD, 0.09);
       c.noise({ at, dur: 0.05, gain: 0.45 * l, kind: 'low', freq: 1700, attack: 0.001, tau: 0.007 });
     });
-    // One board in three complains.
-    if (v % 3 === 2) c.creak(0.07, 0.3, 0.05, [[0, 70], [0.5, 130], [1, 95]], [[640, 9, 1], [1240, 11, 0.6], [2100, 12, 0.3]], 0.3);
   } },
   stepGrass: { seconds: 0.32, variants: 5, build: (c) => step(c, 0.32, (at, l) => {
     c.noise({ at, dur: 0.12, gain: 0.35 * l, freq: 2600, q: 0.5, attack: 0.012, tau: 0.028 });
@@ -415,6 +412,22 @@ const RECIPES = {
   blip: { seconds: 0.7, variants: 1, build: (c) => { c.strike(0.001, 1, [[1040, 0.11, 1], [2110, 0.05, 0.35], [3380, 0.02, 0.2]], 0); } },
   /** An office telephone two rooms away: two warbling rings, and nobody picks up. */
   deskPhone: { seconds: 5, variants: 2, build: (c, v) => { for (const at of [0, 2.4]) for (let i = 0; i < 20; i++) c.tone({ at: at + i * 0.055, dur: 0.055, gain: 0.5, freq: (i % 2 ? 860 : 690) * (v ? 1.05 : 1), attack: 0.006, tau: 0.09 }); } },
+  // --- Added with the surfaces and the street's own sounds (stepMetal, stepCrunch and clawPlant are normally cut from recordings, see derive.ts)
+  stepMetal: { seconds: 0.4, variants: 5, build: (c) => step(c, 0.45, (at, l) => { c.strike(at, 0.5 * l, [[287, 0.05, 0.8], [734, 0.055, 1], [1216, 0.04, 0.7], [2130, 0.028, 0.5]], 0.06); c.noise({ at, dur: 0.05, gain: 0.5 * l, kind: 'low', freq: 2600, attack: 0.001, tau: 0.007 }); }) },
+  stepCrunch: { seconds: 0.16, variants: 5, build: (c) => { c.noise({ dur: 0.1, gain: 0.55, kind: 'low', freq: 1300, attack: 0.003, tau: 0.02 }); c.grains(0, 0.1, 22, 0.8, 1500, 5200, 0.003); } },
+  clawPlant: { seconds: 0.24, variants: 3, build: (c) => { c.creak(0, 0.2, 0.4, [[0, 150], [0.3, 260], [1, 120]], [[1500, 4, 1], [3100, 6, 0.7]], 0.5); c.noise({ dur: 0.05, gain: 0.5, freq: 2400, q: 1, attack: 0.001, tau: 0.01 }); } },
+  /** Wind going through dry leaves: it arrives, leans, and lets go. */
+  leaves: { seconds: 4.2, variants: 4, build: (c) => {
+    const peak = c.between(0.3, 0.55);
+    c.noise({ dur: 4.1, gain: 0.3, freq: [[0, 2200], [peak, 4300], [1, 2600]], q: 0.6 });
+    c.grains(0.1, 3.8, 420, 0.42, 2200, 7800, 0.004, (u) => Math.pow(Math.max(0, 1 - Math.abs(u - peak) / (u < peak ? peak : 1 - peak)), 1.4));
+  } },
+  /** Ballast hum, cut so 0.05 s to 0.95 s holds whole cycles and loops. */
+  lampHum: { seconds: 1, variants: 1, build: (c) => { for (const [f, g] of [[100, 0.5], [200, 0.32], [300, 0.16], [400, 0.14], [600, 0.08], [1000, 0.045], [1400, 0.03]] as const) c.tone({ dur: 1, gain: g, freq: f, attack: 0.001, tau: 1e6 }); } },
+  /** A car's two horns, a third apart, through a grille. */
+  carHorn: { seconds: 0.5, variants: 2, build: (c, v) => { for (const f of [415, 522]) for (const r of [1, 1.004]) c.tone({ dur: 0.44, gain: 0.3, freq: f * r * (v ? 0.995 : 1), shape: 'saw', attack: 0.012, tau: 1e6 }); c.filter('band', 1250, 0.7); c.drive(1.4); } },
+  /** A bus: two big low trumpets that take a moment to speak. */
+  busHorn: { seconds: 1.5, variants: 1, build: (c) => { for (const [f, g] of [[233, 0.4], [294, 0.34], [234.2, 0.2]] as const) c.tone({ dur: 1.42, gain: g, freq: [[0, f * 0.93], [0.06, f], [0.9, f], [1, f * 0.96]], shape: 'saw', attack: 0.06, tau: 1.6 }); c.filter('low', [[0, 700], [0.08, 1900], [0.85, 1700], [1, 600]], 0.9); c.drive(1.5); } },
 } satisfies Record<string, Recipe>;
 
 export type SampleName = keyof typeof RECIPES;

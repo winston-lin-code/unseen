@@ -22,33 +22,43 @@ Online playtest: https://the-unseen-playtest.onrender.com (Render free plan; the
 
 ## How to play (30 seconds)
 
-One player is **the Unseen**; everyone else is **human**. The HUD always shows your objective and keys; press **Esc** for the full list, settings and leaving.
+One player is **the Unseen**, nearly invisible; everyone else works together against it. The HUD always shows your objective and keys; press **Esc** for the full list, settings and leaving.
 
-- **Humans:** carry the flame between wards (E at a lit ward takes a lantern, E at a dark ward places it). Light every ward to start the **Binding Hour**, then burn the Unseen's veil with a focused beam (hold right-click) and flares until it is **Unveiled**, and hold E next to it to **Bind** it. Having 3+ wards lit when time runs out also wins.
-- **The Unseen:** snuff wards and dropped lanterns (E). If every ward is dark for 45 s (**the Long Dark**), or fewer than 3 are lit at time-out, you win. Light burns your veil, so black out lamps first.
-- **Purge** (pick it in the lobby): humans are soldiers with a rifle or shotgun plus a pistol. Kill the Unseen before it downs everyone; gunfire gives you away and it heals by feeding on the downed.
-- After each round the **reveal reel** replays the match from above, showing where the Unseen really was.
-- Downed humans (respawn off) become **Echoes**: ghosts who can ping the Unseen's position (Q) and wait for a revive (E).
+**Purge** (the mode a new room opens in) is a squad with guns against one hunter. The soldiers win by killing the Unseen. The Unseen wins by taking every soldier or outlasting the clock.
+
+- A round lasts 4 minutes unless the host changes it. Nobody is revived; the dead watch the rest of the squad.
+- Soldiers pick a rifle or a shotgun, and carry a pistol and one trip alarm. Every shot is heard.
+- The Unseen leaps between walls and ceilings, slashes, winds up a stab that kills, throws pipe bombs, and heals by feeding on bodies.
+- Whoever kills the Unseen plays it next. If it wins with at least one kill it keeps the part. The next round starts by itself after 15 s.
+
+**Hunt** is a tug-of-war over light. The humans win by binding the Unseen while every ward is lit or holding 3+ lit wards when time runs out. The Unseen wins by keeping every ward dark for 45 s, taking every human, or leaving fewer than 3 lit when time runs out.
+
+- **Humans** carry the flame between wards (E at a lit ward takes a lantern, E at a dark ward places it). With every ward lit the **Binding Hour** starts: burn its veil with a focused beam (hold right-click) and flares until it is **Unveiled**, then press E next to it to **bind** it.
+- **The Unseen** snuffs wards and dropped lanterns (E). Light burns its veil, so it blacks out lamps first.
+- Downed humans become **Echoes**: ghosts who can ping the Unseen (Q) and wait for a revive (E). With respawn on they come back by themselves instead.
+
+**Sandbox** has no timer and no winner. After each Hunt or Purge round the **reveal reel** replays it from above, showing where the Unseen really was.
 
 ## Controls
 
 | Key | Human | The Unseen |
 |---|---|---|
-| WASD / Mouse / Shift / C / Space | move / look / sprint / crouch / jump | same (crouch still 2 s = ambush) |
-| E | take/place flame, bind, revive, grab/drop | snuff ward or lantern, grab/drop; feed on a downed soldier (Purge) |
-| Space | jump | at a wall: cling / let go (otherwise jump) |
-| G | use your lobby tool (camera, scanner, med kit, battery) | — |
-| Click | stun flare (or throw held prop); Purge: fire | slash (or throw); while clinging: pounce |
-| Right-click (hold) | focus beam: burns the veil, drains battery | — |
+| WASD / Mouse / Shift / C | move / look / sprint / crouch | same; on a wall or ceiling C lets go |
+| Space | jump | leap where you look; you stick to walls and ceilings |
+| E | take/place flame, bind, revive, start the great machine, grab/drop | snuff ward or lantern, wreck the machine, grab/drop; Purge: feed on a body |
+| Click | stun flare (or throw held prop); Purge: fire | slash (or throw) |
+| Right-click | hold: focus beam, burns the veil, drains battery | Purge: stab |
+| G | your lobby tool (camera, scanner, med kit, battery); Purge: trip alarm | Purge: pipe bomb |
 | F | flashlight | blackout (lights die nearby) |
 | Q | motion scan (direction only); Purge: swap weapon | decoy footsteps |
-| R | stun flare; Purge: reload | reveal surge |
-| 2 | — | speak ahead in a stolen voice (or whisper) |
-| 3 | — | disturb nearest prop |
+| R | stun flare; Purge: reload | reveal surge; Purge: sense soldiers through walls |
+| 2 | motion scan | speak ahead in a stolen voice (or whisper) |
+| 3 | flashlight | disturb what you look at (car alarm, window, television), or the nearest prop |
 | V (hold) | walkie-talkie | — |
+| M / P | map size / full screen | same |
 | Enter / H / Esc | chat / hide controls / free cursor | same |
 
-Your flashlight flickers when the Unseen is close. Voice is required: the microphone opens on entering a room and stays open (see the notice on the first screen about Mimic). Browsers only allow microphones on `https://` or `localhost`, so a plain `http://` LAN address can no longer be used to play. `P` toggles full screen.
+Your flashlight flickers when the Unseen is close. Voice is required: the microphone opens on entering a room and stays open (see the notice on the first screen about Mimic). Browsers only allow microphones on `https://` or `localhost`, so a plain `http://` LAN address can no longer be used to play.
 
 ## Multiplayer
 
@@ -82,8 +92,13 @@ This is the Phase 1 prototype, not a public commercial service. It includes a pl
 
 The lobby host can select:
 
-- Research Facility — labs, tunnels and a sealed containment chamber (5 wards).
-- Hollow Lane — a dead-end cul-de-sac at night: a half-built house frame, playground, culvert and ravine (6 wards).
-- Ashgrove Manor — a decaying manor loop: conservatory, chapel, collapsed ballroom and a servants' passage (4 wards).
+- Starfall Galleria (default): a mall that closed on Christmas Eve 1986.
+- Grand Aspen Hotel: long carpets, a dead ballroom, a hedge maze.
+- Merriweather Pier: an abandoned fairground with a mirror maze.
+- Hollow Lane: a too-quiet suburban street of yards, fences and alleys.
+- Ashgrove Manor: a decaying manor of long halls and galleries.
+- Sterling House: a snowed-in office, hours after the Christmas party.
+- The Orpheum: a shuttered picture palace with a deep stage.
+- MS Halcyon: a night ferry adrift, all steel passages.
 
-All maps are original procedural layouts with no downloaded assets, played at 96x70 m (authored on a 60x44 grid and spread out at load). Stages, balconies and terraces are climbed by their steps; you cannot walk underneath them.
+Layouts, models and textures are made in code; some sounds are CC0 recordings (`src/soundscape/recordings/CREDITS.md`). Stages, balconies and terraces are climbed by their steps; you cannot walk underneath them.

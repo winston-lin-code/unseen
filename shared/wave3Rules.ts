@@ -3,11 +3,12 @@
 // round-end reveal reel. The server composes these; tests exercise them without sockets.
 import type { RoundWinner, Vec3 } from './protocol.js';
 import type { GrayboxMap, MapCollision } from './maps/types.js';
-import { groundAt, nearestWallFace, pointBlocked, pointInBounds, type WallFace } from './maps/mapRules.js';
-import { horizontalDistance, yawForward } from './features.js';
+import { groundAt, nearestWallFace } from './maps/mapRules.js';
+import { lidAt, solidAt, spaceOf, type MapSpace } from './maps/space.js';
+import { horizontalDistance } from './features.js';
 import {
-  CAMERA_CONE, CAMERA_RANGE, CLING_HEIGHT, CLING_REACH, HIT_HEIGHT, HIT_RADIUS, MAX_REWIND_MS, OMEN_COPY, OMEN_DURATION_MS, OMEN_FIRST_MS,
-  OMEN_GAP_MS, OMEN_KINDS, POUNCE_RANGE, PRIMARY_WEAPONS, REEL_SAMPLE_MS, SCANNER_BANDS, TOOL_KINDS, WEAPONS,
+  ALARM_REACH, ALARM_SPAN, BOMB_DAMAGE, BOMB_RADIUS, CAMERA_CONE, CAMERA_RANGE, HIT_HEIGHT, HIT_RADIUS, MAX_REWIND_MS, OMEN_COPY, OMEN_DURATION_MS, OMEN_FIRST_MS,
+  OMEN_GAP_MS, OMEN_KINDS, PRIMARY_WEAPONS, REEL_SAMPLE_MS, SCANNER_BANDS, TOOL_KINDS, WEAPONS,
   type OmenKind, type OmenState, type PrimaryWeapon, type ReelMoment, type ReelMomentKind, type ReelTrack, type RoundReel,
   type ScanBand, type ToolKind, type WeaponKind, type WeaponSpec, type WeaponState,
 } from './wave3.js';
@@ -81,25 +82,18 @@ export function scanBand(distance: number): ScanBand {
 }
 
 // ---- Wall-cling ----
-/**
- * The wall face the Unseen would cling to from (x, z): the nearest one within CLING_REACH that is
- * tall enough to hang on. Crates, cars and fences lower than CLING_HEIGHT do not count.
- */
-export function clingFace(map: ShotMap, x: number, z: number, reach = CLING_REACH): WallFace | undefined {
-  const spans = collisionSpans(map);
-  // Footprints without a visual box are full height, as for shots.
-  return nearestWallFace({ collisions: map.collisions.filter(c => (spans.get(c.id)?.[1] ?? Infinity) >= CLING_HEIGHT) }, x, z, reach);
-}
-
-// ---- Pounce ----
-/** Furthest open point along yaw (0.25 m steps), stopping before walls and the map edge. */
-export function pounceEnd(map: GrayboxMap, from: Flat, yaw: number, range = POUNCE_RANGE, step = 0.25): Flat {
-  const f = yawForward(yaw);
-  let best = { x: from.x, z: from.z };
-  for (let d = step; d <= range + 1e-9; d += step) {
-    const x = from.x + f.x * d, z = from.z + f.z * d;
-    if (!pointInBounds(map, x, z) || pointBlocked(map, x, z)) break;
-    best = { x, z };
+/** The human a blow lands on: the nearest in front within reach, with nothing solid between. */
+export function strikeTarget<T extends { position: Vec3 }>(map: ShotMap, from: Vec3, yaw: number, pitch: number, prey: readonly T[], reach: number): T | undefined {
+  const look = viewDirection(yaw, pitch), eye = { x: from.x, y: from.y + 1, z: from.z };
+  let best: T | undefined, nearest = reach;
+  for (const p of prey) {
+    // The blow goes for the closest part of the body, head to knee.
+    const y = Math.max(p.position.y + 0.5, Math.min(p.position.y + 1.6, eye.y));
+    const dx = p.position.x - eye.x, dy = y - eye.y, dz = p.position.z - eye.z, d = Math.hypot(dx, dy, dz);
+    if (d >= nearest) continue;
+    if (d > 0.9 && (dx * look.x + dy * look.y + dz * look.z) / d < 0.35) continue;
+    if (d > 0.3 && rayWallDistance(map, eye, { x: dx / d, y: dy / d, z: dz / d }, d) < d - 0.1) continue;
+    best = p; nearest = d;
   }
   return best;
 }
@@ -122,6 +116,39 @@ export function firstTouched<T>(a: Flat, b: Flat, targets: readonly T[], positio
   return best;
 }
 
+// ---- Pipe bombs and trip alarms ----
+export interface BombBody { position: Vec3; velocity: Vec3 }
+/** One tick of a thrown pipe bomb: it falls, bounces off whatever it meets and rolls to a stop. */
+export function stepBomb(space: MapSpace, bomb: BombBody, dt: number): void {
+  const { position: p, velocity: v } = bomb;
+  v.y -= 16 * dt;
+  const steps = Math.max(1, Math.ceil(Math.hypot(v.x, v.y, v.z) * dt / 0.1));
+  for (let i = 0; i < steps; i++) for (const axis of ['x', 'y', 'z'] as const) {
+    const to = { ...p, [axis]: p[axis] + v[axis] * dt / steps };
+    if (!solidAt(space, to.x, to.y, to.z, 0.08)) { p[axis] = to[axis]; continue; }
+    v[axis] *= -0.4;
+    if (axis === 'y') { v.x *= 0.7; v.z *= 0.7; if (Math.abs(v.y) < 1) v.y = 0; }
+  }
+}
+/** Damage at a distance from a blast: full within 2 m, nothing at the edge. */
+export const blastDamage = (distance: number): number => Math.round(BOMB_DAMAGE * Math.max(0, Math.min(1, (BOMB_RADIUS - distance) / (BOMB_RADIUS - 2))));
+
+/** Where an alarm goes when a soldier points at a wall: its beam runs straight across to the next one. */
+export function alarmBeam(map: GrayboxMap, eye: Vec3, yaw: number, pitch: number): { from: Vec3; to: Vec3 } | undefined {
+  const look = viewDirection(yaw, pitch), d = rayWallDistance(map, eye, look, ALARM_REACH);
+  if (d >= ALARM_REACH - 0.01) return undefined;
+  const hit = { x: eye.x + look.x * d, y: eye.y + look.y * d, z: eye.z + look.z * d };
+  const face = nearestWallFace(map, hit.x - look.x * 0.05, hit.z - look.z * 0.05, 0.3);
+  if (!face) return undefined;
+  const n = { x: face.normal.x, y: 0, z: face.normal.z };
+  const from = { x: hit.x + n.x * 0.06, y: Math.max(groundAt(map, hit.x + n.x * 0.3, hit.z + n.z * 0.3) + 0.3, hit.y), z: hit.z + n.z * 0.06 };
+  const span = rayWallDistance(map, from, n, ALARM_SPAN);
+  return { from, to: { x: from.x + n.x * span, y: from.y, z: from.z + n.z * span } };
+}
+export function crossesBeam(beam: { from: Vec3; to: Vec3 }, feet: Vec3, height: number): boolean {
+  return beam.from.y > feet.y && beam.from.y < feet.y + height && segmentPointDistance(beam.from, beam.to, feet).distance < 0.4;
+}
+
 // ---- Hitscan ----
 /** Entry parameter (0..1) of 2D segment a→b into an axis-aligned box, or undefined if it misses. */
 export function segmentBoxEntry(a: Flat, b: Flat, box: Pick<MapCollision, 'minX' | 'maxX' | 'minZ' | 'maxZ'>): number | undefined {
@@ -141,6 +168,7 @@ export function segmentBoxEntry(a: Flat, b: Flat, box: Pick<MapCollision, 'minX'
 }
 
 type ShotMap = Pick<GrayboxMap, 'collisions'> & Partial<Pick<GrayboxMap, 'geometry' | 'rises'>>;
+const isWholeMap = (map: ShotMap): map is GrayboxMap => 'floors' in map && 'bounds' in map;
 const spanCache = new WeakMap<object, Map<string, [number, number]>>();
 /** Vertical extent [bottom, top] of each collision footprint, from the visual boxes that use it. */
 export function collisionSpans(map: ShotMap): Map<string, [number, number]> {
@@ -184,6 +212,19 @@ export function rayWallDistance(map: ShotMap, origin: Vec3, dir: Vec3, range: nu
       continue;
     }
     best = Math.min(best, t * range);
+  }
+  // Door headers, roofs and ceilings have no footprint, but stop a shot all the same.
+  if (isWholeMap(map)) {
+    const space = spaceOf(map);
+    for (const s of space.overhead) {
+      const t = segmentBoxEntry(origin, end, s);
+      if (t === undefined || t * range >= best) continue;
+      const tIn = t * range, tOut = (1 - (segmentBoxEntry(end, origin, s) ?? 0)) * range, y0 = origin.y + dir.y * tIn, y1 = origin.y + dir.y * tOut;
+      if (Math.min(y0, y1) > s.hi || Math.max(y0, y1) < s.lo) continue;
+      best = Math.min(best, y0 < s.lo ? (s.lo - origin.y) / dir.y : y0 > s.hi ? (s.hi - origin.y) / dir.y : tIn);
+    }
+    const lid = dir.y > 1e-9 ? lidAt(space, origin.x, origin.z) : undefined;
+    if (lid !== undefined && origin.y < lid) best = Math.min(best, (lid - origin.y) / dir.y);
   }
   if (dir.y < -1e-9 && origin.y >= 0) best = Math.min(best, origin.y / -dir.y);
   // Raised floors are solid: stop where the ray first dips into one.

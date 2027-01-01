@@ -173,7 +173,7 @@ describe('UI markup',()=>{
     const html=renderHudMarkup({roomCode:'AB12CD',mode:'hunt',mapName:'Hollow Lane',role:'human',isHost:false,respawn:false,controlsCollapsed:false,pointerLocked:false});
     for(const id of ['chatInput','eventFeed','leaveRoom','interaction','pointerHint','roundTimer','healthFill','healthLabel','gameObjective','gameControls','gameInfo','controlsToggle','roleBanner','containment','wardList','channelBar','channelFill','motionToast','batteryMeter','batteryFill','flarePips','veilMeter','unveilAlert','phaseBanner','pingArrow','echoBar','gameObjectiveShort'])expect(html).toContain(`id="${id}"`);
     expect(html).toContain('data-ability="flare"');
-    expect(html).toContain(`≥${TIMER_WIN_LIT_WARDS} lit wards at time-out = humans win`);
+    expect(html).toContain(`When time runs out, ${TIMER_WIN_LIT_WARDS} or more lit wards win it for the humans.`);
     expect(renderHudMarkup({roomCode:'AB12CD',mode:'hunt',mapName:'x',role:'entity',isHost:false,respawn:false,controlsCollapsed:false,pointerLocked:false})).toContain('id="hungerMeter"');
     expect(html).not.toContain('id="endRound"');
     expect(renderHudMarkup({roomCode:'AB12CD',mode:'hunt',mapName:'x',role:'entity',isHost:true,respawn:false,controlsCollapsed:true,pointerLocked:true})).toContain('id="endRound"');
@@ -183,7 +183,7 @@ describe('UI markup',()=>{
     const human=getControlEntries('human').map(c=>c.keys.join('+'));
     for(const k of ['W+A+S+D','Shift','C','Space','E','R+Click','Q','F','Enter','H'])expect(human).toContain(k);
     const entity=getControlEntries('entity').map(c=>c.keys.join('+'));
-    for(const k of ['1+Click','2','3','F','Q','R','E'])expect(entity).toContain(k);
+    for(const k of ['Click','2','3','F','Q','R','E'])expect(entity).toContain(k);
     expect(human).toContain('Right-click');
     expect(getAbilityKeys('entity').map(a=>a.key)).toEqual(['1','2','3','F','Q','R','E']);
     expect(getAbilityKeys('human').map(a=>a.key)).toEqual(['RMB','R','F','Q','E']);

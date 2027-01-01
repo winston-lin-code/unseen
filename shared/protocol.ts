@@ -1,6 +1,8 @@
 import type { PhantomEvent } from './fear.js';
 import type { ClientVoiceMessage, ServerVoiceMessage, VoiceSnapshotFields } from './voiceProtocol.js';
-import type { ClingState, OmenState, PhotoEvent, PounceState, PrimaryWeapon, RoundReel, ScanBand, ToolKind, WeaponKind, WeaponState } from './wave3.js';
+import type { UnseenMotion } from './unseenMove.js';
+import type { ReactiveEntry } from './reactive.js';
+import type { ClingState, OmenState, PhotoEvent, PrimaryWeapon, RoundReel, ScanBand, ToolKind, WeaponKind, WeaponState } from './wave3.js';
 export type Role = 'human' | 'entity';
 /** purge: soldiers with guns vs a killable Unseen (see shared/wave3.ts). */
 export type Mode = 'hunt' | 'sandbox' | 'purge';
@@ -59,10 +61,20 @@ export interface PlayerState {
   weapon?: WeaponState;
   /** Purge entity: max health at round start (health is the usual field). */
   maxHealth?: number;
-  /** Entity attached to a wall. Position y is CLING_HEIGHT while set. */
+  /** Entity holding on to a wall or ceiling. */
   cling?: ClingState;
-  /** Entity mid-pounce. */
-  pounce?: PounceState;
+  /** Entity in flight from a leap. */
+  leaping?: boolean;
+  /** Entity: leaps, grip and stamina, for its own prediction (shared/unseenMove.ts). */
+  motion?: UnseenMotion;
+  /** Entity (Purge): winding up the one-blow stab that lands at this server time. */
+  stabAt?: number;
+  /** Entity (Purge): sees soldiers through walls until this server time. */
+  senseUntil?: number;
+  /** Entity (Purge): pipe bombs left. Soldiers: trip alarms left. */
+  gadgets?: number;
+  /** Downed for good with nothing left to feed on. */
+  ruined?: boolean;
   /** Human knocked down by a pounce until this time (no movement). */
   knockedUntil?: number;
   /** Entity speed changes the client must predict: hunger burst and bind stagger, until these server times. */
@@ -73,7 +85,7 @@ export interface PlayerState {
   /** Server time this position belongs to on the player's own timeline (commands arrive unevenly). */
   movedAt?: number;
 }
-export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping'|'cling'|'pounce'|'tool'|'reload'|'swap';
+export type AbilityName = 'attack'|'whisper'|'disturb'|'reveal'|'flare'|'flashlight'|'motion'|'blackout'|'decoy'|'ping'|'pounce'|'stab'|'bomb'|'sense'|'alarm'|'tool'|'reload'|'swap';
 export interface ChannelState { kind: 'ward'|'revive'|'bind'|'snuff'|'kindle'|'feed'|'machine'|'wreck'; targetId: string; startedAt: number; endsAt: number }
 /** `region` is the radius (m) of the ward's light region: lit regions recharge flashlights and weaken veil regen. */
 export interface WardState {
@@ -89,6 +101,9 @@ export interface DroppedLanternState { id: string; position: Vec3; gutterAt: num
 /** The map's one great machine (carousel, chandelier...). Running, its light exposes and burns the Unseen; `until` ends the phase. */
 export interface MachineState { id: string; label: string; phase: 'ready'|'running'|'resting'|'wrecked'; until: number }
 export interface BlackoutState { id: string; position: Vec3; radius: number; until: number }
+export interface BombState { id: string; position: Vec3; explodesAt: number }
+/** A beam from a wall to whatever is opposite. It shrieks while `trippedUntil` is ahead. */
+export interface AlarmState { id: string; from: Vec3; to: Vec3; trippedUntil: number }
 export type RoundWinner = 'humans'|'entity'|'none';
 export type MotionBearing = 'ahead'|'left'|'right'|'behind';
 export interface PropState {
@@ -133,6 +148,16 @@ export interface RoomSnapshot {
   longDarkEndsAt?: number;
   /** Dropped lanterns waiting to be picked up (or snuffed by the Unseen). */
   lanterns?: DroppedLanternState[];
+  /** Car alarms, doorbells, televisions... that are not at rest now (shared/reactive.ts). Absent when all are. */
+  reactive?: ReactiveEntry[];
+  /** Purge: pipe bombs in flight or lying armed. */
+  bombs?: BombState[];
+  /** Purge: soldiers' trip alarms. */
+  alarms?: AlarmState[];
+  /** Purge, between rounds: the next one starts by itself at this server time. */
+  nextRoundAt?: number;
+  /** Purge: who plays the Unseen in it. */
+  nextEntityId?: string;
   /** Active omen, if any. */
   omen?: OmenState;
   /** Server time the next omen starts (display only; absent outside rounds). */
@@ -179,7 +204,7 @@ export type ServerMessage =
   | { type: 'welcome'; id: string }
   | { type: 'snapshot'; snapshot: RoomSnapshot }
   | { type: 'chat'; id: string; name: string; text: string }
-  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'|'shatter'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
+  | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'|'shatter'|'stab'|'blast'|'alarm'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
       /** 'shot': shooter, muzzle and impact points, whether the Unseen was hit (and damage). */
       shot?: { by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number };
       /** 'scan' (scanner tool): private to the scanner's owner. */

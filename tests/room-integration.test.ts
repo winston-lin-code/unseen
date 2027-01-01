@@ -392,7 +392,11 @@ describe('real WebSocket room integration', () => {
         const entityPosition=latestPlayers?.find(player => player.id === hostWelcome.id)?.position;
         const observerPosition=latestPlayers?.find(player => player.id === observerWelcome.id)?.position;
         if(!entityPosition||!observerPosition)throw new Error('Expected entity and observer positions during active round');
-        if(Math.hypot(observerPosition.x-entityPosition.x,observerPosition.y-entityPosition.y,observerPosition.z-entityPosition.z)<=2.1)break;
+        if(Math.hypot(observerPosition.x-entityPosition.x,observerPosition.y-entityPosition.y,observerPosition.z-entityPosition.z)<=1.9){
+          // A blow only lands on what it faces.
+          await host.send({ type: 'input', forward: 0, strafe: 0, sprint: false, crouch: false, jump: false, yaw: Math.atan2(entityPosition.x-observerPosition.x,entityPosition.z-observerPosition.z) });
+          break;
+        }
         way??=pathBetween(getMap('ashgrove-manor'),entityPosition,observerPosition);
         while(way.length>1&&Math.hypot(way[0][0]-entityPosition.x,way[0][1]-entityPosition.z)<0.4)way.shift();
         const dx=way[0][0]-entityPosition.x,dz=way[0][1]-entityPosition.z;

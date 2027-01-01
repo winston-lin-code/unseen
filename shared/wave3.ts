@@ -30,29 +30,46 @@ export const MEDKIT_REACH = 2.2;
 export const BATTERY_LANTERN_BONUS_MS = 20_000;
 
 // ---- Wall-cling + pounce (the Unseen, Hunt and Purge) ----
-/** Space within this distance of a wall face attaches; Space again (or Ctrl/C) drops. Touching a wall is about 0.4 m. */
-export const CLING_REACH = 1.2;
-export const CLING_HEIGHT = 2.4;
-export const CLING_MAX_MS = 15_000;
-export const CLING_COOLDOWN_MS = 4_000;
+/** Movement itself (leaps, grip, stamina) is in shared/unseenMove.ts. */
 /** While clinging the veil regenerates this many times faster and footsteps are silent. */
 export const CLING_VEIL_REGEN_MULT = 2;
-/** Pounce: attack while clinging (or ability 'pounce') leaps along yaw. */
-export const POUNCE_RANGE = 8;
-export const POUNCE_SPEED = 14;
+/** A leap that lands on a human is a pounce. */
 export const POUNCE_HIT_RADIUS = 1.1;
 export const POUNCE_DAMAGE = 34;
+/** Purge: the pounce only bowls them over; the knife does the killing. */
+export const PURGE_POUNCE_DAMAGE = 0;
+export const PURGE_KNOCKDOWN_MS = 700;
 /** A pounced human is knocked down: cannot move for this long and drops a carried lantern. */
 export const POUNCE_KNOCKDOWN_MS = 1400;
 export const POUNCE_COOLDOWN_MS = 9_000;
 
 export interface ClingState {
-  /** Unit wall normal pointing away from the wall (x/z). */
-  normal: { x: number; z: number };
+  /** Unit vector out of the wall, or (0,-1,0) under a ceiling. */
+  normal: Vec3;
   since: number;
-  until: number;
 }
-export interface PounceState { from: Vec3; to: Vec3; startedAt: number; endsAt: number }
+
+// ---- Purge: the Unseen's knife, stab, bombs and senses; the soldiers' alarms ----
+/** Four clean slashes kill. */
+export const PURGE_SLASH_DAMAGE = 30;
+export const PURGE_SLASH_COOLDOWN_MS = 800;
+/** Wound up loudly, then one blow kills whoever is in front. Nothing is left to feed on. */
+export const STAB_WINDUP_MS = 1500;
+export const STAB_RANGE = 2.6;
+export const STAB_COOLDOWN_MS = 4000;
+export const PIPE_BOMBS = 3;
+export const BOMB_FUSE_MS = 2600;
+export const BOMB_RADIUS = 6.5;
+export const BOMB_DAMAGE = 95;
+/** Its own bombs hurt it too. */
+export const BOMB_SELF_FACTOR = 0.5;
+/** Aura sight: only while it keeps still. */
+export const SENSE_MS = 3500;
+export const SENSE_COOLDOWN_MS = 6000;
+export const TRIP_ALARMS = 1;
+export const ALARM_REACH = 3;
+export const ALARM_SPAN = 14;
+export const ALARM_RING_MS = 4000;
 
 // ---- Purge mode: soldiers vs a killable Unseen ----
 export type WeaponKind = 'rifle' | 'shotgun' | 'pistol';
@@ -73,21 +90,18 @@ export interface WeaponSpec {
 }
 export const WEAPONS: Record<WeaponKind, WeaponSpec> = {
   rifle: { damage: 14, pellets: 1, spread: 0.012, interval: 110, magazine: 30, reserve: 90, reloadMs: 2100, range: 60 },
-  shotgun: { damage: 9, pellets: 8, spread: 0.085, interval: 800, magazine: 6, reserve: 24, reloadMs: 2600, range: 22 },
-  pistol: { damage: 22, pellets: 1, spread: 0.02, interval: 260, magazine: 12, reserve: Infinity, reloadMs: 1500, range: 40 },
+  shotgun: { damage: 9, pellets: 8, spread: 0.085, interval: 800, magazine: 8, reserve: 32, reloadMs: 2600, range: 22 },
+  pistol: { damage: 22, pellets: 1, spread: 0.02, interval: 260, magazine: 18, reserve: 72, reloadMs: 1500, range: 40 },
 };
 /**
- * Unseen health in Purge = base + per soldier at round start. Mostly per soldier: every extra gun adds
- * damage and a reviver, so big squads need more than a flat base gives. Tuned with tools/balance/purge-sim.ts.
+ * Unseen health in Purge. It is fragile: one rifleman who keeps it in his sights needs most of a magazine,
+ * a squad needs a second. It lives by not being seen and by feeding.
  */
-export const PURGE_ENTITY_HEALTH_BASE = 100;
-export const PURGE_ENTITY_HEALTH_PER_SOLDIER = 320;
-/** One or two soldiers: they cannot cover each other, so the Unseen is softer. */
-export const PURGE_ENTITY_HEALTH_DUO = 500;
-export const purgeEntityHealth = (soldiers: number) =>
-  soldiers <= 2 ? PURGE_ENTITY_HEALTH_DUO : PURGE_ENTITY_HEALTH_BASE + PURGE_ENTITY_HEALTH_PER_SOLDIER * soldiers;
+export const PURGE_ENTITY_HEALTH_BASE = 160;
+export const PURGE_ENTITY_HEALTH_PER_SOLDIER = 50;
+export const purgeEntityHealth = (soldiers: number) => PURGE_ENTITY_HEALTH_BASE + PURGE_ENTITY_HEALTH_PER_SOLDIER * Math.max(1, soldiers);
 /** Feeding: hold E on a downed soldier; on completion the Unseen heals and the soldier is out for good. */
-export const FEED_MS = 3000;
+export const FEED_MS = 2500;
 /** Large enough that a meal pays for the shots taken while feeding, so an unguarded body is a real loss. */
 export const FEED_HEAL_FRACTION = 0.35;
 /** Every shot is heard: a 'gunfire' noise at the shooter, and the shooter is marked for the Unseen this long. */
@@ -98,7 +112,9 @@ export const MAX_REWIND_MS = 250;
 export const HIT_RADIUS = 0.45;
 export const HIT_HEIGHT = 1.9;
 /** Purge default round length (shorter and louder than Hunt). */
-export const PURGE_ROUND_MS = 480_000;
+export const PURGE_ROUND_MS = 240_000;
+/** Purge rounds follow one another: time to read the result and pick a weapon. */
+export const NEXT_ROUND_MS = 15_000;
 
 export interface WeaponState {
   primary: PrimaryWeapon;

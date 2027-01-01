@@ -13,7 +13,7 @@
  *         (blackout pressure drop) → master (user volume, perceptual curve)
  *         → DynamicsCompressor peak limiter → destination.
  *
- * Gain staging: individual voices peak at ≤0.26 (gunfire ≤0.48) and rarely sum above ~0.8;
+ * Gain staging (oscillator voices; clips are measured with `tools/audio/render.html`): individual voices peak at ≤0.26 (gunfire ≤0.48) and rarely sum above ~0.8;
  * the master at the default volume is ≈0.38 (≈ −8 dBFS for the loudest
  * stingers), so typical footsteps land around −30 dBFS and stingers around
  * −10 dBFS. The limiter (−8 dB threshold, 16:1) only catches stacked peaks.
@@ -29,8 +29,10 @@ import type { MapId, MotionBearing, Role, RoundWinner } from '../shared/protocol
 import type { OmenKind, ScanBand, ToolKind, WeaponKind } from '../shared/wave3';
 import type { PhantomKind } from '../shared/fear';
 import { SoundBank } from './soundscape/bank';
-import { surfaceAt, wallsBetween } from './soundscape/mapAcoustics';
+import { footingAt, gripAt, wallsBetween, type Footing } from './soundscape/mapAcoustics';
+import { nextPlaceSound, placeSounds, type Emitter } from './soundscape/placeSounds';
 import { ROOM_ACOUSTICS, type SampleName } from './soundscape/samples';
+import { CLAWS, PADS, SHOES, type Filter } from './soundscape/surfaces';
 
 export type AudioCue =
   | 'danger'
@@ -109,8 +111,9 @@ export type AudioCue =
   /** A dropped lantern gutters out: choke-out. */
   | 'gutter';
 
-/** Something the place itself does. The world may answer (lightning, a sag in the lights). */
-export type AmbientEventKind = 'thunder' | 'powerSag' | SampleName;
+/** Things in the world that answer the players (see `reactive`). */
+export type ReactiveKind = 'carAlarm' | 'busHorn' | 'garageDoor' | 'television' | 'mailbox' | 'pumpkin' | 'streetlight' | 'window' | 'doorbell';
+export type ReactivePhase = 'start' | 'stop' | 'sabotage';
 
 export type RoundTransition = 'start' | 'end' | 'restart';
 export type AudioRole = 'human' | 'entity';
@@ -126,12 +129,16 @@ export interface SpatialAudioMix {
   lowpass?: number;
   /** Walls between source and listener (more of what arrives is room). */
   walls?: number;
+  /** The same placement for where the listener is now: long sounds stay put in the world as the head turns. */
+  follow?: () => SpatialAudioMix | undefined;
 }
 export interface FootstepOptions {
   sprint?: boolean;
   crouch?: boolean;
   /** World position for remote footsteps; requires a listener (see `setListener`). */
   position?: AudioPosition;
+  /** Height of the local player's feet, for standing on top of things. */
+  feet?: number;
   /** Loudness multiplier, 0–1.5. */
   gain?: number;
   /** Seconds to schedule ahead (0–3); used by footstep trails. */
@@ -182,8 +189,15 @@ const CLIP_CAP = 0.75;
 const MAX_CUE_SECONDS = 4;
 /** Silence distance (m) and half-loudness scale, sized for the 96x70 m spread maps. */
 const MAX_SPATIAL_DISTANCE = 38;
+/** A sound hard to one side still reaches the other ear a little. */
+const MAX_PAN = 0.92;
 const SPATIAL_REFERENCE = 8.5;
 const MAX_VOICES = 72;
+/** The place itself may hold at most this many of them. */
+const MAX_PLACE_VOICES = 14;
+/** Furthest ahead a voice may be scheduled (s). */
+const MAX_DELAY = 6;
+const MAX_REACTIONS = 6;
 const NOISE_BUFFER_SECONDS = 2;
 
 /** Mix levels: edit here when listening-testing. */
@@ -201,9 +215,18 @@ export const AUDIO_TUNING = {
   /** Beat interval at intensity 0 and 1 (seconds). */
   heartbeatSlow: 1.15,
   heartbeatFast: 0.42,
-  /** Seconds between random ambient events. */
-  ambientEventMin: 7,
-  ambientEventMax: 18,
+  /** Seconds between the place's own noises; drawn so that most gaps are short and some are long. */
+  ambientEventMin: 5,
+  ambientEventMax: 24,
+  /** How often a gust in the leaves also moves something else, a moment later. */
+  gustAnswer: 0.45,
+  /** Now and then the place holds its breath. Timed by chance alone: it must never mean that the Unseen is near. */
+  lullEvery: [75, 170] as const,
+  lullLength: [9, 16] as const,
+  lullDuck: 0.62,
+  /** A lamp's hum: level under it, and where it is gone (m). */
+  humGain: 0.13,
+  humRange: 11,
   footstepGain: 1.4,
   /** Extra gain for other players' steps: the cue you hunt (or flee) by must sit above the bed. */
   remoteFootstepGain: 1.6,
@@ -300,7 +323,15 @@ interface LayerGraph extends ActiveGraph {
 interface ActiveGraph {
   nodes: AudioNode[];
   sources: AudioScheduledSourceNode[];
+  /** One-shots: peak level (the quietest gives way when the pool is full) and the gain that fades it out. */
+  weight?: number;
+  fade?: AudioParam;
+  place?: boolean;
+  track?: { follow: () => SpatialAudioMix | undefined; base: number; gain: AudioParam; pan: AudioParam; lowpass: AudioParam };
 }
+
+/** Something in the world that is sounding: a car alarm, a television left on. */
+interface Reaction { kind: ReactiveKind; id: string; position: AudioPosition; startedAt: number; next: number; beat: number; voices: ActiveGraph[] }
 
 interface AmbientGraph extends ActiveGraph {
   output: GainNode;
@@ -349,59 +380,47 @@ interface ClipVoice {
   /** Cut the clip short (s). */
   length?: number;
   lowpass?: number;
+  filters?: readonly Filter[];
+  /** Speed it glides to over `glide` seconds: something running down. */
+  rateTo?: number;
+  glide?: number;
+  /** Overdrive, 1 (none) and up. */
+  drive?: number;
+  /** Repeat the middle of the clip until released. */
+  loop?: boolean;
+  /** Reverb band to use instead of the one for the distance. */
+  room?: number;
 }
 
-/** Random events per map: clip, level, and how often it is drawn. Kept distinct from every gameplay cue. */
-const AMBIENT_EVENTS: Record<SoundPlace, ReadonlyArray<{ kind: AmbientEventKind; gain: number; weight: number }>> = {
-  'research-facility': [
-    { kind: 'groanMetal', gain: 0.34, weight: 4 }, { kind: 'slam', gain: 0.3, weight: 2 }, { kind: 'drip', gain: 0.4, weight: 3 },
-    { kind: 'tink', gain: 0.24, weight: 3 }, { kind: 'radio', gain: 0.08, weight: 1 }, { kind: 'arc', gain: 0.42, weight: 2 }, { kind: 'powerSag', gain: 0.34, weight: 2 },
-  ],
-  // A shut mall at Christmas: a chime with no announcement after it, tubes, shutters, the building cooling.
-  'starfall-galleria': [
-    { kind: 'paChime', gain: 0.16, weight: 3 }, { kind: 'arc', gain: 0.38, weight: 3 }, { kind: 'shutter', gain: 0.26, weight: 3 }, { kind: 'groanMetal', gain: 0.26, weight: 2 },
-    { kind: 'powerSag', gain: 0.32, weight: 2 }, { kind: 'drip', gain: 0.34, weight: 2 },
-  ],
-  // Snowed in: wind around the eaves, the lift arriving empty, a party two floors away.
-  'grand-aspen': [
-    { kind: 'gust', gain: 0.34, weight: 4 }, { kind: 'liftBell', gain: 0.14, weight: 2 }, { kind: 'farBand', gain: 0.16, weight: 2 }, { kind: 'creakFloor', gain: 0.24, weight: 3 },
-    { kind: 'knock', gain: 0.22, weight: 1 }, { kind: 'windMoan', gain: 0.18, weight: 2 },
-  ],
-  // The sea under the boards, a buoy, gulls that should be asleep, iron working loose.
-  'merriweather-pier': [
-    { kind: 'wave', gain: 0.4, weight: 5 }, { kind: 'buoy', gain: 0.16, weight: 3 }, { kind: 'gull', gain: 0.14, weight: 3 }, { kind: 'groanMetal', gain: 0.3, weight: 3 },
-    { kind: 'creakFloor', gain: 0.22, weight: 2 }, { kind: 'thunder', gain: 0.4, weight: 1 },
-  ],
-  'hollow-lane': [
-    { kind: 'owl', gain: 0.1, weight: 3 }, { kind: 'dog', gain: 0.28, weight: 2 }, { kind: 'windChime', gain: 0.1, weight: 3 },
-    { kind: 'branch', gain: 0.45, weight: 2 }, { kind: 'creakDoor', gain: 0.2, weight: 2 }, { kind: 'thunder', gain: 0.5, weight: 3 },
-  ],
-  'ashgrove-manor': [
-    { kind: 'creakFloor', gain: 0.24, weight: 4 }, { kind: 'creakDoor', gain: 0.24, weight: 3 }, { kind: 'knock', gain: 0.26, weight: 2 },
-    { kind: 'musicBox', gain: 0.12, weight: 1 }, { kind: 'scurry', gain: 0.34, weight: 2 }, { kind: 'windMoan', gain: 0.2, weight: 3 }, { kind: 'thunder', gain: 0.4, weight: 2 },
-  ],
-  // Nobody left to answer: a desk telephone, a tube giving up, the lift, snow leaning on the windows.
-  'sterling-house': [
-    { kind: 'deskPhone', gain: 0.15, weight: 3 }, { kind: 'gust', gain: 0.32, weight: 3 }, { kind: 'arc', gain: 0.36, weight: 2 }, { kind: 'liftBell', gain: 0.12, weight: 1 },
-    { kind: 'powerSag', gain: 0.3, weight: 2 }, { kind: 'knock', gain: 0.2, weight: 1 }, { kind: 'tink', gain: 0.2, weight: 2 },
-  ],
-  // Rain on a big roof, a house settling round its seats, a band that stopped playing long ago.
-  'orpheum-theatre': [
-    { kind: 'drip', gain: 0.36, weight: 4 }, { kind: 'creakFloor', gain: 0.24, weight: 3 }, { kind: 'farBand', gain: 0.14, weight: 2 }, { kind: 'creakDoor', gain: 0.2, weight: 2 },
-    { kind: 'thunder', gain: 0.4, weight: 2 }, { kind: 'powerSag', gain: 0.28, weight: 1 },
-  ],
-  // Adrift: the hull works against the swell, something loose below, a radio nobody answers.
-  'halcyon-ferry': [
-    { kind: 'groanMetal', gain: 0.34, weight: 5 }, { kind: 'wave', gain: 0.3, weight: 4 }, { kind: 'slam', gain: 0.24, weight: 1 }, { kind: 'drip', gain: 0.34, weight: 2 },
-    { kind: 'radio', gain: 0.08, weight: 1 }, { kind: 'powerSag', gain: 0.3, weight: 1 }, { kind: 'tink', gain: 0.22, weight: 2 }, { kind: 'buoy', gain: 0.1, weight: 1 },
-  ],
-};
 /** Score notes in semitones from A2: a few low bowed tones, never a tune. */
 const SCORE_NOTES: Record<SoundPlace, readonly number[]> = {
   'research-facility': [-12, -5, -4, 0, 1], 'hollow-lane': [-9, -5, -2, 0, 3], 'ashgrove-manor': [-12, -8, -4, 0, 3, 6],
   'starfall-galleria': [-10, -7, -3, 0, 4], 'grand-aspen': [-12, -9, -6, 0, 3], 'merriweather-pier': [-14, -7, -2, 0, 5], 'orpheum-theatre': [-11, -8, -4, 0, 1],
   'sterling-house': [-12, -7, -6, 0, 1],
   'halcyon-ferry': [-13, -6, -5, 0, 2],
+};
+
+interface ReactionPart extends Omit<ClipVoice, 'spatial'> { clip: SampleName; /** No pitch variation: a horn has its notes. */ steady?: boolean }
+interface ReactionPlan {
+  /** Longest it goes on if nobody stops it (s), and the time between beats, loosened by a fraction. */
+  span: number; every: number; loose?: number;
+  first?: readonly ReactionPart[]; beat: readonly ReactionPart[];
+  /** When it is stopped; `stopsAlone`: also when it was not making a sound by then. */
+  stop?: readonly ReactionPart[]; stopsAlone?: boolean;
+}
+const REACTIONS: Record<ReactiveKind, ReactionPlan> = {
+  carAlarm: { span: 12, every: 0.68, beat: [{ clip: 'carHorn', gain: 0.5, steady: true }] },
+  busHorn: { span: 1.6, every: 9, beat: [{ clip: 'busHorn', gain: 0.6, steady: true }] },
+  garageDoor: { span: 4.6, every: 1.5, loose: 0.1, first: [{ clip: 'clang', gain: 0.2, rate: 0.62, length: 0.5 }, { clip: 'groanMetal', gain: 0.22, rate: 0.95, length: 4.4, filters: [['lowpass', 1800]] }],
+    beat: [{ clip: 'shutter', gain: 0.3, rate: 0.85, filters: [['lowpass', 3200]] }], stop: [{ clip: 'slam', gain: 0.3, rate: 0.78, filters: [['lowpass', 2400]] }] },
+  // A voice you cannot quite follow. Left alone it goes off the air by itself.
+  television: { span: 45, every: 1.55, loose: 0.12, first: [{ clip: 'click', gain: 0.1, rate: 0.8 }], beat: [{ clip: 'radio', gain: 0.13, filters: [['lowpass', 2600], ['highpass', 260]] }], stop: [{ clip: 'click', gain: 0.1, rate: 0.7 }] },
+  mailbox: { span: 0.6, every: 9, beat: [{ clip: 'creakDoor', gain: 0.16, rate: 1.9, length: 0.26 }, { clip: 'clang', gain: 0.26, rate: 1.75, length: 0.24, delay: 0.24 }] },
+  pumpkin: { span: 1, every: 9, beat: [{ clip: 'ignite', gain: 0.16, rate: 1.35, length: 0.9 }], stop: [{ clip: 'snuff', gain: 0.1, rate: 1.5, length: 0.5 }], stopsAlone: true },
+  streetlight: { span: 2.4, every: 0.55, loose: 0.5, first: [{ clip: 'tink', gain: 0.14 }], beat: [{ clip: 'arc', gain: 0.24 }], stop: [{ clip: 'click', gain: 0.1, rate: 0.6 }], stopsAlone: true },
+  // The sash shaken in its frame, twice.
+  window: { span: 0.7, every: 0.32, loose: 0.1, beat: [{ clip: 'thudWood', gain: 0.3, rate: 1.35, filters: [['lowpass', 2200]] }, { clip: 'glass', gain: 0.12, rate: 0.75, length: 0.16 }] },
+  doorbell: { span: 2, every: 9, beat: [{ clip: 'noteChime', gain: 0.28, rate: 1.498, steady: true }, { clip: 'noteChime', gain: 0.28, rate: 1.189, delay: 0.62, steady: true }] },
 };
 
 function clampNumber(value: number, min: number, max: number): number {
@@ -430,14 +449,16 @@ export function calculateSpatialAudioMix(source: AudioPosition, listener: AudioL
   const rightZ = -Math.sin(listener.yaw);
   const forwardX = -Math.sin(listener.yaw);
   const forwardZ = -Math.cos(listener.yaw);
-  const pan = clampNumber((dx * rightX + dz * rightZ) / distance, -1, 1);
+  // Close to the head a sound wraps round to both ears; overhead it belongs to neither.
+  const pan = clampNumber((dx * rightX + dz * rightZ) / distance, -1, 1) * MAX_PAN * Math.min(1, distance / 1.2);
   const behind = clampNumber(-(dx * forwardX + dz * forwardZ) / distance, 0, 1);
-  const near = Math.max(0, distance - 2);
+  const near = Math.max(0, distance - 1);
   // Inverse-power rolloff tapered to exactly zero at the cut-off distance.
   const rolloff = 1 / (1 + Math.pow(near / SPATIAL_REFERENCE, 1.4));
-  const taper = 1 - near / (MAX_SPATIAL_DISTANCE - 2);
+  const taper = 1 - near / (MAX_SPATIAL_DISTANCE - 1);
   const attenuation = clampNumber(rolloff * taper, 0, 1);
-  const lowpass = clampNumber(16000 - 9000 * behind - 9000 * (distance / MAX_SPATIAL_DISTANCE), 900, 18000);
+  // Air takes the top off first: each 24 m leaves about a third of it.
+  const lowpass = clampNumber(17000 * Math.exp(-distance / 24) * (1 - 0.45 * behind), 900, 18000);
   return { pan, attenuation, distance, lowpass };
 }
 
@@ -504,9 +525,21 @@ export class GameAudio {
   private roomSends: GainNode[] = [];
   private nextBreathAt = 0;
   private nextScoreAt = 0;
-  private lastAmbientEvent?: AmbientEventKind;
-  /** Called as an ambient event starts, so the world can show what is heard. */
-  onAmbientEvent?: (kind: AmbientEventKind) => void;
+  /** The place's last few noises, so that it does not repeat itself. */
+  private recentPlace: string[] = [];
+  /** Called as the place makes a noise (see soundscape/placeSounds.ts), so the world can show what is heard. */
+  onAmbientEvent?: (kind: string) => void;
+  /** 1 while the place holds its breath. */
+  private lull = 0;
+  private nextLullAt = 0;
+  private readonly hums = new Map<number, ActiveGraph>();
+  private readonly deadLamps = new Set<number>();
+  private nextFollowAt = 0;
+  private readonly reactions = new Map<string, Reaction>();
+  private readonly woundDown = new Map<string, { at: number; position: AudioPosition }>();
+  private readonly curves = new Map<number, Float32Array<ArrayBuffer>>();
+  private lastLandAt = -Infinity;
+  private hand = 1;
 
   /** Current normalized user volume, before the fixed master gain cap. */
   get volumeLevel(): number { return this.volume; }
@@ -656,6 +689,7 @@ export class GameAudio {
     const mapId: SoundPlace = map;
     if (mapId === this.ambienceMap) return;
     this.ambienceMap = mapId;
+    this.clearPlace();
     this.applyRoom();
     if (this.ambient && !this.ambient.stopping) {
       this.fadeAmbient(this.ambient, 1.6);
@@ -673,10 +707,8 @@ export class GameAudio {
 
     // A room leave should silence in-flight effects too, but retain the context
     // so the same GameAudio instance can unlock and play again after rejoining.
-    for (const active of [...this.activeGraphs]) {
-      this.stopGraph(active);
-      this.activeGraphs.delete(active);
-    }
+    this.clearPlace();
+    for (const active of [...this.activeGraphs]) this.release(active, 0.03);
     this.setChannel(undefined);
     this.setHunger(0, false);
     this.setExposed(false);
@@ -769,11 +801,23 @@ export class GameAudio {
       }
     } else this.nextBreathAt = 0;
 
+    if (now >= this.nextFollowAt) { this.nextFollowAt = now + 0.08; this.follow(now); }
+    this.updateReactions(now);
+
     if (this.ambient && !this.ambient.stopping) {
+      if (this.nextLullAt === 0) this.nextLullAt = now + this.randomBetween(...AUDIO_TUNING.lullEvery);
+      else if (now >= this.nextLullAt) {
+        this.lull = this.lull ? 0 : 1;
+        this.nextLullAt = now + (this.lull ? this.randomBetween(...AUDIO_TUNING.lullLength) : this.randomBetween(...AUDIO_TUNING.lullEvery));
+        this.applyAmbienceLevel(this.lull ? 1.6 : 2.4);
+        // Silence, then one small sound somewhere, then the night again.
+        this.nextAmbientEventAt = this.lull ? Infinity : now + this.randomBetween(0.6, 2.5);
+        this.nextScoreAt = Math.max(this.nextScoreAt, this.lull ? this.nextLullAt + 4 : now);
+      }
       if (this.nextAmbientEventAt === 0) this.nextAmbientEventAt = now + this.randomBetween(4, 9);
       else if (now >= this.nextAmbientEventAt) {
-        this.ambientEvent(this.ambient.mapId);
-        this.nextAmbientEventAt = now + this.randomBetween(AUDIO_TUNING.ambientEventMin, AUDIO_TUNING.ambientEventMax);
+        this.placeNoise();
+        this.nextAmbientEventAt = now + AUDIO_TUNING.ambientEventMin + (AUDIO_TUNING.ambientEventMax - AUDIO_TUNING.ambientEventMin) * Math.pow(Math.random(), 1.8);
       }
       if (this.nextScoreAt === 0) this.nextScoreAt = now + this.randomBetween(5, 10);
       else if (now >= this.nextScoreAt) {
@@ -1067,7 +1111,7 @@ export class GameAudio {
 
   /** A crash is heard further off than a footstep. */
   private carrying(spatial: SpatialAudioMix | undefined): SpatialAudioMix | undefined {
-    return spatial && { ...spatial, attenuation: Math.pow(spatial.attenuation, 0.65) };
+    return spatial && { ...spatial, attenuation: Math.pow(spatial.attenuation, 0.65), follow: () => this.carrying(spatial.follow?.()) };
   }
 
   /** Convenience cue for a round start, end, or in-place restart. */
@@ -1093,14 +1137,31 @@ export class GameAudio {
     const level = clampNumber((options.gain ?? 1) * AUDIO_TUNING.footstepGain, 0, 1.5)
       * (options.crouch ? 0.45 : options.sprint ? 1.05 : 0.75) * (options.position ? AUDIO_TUNING.remoteFootstepGain : 1) * (1 - this.hushLevel);
     if (level < 0.01) return;
+    // A landing is the step that ends a jump: never a step on top of it.
+    if (!options.position && this.context!.currentTime - this.lastLandAt < 0.16) return;
     const d = clampNumber(Number.isFinite(options.delay) ? options.delay! : 0, 0, 2.9);
     const at = options.position ?? pose?.position;
-    // The Unseen sounds the same everywhere; shoes take on the floor under them.
-    const clip: SampleName = role === 'entity' ? 'stepEntity' : at ? surfaceAt(this.ambienceMap, at.x, at.z) : 'stepConcrete';
-    this.playClip(clip, {
-      gain: (role === 'entity' ? 0.27 : options.position ? 0.62 : 0.4) * level, delay: d, spatial,
-      rate: (options.crouch ? 0.9 : options.sprint ? 1.06 : 1) * this.vary(0.06),
+    const on: Footing = at ? footingAt(this.ambienceMap, at.x, at.z, options.position ? options.position.y : options.feet) : 'concrete';
+    const v = role === 'entity' ? { ...PADS[on], clip: 'stepEntity' as const } : SHOES[on];
+    // No two feet fall alike, but every step is exactly one sound, and the room may not throw it back as a second.
+    this.playClip(v.clip, {
+      gain: (role === 'entity' ? 0.27 : options.position ? 0.62 : 0.4) * level * v.gain * this.randomBetween(0.88, 1.06), delay: d, spatial, room: 0,
+      rate: v.rate * (options.crouch ? 0.9 : options.sprint ? 1.06 : 1) * this.vary(0.05), filters: v.filters,
       lowpass: options.crouch ? 1500 : options.sprint ? undefined : 7000,
+    });
+  }
+
+  /** Coming down from a jump or a ledge: the same foot on the same floor, only heavier. `speed` in m/s. */
+  land(role: AudioRole, speed: number, position?: AudioPosition, feet?: number): void {
+    if (!this.canPlay() || !Number.isFinite(speed) || speed < 2) return;
+    const spatial = this.spatialFor(position), at = position ?? this.listener?.position;
+    if (spatial?.attenuation === 0) return;
+    const on: Footing = at ? footingAt(this.ambienceMap, at.x, at.z, position ? position.y : feet) : 'concrete';
+    const v = role === 'entity' ? { ...PADS[on], clip: 'stepEntity' as const } : SHOES[on], hard = clampNumber((speed - 2) / 8, 0, 1);
+    if (!position) this.lastLandAt = this.context!.currentTime;
+    this.playClip(v.clip, {
+      gain: (role === 'entity' ? 0.34 : 0.5) * v.gain * (0.75 + 0.55 * hard) * (1 - this.hushLevel), spatial, room: 0,
+      rate: v.rate * (0.9 - 0.14 * hard) * this.vary(0.04), filters: [...v.filters, ['lowshelf', 180, undefined, 3 + 3 * hard]],
     });
   }
 
@@ -1155,6 +1216,7 @@ export class GameAudio {
     const mix = calculateSpatialAudioMix(source, pose);
     mix.attenuation = clampNumber(Math.max(mix.attenuation, floor) * gain, 0, 1.5);
     this.occlude(mix, position, pose, false);
+    mix.follow = () => this.listener && this.mapWideMix(position, this.listener, floor, gain);
     return mix;
   }
 
@@ -1163,7 +1225,7 @@ export class GameAudio {
     const bus = this.ambienceBus;
     if (!context || !bus || context.state === 'closed') return;
     const level = AUDIO_TUNING.ambienceLevel * (1 + AUDIO_TUNING.darkAmbienceBoost * (1 - this.lightBalance) - AUDIO_TUNING.darkAmbienceBoost * 0.5)
-      * (1 - AUDIO_TUNING.voiceDuck * this.voiceActivity) * (1 - AUDIO_TUNING.hushDuck * this.hushLevel);
+      * (1 - AUDIO_TUNING.voiceDuck * this.voiceActivity) * (1 - AUDIO_TUNING.hushDuck * this.hushLevel) * (1 - AUDIO_TUNING.lullDuck * this.lull);
     try { bus.gain.setTargetAtTime(Math.max(0, level), context.currentTime, Math.max(0.01, seconds)); } catch { /* closing */ }
   }
 
@@ -1489,6 +1551,7 @@ export class GameAudio {
     mix.attenuation = Math.max(AUDIO_TUNING.shotDistantFloor, carry);
     // Walls dull a gunshot but never hide it: it must always give the shooter away.
     mix.lowpass = clampNumber(Math.min(Math.max(mix.lowpass ?? 18000, 1600), 17000 * Math.exp(-distance / 16)), 700, 18000);
+    mix.follow = () => this.listener && this.shotMix(position, this.listener, Math.hypot(position.x - this.listener.position.x, position.y - this.listener.position.y, position.z - this.listener.position.z));
     return mix;
   }
 
@@ -1548,21 +1611,61 @@ export class GameAudio {
     this.playClip('cloth', { gain: 0.2, rate: 0.6, spatial });
   }
 
-  /** Pounce landing (and the knockdown it causes): a heavy body thud. */
+  /** Pounce landing (and the knockdown it causes): a heavy body thud on whatever it came down on. */
   pounceLand(position?: AudioPosition): void {
     if (!this.canPlay()) return;
-    const spatial = this.spatialFor(position);
+    const spatial = this.spatialFor(position), at = position ?? this.listener?.position;
     if (spatial?.attenuation === 0) return;
-    this.playClip('pounceLand', { gain: 0.5, spatial });
-    this.playClip('growl', { gain: 0.16, delay: 0.15, length: 1, spatial });
+    if (!position) this.lastLandAt = this.context!.currentTime;
+    const on = at ? PADS[footingAt(this.ambienceMap, at.x, at.z, position?.y)] : PADS.concrete;
+    this.playClip('pounceLand', { gain: 0.5, rate: on.rate * this.vary(0.05), filters: on.filters, spatial });
+    // Others hear what it is; to itself it is only its own weight.
+    if (position) this.playClip('growl', { gain: 0.16, delay: 0.15, length: 1, spatial });
   }
 
-  /** The Unseen grips a wall: claws on plaster and a little falling grit. */
-  clingScrape(position?: AudioPosition): void {
+  /**
+   * Claws taking hold: one hand, one sound. `level` near 1 is the body arriving (heavier), less is
+   * crawling. What it is made of comes from the map; overhead there is no floor behind it, so it is thin.
+   */
+  clingScrape(position?: AudioPosition, level = 1): void {
+    if (!this.canPlay()) return;
+    const spatial = this.spatialFor(position), at = position ?? this.listener?.position;
+    if (spatial?.attenuation === 0) return;
+    const { footing, ceiling } = at ? gripAt(this.ambienceMap, at) : { footing: 'stone' as const, ceiling: false };
+    const v = CLAWS[footing], arrive = level > 0.8;
+    this.hand = -this.hand;
+    this.playClip('clawPlant', {
+      gain: 0.17 * level * v.gain * this.randomBetween(0.85, 1.1), spatial, room: 0,
+      rate: v.rate * (arrive ? 0.84 : 1 + 0.035 * this.hand) * (ceiling ? 1.1 : 1) * this.vary(0.06),
+      filters: [...v.filters, ceiling ? ['highpass', 380] : ['lowshelf', 260, undefined, arrive ? 8 : 2]],
+    });
+  }
+
+  /** A pipe bomb goes off: a crack with a body under it, then what falls. Far away only the report arrives, map-wide. */
+  blast(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const pose = this.listener, d = position && pose ? Math.hypot(position.x - pose.position.x, position.y - pose.position.y, position.z - pose.position.z) : 0;
+    const spatial = position && pose ? this.shotMix(position, pose, d) : undefined;
+    if (d > AUDIO_TUNING.shotDistantFrom) { this.playClip('shotFar', { gain: 0.75, rate: 0.62, spatial }); return; }
+    this.playClip('shotgun', { gain: 0.75, rate: 0.62, drive: 3, spatial });
+    this.playClip('boom', { gain: 0.5, rate: 1.1, spatial });
+    this.playClip('clatter', { gain: 0.1, rate: 0.75, delay: 0.45, spatial });
+  }
+
+  /** A trip alarm shrieks: quick high bells from where the beam was crossed. */
+  tripAlarm(position?: AudioPosition): void {
+    if (!this.canPlay()) return;
+    const spatial = this.carrying(this.spatialFor(position));
+    for (let i = 0; i < 10; i++) this.playClip('spiritBell', { gain: 0.72, rate: i % 2 ? 2.2 : 2.75, delay: i * 0.38, length: 0.36, spatial });
+  }
+
+  /** The stab winding up: a snarl that climbs, heard by everyone near, with enough grit for small speakers. */
+  stabWindup(position?: AudioPosition): void {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playClip('claws', { gain: 0.22, spatial });
+    this.playClip('growl', { gain: position ? 0.74 : 0.55, rate: 1.05, rateTo: 1.7, glide: 1.2, length: 1.5, drive: 4, filters: [['highpass', 170, 0.7], ['peaking', 950, 0.7, 15]], spatial });
+    this.playClip('claws', { gain: 0.26, rate: 0.8, delay: 0.95, spatial });
   }
 
   /** Instant camera: shutter clack, the flash pop and the capacitor's recharge whine. */
@@ -2023,6 +2126,7 @@ export class GameAudio {
   private place(position: AudioPosition, pose: AudioListenerPose): SpatialAudioMix {
     const mix = calculateSpatialAudioMix(position, pose);
     if (mix.attenuation > 0) this.occlude(mix, position, pose, true);
+    mix.follow = () => this.listener && this.place(position, this.listener);
     return mix;
   }
 
@@ -2046,6 +2150,7 @@ export class GameAudio {
     const spatial = this.place(position, this.listener);
     if (!spatial || spatial.attenuation === 0) return;
     spatial.lowpass = Math.min(spatial.lowpass ?? 900, 900);
+    spatial.follow = undefined;
     const gain = AUDIO_TUNING.remoteHeartGain * (0.4 + 0.6 * clampNumber(level, 0, 1));
     this.playClip('heart', { gain, rate: 1.05, spatial });
     this.playClip('heart', { gain: gain * 0.7, rate: 1.2, delay: 0.17, spatial });
@@ -2074,11 +2179,186 @@ export class GameAudio {
     else this.playClip('whisper', { gain: 0.12, rate: 0.7, length: 0.8, spatial });
   }
 
-  private ambientEvent(mapId: AmbienceMap): void {
-    const choices = AMBIENT_EVENTS[mapId].filter((event) => event.kind !== this.lastAmbientEvent);
-    let draw = Math.random() * choices.reduce((sum, event) => sum + event.weight, 0);
-    const event = choices.find((candidate) => (draw -= candidate.weight) < 0) ?? choices[0];
-    this.playAmbientEvent(event.kind, event.gain);
+  /** The place makes one of its own small noises, from where that thing stands. */
+  private placeNoise(windOnly = false, delay = 0): void {
+    const pose = this.listener;
+    const pick = nextPlaceSound(placeSounds(this.ambienceMap), this.recentPlace, pose?.position ?? { x: 0, y: 1.6, z: 0 }, (p) => (pose ? this.place(p, pose).attenuation : 0.5), Math.random, windOnly);
+    if (!pick) return;
+    this.playEmitter(pick.emitter, pick.spot, delay);
+    if (pick.emitter.id === 'leaves' && Math.random() < AUDIO_TUNING.gustAnswer) this.placeNoise(true, this.randomBetween(1.3, 2.8));
+  }
+
+  /** Debug hook: play one of this map's noises by id. */
+  playPlaceSound(id: string): void {
+    const emitter = placeSounds(this.ambienceMap).emitters.find((e) => e.id === id);
+    if (emitter && this.canPlay()) this.playEmitter(emitter, emitter.spots[0]);
+  }
+
+  private playEmitter(emitter: Emitter, spot: AudioPosition, delay = 0): void {
+    this.recentPlace = [emitter.id, ...this.recentPlace].slice(0, 2);
+    this.onAmbientEvent?.(emitter.kind);
+    const pose = this.listener;
+    let wait = delay, loud = this.randomBetween(0.75, 1.1), dull = 2600;
+    if (emitter.kind === 'thunder') {
+      // The flash comes first; the further off, the longer the wait and the duller the roll.
+      const away = Math.random();
+      wait += 0.7 + 2.2 * away; loud *= 1 - 0.5 * away; dull = 2200 - 1400 * away;
+    }
+    const far = (): SpatialAudioMix | undefined => {
+      if (!this.listener) return undefined;
+      const mix = this.mapWideMix(spot, this.listener, 0, 1);
+      return mix && { ...mix, pan: mix.pan * 0.7, attenuation: 0.85, distance: 30, lowpass: dull, follow: far };
+    };
+    const spatial = !pose ? undefined : emitter.far ? far() : this.place(spot, pose);
+    for (const part of emitter.parts) {
+      this.playClip(part.clip, { gain: part.gain * loud, rate: (part.rate ?? 1) * this.vary(0.05), delay: wait + (part.delay ?? 0) * this.vary(0.12), length: part.length, filters: part.filters, spatial, bus: 'ambient' });
+    }
+  }
+
+  /** Lamps hum quietly when you stand under them, and stop if somebody broke them. */
+  private updateHums(pose: AudioListenerPose | undefined): void {
+    const lamps = this.ambient && !this.ambient.stopping ? placeSounds(this.ambienceMap).hums : [];
+    const mixAt = (lamp: AudioPosition): SpatialAudioMix | undefined => {
+      if (!this.listener) return undefined;
+      const mix = this.place(lamp, this.listener);
+      return { ...mix, attenuation: mix.attenuation * Math.pow(clampNumber(1 - mix.distance / AUDIO_TUNING.humRange, 0, 1), 1.5), follow: () => mixAt(lamp) };
+    };
+    lamps.forEach((lamp, i) => {
+      const d = pose ? Math.hypot(lamp.x - pose.position.x, lamp.y - pose.position.y, lamp.z - pose.position.z) : Infinity;
+      const live = this.hums.get(i);
+      if (live && (d > AUDIO_TUNING.humRange || this.deadLamps.has(i) || !this.activeGraphs.has(live))) { this.release(live, 0.4); this.hums.delete(i); }
+      else if (!live && d < AUDIO_TUNING.humRange * 0.95 && this.hums.size < 2 && !this.deadLamps.has(i)) {
+        const graph = this.playClip('lampHum', { gain: AUDIO_TUNING.humGain, rate: 1 + 0.013 * (i % 3 - 1), loop: true, spatial: mixAt(lamp), bus: 'ambient', room: 0 });
+        if (graph) this.hums.set(i, graph);
+      }
+    });
+  }
+
+  /** Re-place everything still sounding for where the listener's head is now. */
+  private follow(now: number): void {
+    this.updateHums(this.listener);
+    for (const graph of this.activeGraphs) {
+      const track = graph.track, mix = track?.follow();
+      if (!track || !mix) continue;
+      try {
+        track.gain.setTargetAtTime(clampNumber(mix.attenuation / track.base, 0, 6), now, 0.07);
+        track.pan.setTargetAtTime(clampNumber(mix.pan, -1, 1), now, 0.06);
+        track.lowpass.setTargetAtTime(clampNumber(mix.lowpass ?? 18000, 200, 18000), now, 0.07);
+      } catch { /* closing */ }
+    }
+  }
+
+  private clearPlace(): void {
+    for (const hum of this.hums.values()) this.release(hum, 0.3);
+    this.hums.clear(); this.deadLamps.clear();
+    for (const reaction of this.reactions.values()) for (const voice of reaction.voices) this.release(voice, 0.2);
+    this.reactions.clear(); this.woundDown.clear();
+    this.lull = 0; this.nextLullAt = 0; this.recentPlace = [];
+  }
+
+  // ---------------------------------------------------------------------------
+  // Things in the world that answer
+
+  /**
+   * A car alarm, a doorbell, a television: driven by server state, so everyone hears the same thing in
+   * the same place. `start` may be followed by `stop` or by nothing at all: each kind gives up by itself.
+   * `sabotage` is the thing (or a great machine: any other kind) being broken: sparks, and its own voice
+   * distorting as it winds down. Calling it twice for one `id` is harmless.
+   */
+  reactive(kind: string, phase: ReactivePhase, position: AudioPosition, id: string): void {
+    if (!this.canPlay() || ![position?.x, position?.y, position?.z].every(Number.isFinite)) return;
+    const now = this.context!.currentTime, live = this.reactions.get(id), known = kind in REACTIONS ? kind as ReactiveKind : undefined;
+    if (phase === 'sabotage') {
+      // One breakdown is one sound, even when two events tell of it under different names.
+      for (const [key, w] of this.woundDown) if (now - w.at >= 2) this.woundDown.delete(key);
+      if (this.woundDown.has(id) || [...this.woundDown.values()].some((w) => Math.hypot(w.position.x - position.x, w.position.z - position.z) < 1)) return;
+      this.woundDown.set(id, { at: now, position: { ...position } });
+      if (live) this.endReaction(live);
+      this.windDown(known, position);
+      placeSounds(this.ambienceMap).hums.forEach((lamp, i) => { if (Math.hypot(lamp.x - position.x, lamp.z - position.z) < 2.5) this.deadLamps.add(i); });
+      return;
+    }
+    if (!known) return;
+    if (phase === 'stop') {
+      if (live) this.endReaction(live);
+      if (live || REACTIONS[known].stopsAlone) this.reactionClips(REACTIONS[known].stop ?? [], position);
+      return;
+    }
+    if (live?.kind === known && now - live.startedAt < 0.4) return;
+    if (live) this.endReaction(live);
+    if (this.reactions.size >= MAX_REACTIONS) this.endReaction(this.reactions.values().next().value!);
+    this.reactions.set(id, { kind: known, id, position: { ...position }, startedAt: now, next: now, beat: 0, voices: [] });
+    this.updateReactions(now);
+  }
+
+  /** Number of world sounds running (diagnostics/tests). */
+  get activeReactionCount(): number { return this.reactions.size; }
+
+  private updateReactions(now: number): void {
+    for (const r of this.reactions.values()) {
+      const plan = REACTIONS[r.kind], age = now - r.startedAt;
+      if (age >= plan.span) {
+        this.reactions.delete(r.id);
+        // It ran its course. Only a door has something to say about that.
+        if (r.kind === 'garageDoor') this.reactionClips(plan.stop ?? [], r.position);
+        continue;
+      }
+      if (now < r.next) continue;
+      // Running out of battery, or nobody listening any more: it sinks away instead of being cut off.
+      const fade = plan.span > 8 ? 1 - Math.pow(age / plan.span, 4) : 1;
+      r.voices = r.voices.filter((v) => this.activeGraphs.has(v));
+      r.voices.push(...this.reactionClips(r.beat === 0 && plan.first ? [...plan.first, ...plan.beat] : plan.beat, r.position, fade));
+      r.beat++;
+      // Never in a hurry to catch up after a hidden tab.
+      r.next = Math.max(now - 0.05, r.next) + plan.every * (plan.loose ? this.vary(plan.loose) : 1);
+    }
+  }
+
+  private endReaction(r: Reaction): void {
+    for (const voice of r.voices) this.release(voice, 0.06);
+    this.reactions.delete(r.id);
+  }
+
+  private reactionClips(parts: readonly ReactionPart[], position: AudioPosition, level = 1): ActiveGraph[] {
+    const spatial = this.carrying(this.spatialFor(position));
+    return parts.map(({ clip, gain, rate = 1, steady, ...voice }) => this.playClip(clip, { ...voice, gain: gain * level, rate: rate * (steady ? 1 : this.vary(0.06)), spatial })).filter((g) => g !== undefined);
+  }
+
+  /** Sparks first, then whatever it used to say, slower, lower and torn, until it stops. */
+  private windDown(kind: ReactiveKind | undefined, position: AudioPosition): void {
+    const spatial = this.carrying(this.spatialFor(position));
+    if (spatial?.attenuation === 0) return;
+    const play = (clip: SampleName, voice: Omit<ClipVoice, 'spatial'>) => this.playClip(clip, { ...voice, spatial });
+    if (kind === 'pumpkin') { play('flesh', { gain: 0.3, rate: 0.62 }); play('snuff', { gain: 0.1, rate: 1.4, length: 0.6, delay: 0.05 }); return; }
+    if (kind === 'window') { play('shatter', { gain: 0.45 }); return; }
+    if (kind === 'mailbox') { play('clang', { gain: 0.5, rate: 0.8 }); return; }
+    for (const [delay, gain] of [[0, 0.3], [0.24, 0.16], [0.85, 0.2]] as const) play('arc', { gain, delay: delay * this.vary(0.15), rate: this.vary(0.15) });
+    if (kind === 'carAlarm' || kind === 'busHorn' || kind === 'doorbell') {
+      const clip: SampleName = kind === 'doorbell' ? 'noteChime' : 'carHorn', low = kind === 'busHorn' ? 0.6 : 1;
+      for (let i = 0, at = 0.12; i < 5; i++) {
+        const k = i / 4, rate = low * (1 - 0.42 * k);
+        play(clip, { gain: 0.36 * (1 - 0.6 * k), rate, rateTo: rate * (0.93 - 0.3 * k), glide: 0.5, drive: 1.5 + 4 * k, length: 0.5, delay: at, lowpass: 5200 - 3400 * k });
+        at += 0.5 + 0.28 * i;
+      }
+    } else if (kind === 'television') play('radio', { gain: 0.2, rate: 1, rateTo: 0.4, glide: 1.9, drive: 4, delay: 0.1, lowpass: 2600 });
+    else if (kind === 'streetlight') {
+      play('lampHum', { gain: 0.14, rate: 1.7, rateTo: 0.42, glide: 1.2, drive: 4, lowpass: 2400 });
+      play('glass', { gain: 0.1, rate: 1.1, delay: 0.3 });
+    } else if (kind === 'garageDoor') {
+      play('shutter', { gain: 0.24, rate: 0.9, rateTo: 0.5, glide: 1.6, lowpass: 3000 });
+      play('slam', { gain: 0.22, rate: 0.75, delay: 1.9, lowpass: 2200 });
+    } else {
+      // The great machine: its own tune, dragging, each note further under the one it means to play.
+      const tune = TUNES[this.ambienceMap], count = tune.voice === 'chug' ? 12 : 8;
+      for (let i = 0, at = 0.1; i < count; i++) {
+        const k = i / (count - 1), [note, beats] = tune.notes[i % tune.notes.length];
+        const rate = clampNumber(Math.pow(2, (note - 9 * k * k) / 12), 0.45, 3);
+        play(tune.voice, { gain: tune.gain * 1.1 * (1 - 0.65 * k), rate, rateTo: rate * (0.97 - 0.25 * k), glide: 0.7, drive: 1.3 + 4 * k, lowpass: 7000 - 5200 * k, delay: at });
+        at += Math.min(0.5, beats * tune.beat) * (1 + 1.3 * k * k);
+      }
+      play('powerDown', { gain: 0.2, rate: 0.85, rateTo: 0.5, glide: 3, lowpass: 1500, delay: 0.3 });
+      play('groanMetal', { gain: 0.2, rate: 0.75, length: 2.4, delay: 4.1, lowpass: 2400 });
+    }
   }
 
   /** One note of a place's machine from where it stands. Returns the seconds until the next note. */
@@ -2098,24 +2378,7 @@ export class GameAudio {
     const spatial = this.place(position, this.listener);
     if (phase === 'running') { this.playClip('slam', { gain: 0.3, spatial }); this.playClip('ignite', { gain: 0.26, rate: 0.7, delay: 0.15, spatial }); }
     else if (phase === 'resting') this.playClip('groanMetal', { gain: 0.24, rate: 0.7, spatial });
-    else { this.playClip('arc', { gain: 0.44, spatial }); this.playClip('slam', { gain: 0.34, rate: 0.8, delay: 0.1, spatial }); this.playClip('groanMetal', { gain: 0.3, delay: 0.3, spatial }); }
-  }
-
-  /** Play one ambient event somewhere around the listener (also a debug hook). */
-  playAmbientEvent(kind: AmbientEventKind, gain = 0.3): void {
-    if (!this.canPlay()) return;
-    this.lastAmbientEvent = kind;
-    this.onAmbientEvent?.(kind);
-    const distance = this.randomBetween(12, 32);
-    const spatial: SpatialAudioMix = { pan: this.randomBetween(-0.95, 0.95), attenuation: this.randomBetween(0.45, 0.9), distance, lowpass: 7000 - distance * 150 };
-    if (kind === 'thunder') {
-      // The flash comes first; the further off, the longer the wait and the duller the roll.
-      const away = Math.random();
-      this.playClip('thunder', { gain: gain * (1 - 0.5 * away), delay: 0.7 + 2.2 * away, spatial: { ...spatial, pan: spatial.pan * 0.5, attenuation: 1, lowpass: 2600 - 1700 * away }, bus: 'ambient' });
-    } else if (kind === 'powerSag') {
-      this.playClip('groanMetal', { gain, rate: 0.8, spatial, bus: 'ambient' });
-      this.playClip('arc', { gain: gain * 0.4, delay: 0.1, spatial, bus: 'ambient' });
-    } else this.playClip(kind, { gain, spatial, bus: 'ambient' });
+    else this.reactive('machine', 'sabotage', position, 'machine');
   }
 
   /** One slow bowed note, now and then two that disagree when the threat is close. */
@@ -2365,53 +2628,104 @@ export class GameAudio {
   }
 
   /** Play a rendered clip as a one-shot voice. Clips are peak-normalised, so `gain` is the peak level. */
-  private playClip(name: SampleName, voice: ClipVoice): void {
+  private playClip(name: SampleName, voice: ClipVoice): ActiveGraph | undefined {
     const context = this.context;
     const spatial = voice.spatial;
-    if (!context || context.state !== 'running' || spatial?.attenuation === 0) return;
-    if (this.activeGraphs.size >= MAX_VOICES) return;
+    if (!context || context.state !== 'running' || spatial?.attenuation === 0) return undefined;
+    const peak = clampNumber(voice.gain * (spatial?.attenuation ?? 1), 0, CLIP_CAP);
+    if (!this.makeRoom(peak, voice.bus === 'ambient')) return undefined;
     let graph: ActiveGraph | undefined;
     try {
       const buffer = this.bank?.sample(name);
-      if (!buffer) return;
+      if (!buffer) return undefined;
       const source = context.createBufferSource();
       const level = context.createGain();
-      graph = { nodes: [source, level], sources: [source] };
-      const start = context.currentTime + clampNumber(voice.delay ?? 0, 0, 3);
-      const peak = clampNumber(voice.gain * (spatial?.attenuation ?? 1), 0, CLIP_CAP);
+      graph = { nodes: [source, level], sources: [source], weight: peak, fade: level.gain, place: voice.bus === 'ambient' };
+      const start = context.currentTime + clampNumber(voice.delay ?? 0, 0, MAX_DELAY);
       source.buffer = buffer;
-      const rate = clampNumber(voice.rate ?? this.vary(0.05), 0.4, 3);
-      if (source.playbackRate) source.playbackRate.value = rate;
-      level.gain.setValueAtTime(peak, start);
-      if (voice.length) level.gain.setTargetAtTime(0.0001, start + voice.length * 0.6, voice.length * 0.1);
-      let head: AudioNode = level;
-      source.connect(level);
-      if (voice.lowpass) {
-        const lp = context.createBiquadFilter();
-        lp.type = 'lowpass'; lp.frequency.value = voice.lowpass; lp.Q.value = 0.5;
-        level.connect(lp);
-        graph.nodes.push(lp);
-        head = lp;
+      const rate = clampNumber(voice.rate ?? this.vary(0.05), 0.4, 3), end = clampNumber(voice.rateTo ?? rate, 0.3, 3);
+      if (source.playbackRate) {
+        source.playbackRate.value = rate;
+        if (voice.rateTo) { source.playbackRate.setValueAtTime(rate, start); source.playbackRate.exponentialRampToValueAtTime(end, start + (voice.glide ?? 1)); }
       }
-      this.connectOutput(head, graph, spatial, voice.bus);
+      const seconds = voice.loop ? Infinity : voice.length ?? (buffer.duration || 1) / Math.min(rate, end);
+      level.gain.setValueAtTime(voice.loop ? 0 : peak, start);
+      if (voice.loop) { source.loop = true; source.loopStart = 0.05; source.loopEnd = buffer.duration - 0.05; level.gain.setTargetAtTime(peak, start, 0.3); }
+      else if (voice.length) level.gain.setTargetAtTime(0.0001, start + voice.length * 0.55, voice.length * 0.09);
+      let input: AudioNode = source;
+      if (voice.drive && voice.drive > 1 && typeof context.createWaveShaper === 'function') {
+        const shaper = context.createWaveShaper();
+        shaper.curve = this.curve(voice.drive);
+        source.connect(shaper); graph.nodes.push(shaper);
+        input = shaper;
+      }
+      input.connect(level);
+      let head: AudioNode = level;
+      const filters: Filter[] = [...(voice.filters ?? [])];
+      if (voice.lowpass) filters.push(['lowpass', voice.lowpass, 0.5]);
+      for (const [type, hz, q, db] of filters) {
+        const f = context.createBiquadFilter();
+        f.type = type; f.frequency.value = hz; f.Q.value = q ?? 0.5;
+        if (db !== undefined && f.gain) f.gain.value = db;
+        head.connect(f); graph.nodes.push(f);
+        head = f;
+      }
+      this.connectOutput(head, graph, spatial, voice.bus, voice.room, seconds + (start - context.currentTime) > 0.5);
       this.trackGraph(graph);
-      source.start(start);
-      source.stop(start + (voice.length ?? (buffer.duration || 1) / rate) + 0.04);
+      source.start(start, voice.loop ? 0.05 + Math.random() * 0.5 : 0);
+      if (seconds !== Infinity) source.stop(start + seconds + 0.04);
+      return graph;
     } catch {
       if (graph) { this.stopGraph(graph); this.activeGraphs.delete(graph); }
+      return undefined;
     }
+  }
+
+  /** Soft overdrive, level-matched so more of it is rougher, not louder. */
+  private curve(amount: number): Float32Array<ArrayBuffer> {
+    const key = Math.round(amount * 4) / 4;
+    let curve = this.curves.get(key);
+    if (!curve) {
+      curve = new Float32Array(513);
+      for (let i = 0; i < 513; i++) curve[i] = Math.tanh((i / 256 - 1) * key) / Math.tanh(key) / Math.pow(key, 0.3);
+      this.curves.set(key, curve);
+    }
+    return curve;
+  }
+
+  /** Room for one more voice? When the pool is full the quietest one fades out, if it is clearly quieter. */
+  private makeRoom(level: number, place = false): boolean {
+    if (place) { let n = 0; for (const g of this.activeGraphs) if (g.place) n++; if (n >= MAX_PLACE_VOICES) return false; }
+    if (this.activeGraphs.size < MAX_VOICES) return true;
+    let quietest: ActiveGraph | undefined;
+    for (const g of this.activeGraphs) if ((g.weight ?? 1) < (quietest?.weight ?? 1)) quietest = g;
+    if (!quietest || quietest.weight! > level * 0.6) return false;
+    this.release(quietest, 0.02);
+    return true;
+  }
+
+  /** Let a voice go without a click. */
+  private release(graph: ActiveGraph, seconds: number): void {
+    this.activeGraphs.delete(graph);
+    const now = this.context?.currentTime;
+    if (now === undefined || !graph.fade) { this.stopGraph(graph); return; }
+    try {
+      graph.fade.cancelScheduledValues(now);
+      graph.fade.setTargetAtTime(0, now, seconds / 4);
+      for (const source of graph.sources) source.stop(now + seconds * 1.5);
+    } catch { this.stopGraph(graph); }
   }
 
   private playTone(voice: ToneVoice): void {
     const context = this.context;
     const spatial = voice.spatial;
     if (!context || context.state !== 'running' || !Number.isFinite(voice.frequency) || !Number.isFinite(voice.duration) || spatial?.attenuation === 0) return;
-    if (this.activeGraphs.size >= MAX_VOICES) return;
+    if (!this.makeRoom(Math.abs(voice.gain) * (spatial?.attenuation ?? 1))) return;
     let graph: ActiveGraph | undefined;
     try {
       const oscillator = context.createOscillator();
       const envelope = context.createGain();
-      graph = { nodes: [oscillator, envelope], sources: [oscillator] };
+      graph = { nodes: [oscillator, envelope], sources: [oscillator], weight: voice.gain * (spatial?.attenuation ?? 1), fade: envelope.gain };
       const start = context.currentTime + clampNumber(Number.isFinite(voice.delay) ? voice.delay! : 0, 0, 3);
       const length = clampNumber(voice.duration, 0.025, MAX_CUE_SECONDS);
       const peak = clampNumber(Math.abs(Number.isFinite(voice.gain) ? voice.gain : 0) * (spatial?.attenuation ?? 1), 0, CUE_CAP);
@@ -2446,7 +2760,7 @@ export class GameAudio {
     const context = this.context;
     const spatial = voice.spatial;
     if (!context || context.state !== 'running' || !Number.isFinite(voice.duration) || spatial?.attenuation === 0) return;
-    if (this.activeGraphs.size >= MAX_VOICES) return;
+    if (!this.makeRoom(Math.abs(voice.gain) * (spatial?.attenuation ?? 1))) return;
     let graph: ActiveGraph | undefined;
     try {
       const buffer = this.getNoiseBuffer();
@@ -2455,7 +2769,7 @@ export class GameAudio {
       const source = context.createBufferSource();
       const filter = context.createBiquadFilter();
       const envelope = context.createGain();
-      graph = { nodes: [source, filter, envelope], sources: [source] };
+      graph = { nodes: [source, filter, envelope], sources: [source], weight: voice.gain * (spatial?.attenuation ?? 1), fade: envelope.gain };
       const start = context.currentTime + clampNumber(Number.isFinite(voice.delay) ? voice.delay! : 0, 0, 3);
       const peak = clampNumber(Math.abs(Number.isFinite(voice.gain) ? voice.gain : 0) * (spatial?.attenuation ?? 1), 0, CUE_CAP);
       const attack = clampNumber(voice.attack ?? 0.012, 0.002, Math.min(1.2, length * 0.8));
@@ -2490,14 +2804,16 @@ export class GameAudio {
     };
   }
 
-  private connectOutput(source: AudioNode, graph: ActiveGraph, spatialMix?: SpatialAudioMix, bus?: Bus): void {
+  /** `lasting` sounds keep being re-placed while they play; short ones are over before the head has turned. */
+  private connectOutput(source: AudioNode, graph: ActiveGraph, spatialMix?: SpatialAudioMix, bus?: Bus, room?: number, lasting = false): void {
     const destination = this.busFor(bus)!;
     if (spatialMix && this.context && typeof this.context.createStereoPanner === 'function') {
-      let head = source;
-      if (spatialMix.lowpass !== undefined && Number.isFinite(spatialMix.lowpass) && spatialMix.lowpass < 15000) {
-        const muffle = this.context.createBiquadFilter();
+      let head = source, muffle: BiquadFilterNode | undefined;
+      const tracked = lasting && !!spatialMix.follow;
+      if (tracked || (spatialMix.lowpass !== undefined && Number.isFinite(spatialMix.lowpass) && spatialMix.lowpass < 15000)) {
+        muffle = this.context.createBiquadFilter();
         muffle.type = 'lowpass';
-        muffle.frequency.value = clampNumber(spatialMix.lowpass, 200, 18000);
+        muffle.frequency.value = clampNumber(spatialMix.lowpass ?? 18000, 200, 18000);
         muffle.Q.value = 0.5;
         head.connect(muffle);
         graph.nodes.push(muffle);
@@ -2505,6 +2821,14 @@ export class GameAudio {
       }
       const panner = this.context.createStereoPanner();
       panner.pan.value = clampNumber(spatialMix.pan, -1, 1);
+      if (tracked && muffle) {
+        const distance = this.context.createGain();
+        distance.gain.value = 1;
+        head.connect(distance);
+        graph.nodes.push(distance);
+        head = distance;
+        graph.track = { follow: spatialMix.follow!, base: Math.max(0.02, spatialMix.attenuation), gain: distance.gain, pan: panner.pan, lowpass: muffle.frequency };
+      }
       head.connect(panner);
       panner.connect(destination);
       graph.nodes.push(panner);
@@ -2513,7 +2837,7 @@ export class GameAudio {
       source.connect(destination);
     }
     if (bus === 'dry' || !this.roomSends.length) return;
-    const band = !spatialMix || spatialMix.distance < 5 ? 0 : spatialMix.distance < 16 ? 1 : 2;
+    const band = room ?? (!spatialMix || spatialMix.distance < 5 ? 0 : spatialMix.distance < 16 ? 1 : 2);
     source.connect(this.roomSends[Math.min(2, band + (spatialMix?.walls ? 1 : 0))]);
   }
 

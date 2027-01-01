@@ -194,6 +194,8 @@ export class EffectsSystem {
   private slashes: PooledQuad[] = [];
   /** The swipe seen by whoever makes it or takes it: fixed to the view. */
   private readonly viewSlash: PooledQuad;
+  /** Hand of our next swipe: +1 cuts from the right, -1 from the left. */
+  slashSide: 1 | -1 | 0 = 0;
   private readonly quad = new THREE.PlaneGeometry(1, 1);
   private readonly sparks = new ParticleCloud(SPARKS, true);
   private readonly smoke = new ParticleCloud(SMOKE, false);
@@ -338,8 +340,10 @@ export class EffectsSystem {
   /** Claw marks torn across the whole view. */
   private slashView(color: number, opacity: number, duration: number) {
     const s = this.viewSlash;
-    s.mesh.rotation.z = (Math.random() < 0.5 ? 1 : Math.PI - 1) + (Math.random() - 0.5) * 0.3 - 1.6;
-    s.mesh.scale.set(1.05, 0.62, 1);
+    const side = this.slashSide;
+    // The scratches follow the hand that makes them: down and across.
+    if (side) { s.mesh.rotation.z = side * 0.52 + (Math.random() - 0.5) * 0.14; s.mesh.scale.set(-side * 0.95, 0.56, 1); this.slashSide = 0; }
+    else { s.mesh.rotation.z = (Math.random() < 0.5 ? 1 : Math.PI - 1) + (Math.random() - 0.5) * 0.3 - 1.6; s.mesh.scale.set(1.05, 0.62, 1); }
     this.start(s, color, 1, duration, opacity);
   }
 

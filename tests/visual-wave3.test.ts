@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import type { MapMirror, PhotoEvent, PounceState } from '../shared/wave3';
+import type { MapMirror, PhotoEvent } from '../shared/wave3';
 import { CAMERA_CONE, CAMERA_RANGE, WEAPONS } from '../shared/wave3';
 import {
   MuzzleHeat, SlotPool, SOUND_SIGHT, WEAPON_FEEL, drawsTracer, flashFalloff, inferShotWeapon, mirrorFrame, mirrorNormal, mirrorReflectionStrength, mirrorSignedDistance,
-  mirrorWallFace, omenEnvelope, omenGrade, omenStutter, polaroidSubjectPosition, pounceArc, pounceProgress, projectToPolaroid,
+  mirrorWallFace, omenEnvelope, omenGrade, omenStutter, polaroidSubjectPosition, projectToPolaroid,
   reflectAcrossMirror, reflectYaw, RELOAD_MARKS, reloadMotion, reloadPhase, soundSightAlpha, soundSightColor, soundSightEligible, viewForward,
 } from '../src/visual/wave3Math';
 
@@ -201,20 +201,7 @@ describe('polaroid camera framing', () => {
   });
 });
 
-describe('pounce, weapons and omens', () => {
-  const pounce: PounceState = { from: { x: 0, y: 2.4, z: 0 }, to: { x: 8, y: 0, z: 0 }, startedAt: 1000, endsAt: 1600 };
-
-  it('arcs from the wall to the landing point', () => {
-    const out = { x: 0, y: 0, z: 0 };
-    expect(pounceArc(pounce, 900, out)).toEqual({ x: 0, y: 2.4, z: 0 });
-    pounceArc(pounce, 1300, out);
-    expect(out.x).toBeCloseTo(4, 6);
-    expect(out.y).toBeGreaterThan(1.2);
-    pounceArc(pounce, 2000, out);
-    expect(out).toEqual({ x: 8, y: 0, z: 0 });
-    expect(pounceProgress(pounce, 1150)).toBeCloseTo(0.25, 6);
-    expect(pounceProgress({ startedAt: 5, endsAt: 5 }, 0)).toBe(1);
-  });
+describe('weapons and omens', () => {
 
   it('derives reload phase from the server deadline', () => {
     expect(reloadPhase(1000, undefined, 2000)).toBe(-1);

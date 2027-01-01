@@ -17,6 +17,10 @@ import type { BlackoutState, WardState } from '../../shared/protocol.js';
 import type { VeilState } from '../../shared/features.js';
 import { loadGame, type Game } from './hunt-load.js';
 import { Nav, type Flat } from './hunt-nav.js';
+import { LEAP_SPEED } from '../../shared/unseenMove.js';
+
+/** How far ahead (m) a player can aim a leap at somebody and expect to arrive. */
+const LEAP_REACH = 8;
 
 export type Skill = 'low' | 'mid' | 'high';
 const HUMAN = {
@@ -398,11 +402,11 @@ export function playRound(game: Game, nav: Nav, humansN: number, seed: number, h
       const d = dist(e, h);
       const beams = alive.filter(o => o.focus && dist(o, e) < F.FOCUS_RANGE).length;
       if (beams > 0 && d < 9 && now >= e.blackoutAt && chance(ES.blackout * beams)) cast(now);
-      if (!p.opened && d < W3.POUNCE_RANGE * 0.9) {
+      if (!p.opened && d < LEAP_REACH * 0.9) {
         p.opened = true;
         if (now >= e.pounceAt && rng() < ES.pounce && los(e, h) && game.mapRules.nearestWallFace(map, e.x, e.z, 3)) {
           e.pounceAt = now + W3.POUNCE_COOLDOWN_MS;
-          e.attackAt = Math.max(e.attackAt, now + d / W3.POUNCE_SPEED * 1000 + 400);
+          e.attackAt = Math.max(e.attackAt, now + d / LEAP_SPEED * 1000 + 400);
           if (rng() < ES.pounceHit) { e.x += (h.x - e.x) * 0.8; e.z += (h.z - e.z) * 0.8; hurt(h, W3.POUNCE_DAMAGE, now); if (h.alive) h.knocked = now + W3.POUNCE_KNOCKDOWN_MS; }
           contact(now);
           return;

@@ -63,7 +63,8 @@ void main() {
   float ab = (uAberration + uPulse * 0.008 + uDamage * 0.006) * r2 * 2.0;
   uv = clamp(uv, vec2(0.002), vec2(0.998));
   vec4 base = texture2D(tDiffuse, uv);
-  vec3 safe = min(base.rgb, vec3(4.0));
+  // In this order a broken value (NaN) comes out black; min() first would make it a white screen.
+  vec3 safe = min(max(base.rgb, vec3(0.0)), vec3(4.0));
   vec3 col = safe;
   // Less than a third of a pixel cannot be seen: skip two of the three lookups there.
   if (ab * ab * r2 * uResolution.x * uResolution.x > 0.1) {

@@ -7,7 +7,7 @@ import WebSocket from 'ws';
 import type { ClientMessage, MapId, Mode, RoomSnapshot, ServerMessage } from '../shared/protocol.js';
 import type { PhotoEvent, RoundReel } from '../shared/wave3.js';
 import {
-  CAMERA_VEIL_BURN, CLING_HEIGHT, FEED_HEAL_FRACTION, POUNCE_DAMAGE, purgeEntityHealth,
+  CAMERA_VEIL_BURN, FEED_HEAL_FRACTION, POUNCE_DAMAGE, purgeEntityHealth,
   PURGE_ROUND_MS, TOOL_CHARGES, WEAPONS,
 } from '../shared/wave3.js';
 import { getMap } from '../shared/maps/registry.js';
@@ -20,7 +20,7 @@ const sockets: WebSocket[] = [];
 beforeAll(async () => {
   server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: fileURLToPath(new URL('..', import.meta.url)),
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', UNSEEN_OPENING_MODE: 'hunt' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await new Promise<void>((resolve, reject) => {
@@ -195,26 +195,28 @@ describe('wave 3 over real WebSockets', () => {
     expect(state.nextOmenAt! - state.serverTime).toBeGreaterThan(80_000);
   }, 30_000);
 
-  it('camera photo is broadcast; cling + pounce knocks a human down', async () => {
+  it('camera photo is broadcast; the Unseen leaps onto a wall, and a leap into a human knocks them down', async () => {
     const { host, humans: [human] } = await lobby(1);
     let state = await startRound(host, 'hunt', 1, 100);
     expect(player(state, human)).toMatchObject({ tool: 'camera', toolCharges: TOOL_CHARGES.camera });
     const spawn = player(state, host).position;
     expect(spawn).toMatchObject({ x: 16, z: 16 });
 
-    // Cling to the security wall next to the spawn.
-    host.send({ type: 'ability', ability: 'cling' });
-    state = await host.next('clinging', s => !!player(s, host).cling);
-    expect(player(state, host).cling!.normal).toEqual({ x: 0, z: -1 });
-    expect(player(state, host).position.y).toBe(CLING_HEIGHT);
-    await host.event('private cling event', e => e.kind === 'cling');
-    // Movement is ignored while clinging; height holds against gravity.
-    host.send({ type: 'input', forward: 1, strafe: 0, sprint: true, crouch: false, jump: true, yaw: 0 });
-    await sleep(400);
-    expect(player(host.latest!, host).position).toMatchObject({ x: 16, y: CLING_HEIGHT, z: 16 });
-
     state = await route(human, state, [[-16.5, 13], [-12, 13.5], [16, 13]]);
-    expect(human.events.some(e => e.kind === 'cling')).toBe(false);
+    // Face the security wall next to the spawn and leap: it sticks.
+    const look = (yaw: number, pitch: number, jump = false) => host.send({ type: 'input', forward: 0, strafe: 0, sprint: false, crouch: false, jump, yaw, pitch });
+    look(Math.PI, 0.5); await sleep(120); look(Math.PI, 0.5, true);
+    // Time only passes for a body whose player sends input.
+    const alive = setInterval(() => look(Math.PI, 0.5), 50);
+    state = await host.next('clinging', s => !!player(s, host).cling);
+    expect(player(state, host).cling!.normal).toEqual({ x: 0, y: 0, z: -1 });
+    const held = player(state, host).position;
+    expect(held.y).toBeGreaterThan(0.2);
+    await sleep(400);
+    clearInterval(alive);
+    expect(player(host.latest!, host).position).toMatchObject({ x: held.x, y: held.y, z: held.z });
+    expect(player(host.latest!, host).motion!.stamina).toBeLessThan(0.85);
+
 
     // Photograph it from below.
     aim(human, player(state, human).position, spawn, 0.3);
@@ -222,16 +224,16 @@ describe('wave 3 over real WebSockets', () => {
     human.send({ type: 'ability', ability: 'tool' });
     const photo = await host.waitFor('photo at entity', () => host.photos[0]);
     expect(photo).toMatchObject({ byId: player(state, human).id, caught: true });
-    expect(photo.entityPosition).toMatchObject({ x: 16, z: 16 });
+    expect(photo.entityPosition!.z).toBeCloseTo(held.z, 1);
     expect((await human.waitFor('photo at human', () => human.photos[0])).id).toBe(photo.id);
     expect((await human.event('tool event', e => e.kind === 'tool')).text).toContain('caught the Unseen');
     state = await host.next('marked + veil burnt', s => player(s, host).markedUntil > s.serverTime && player(s, human).toolCharges === TOOL_CHARGES.camera - 1);
     expect(player(state, host).veil!).toBeLessThanOrEqual(1 - CAMERA_VEIL_BURN + 0.01);
 
-    // Face the human (yaw 0 looks toward -Z) and pounce.
-    host.send({ type: 'input', forward: 0, strafe: 0, sprint: false, crouch: false, jump: false, yaw: 0 });
-    await host.next('entity facing', s => Math.abs(player(s, host).rotation) < 0.01);
-    host.send({ type: 'ability', ability: 'attack' });
+    // Face the human (yaw 0 looks toward -Z) and leap off the wall at them.
+    look(0, 0); await host.next('entity facing', s => Math.abs(player(s, host).rotation) < 0.01);
+    look(0, 0, true);
+    const flight = setInterval(() => look(0, 0), 50);
     const pounced = await human.event('pounce hit', e => e.kind === 'pounce' && e.targetId === player(state, human).id);
     expect(pounced.text).toBe('The Unseen pounced on Human0');
     state = await host.next('knocked down', s => (player(s, human).knockedUntil ?? 0) > s.serverTime);
@@ -241,10 +243,8 @@ describe('wave 3 over real WebSockets', () => {
     human.send({ type: 'input', forward: 1, strafe: 0, sprint: true, crouch: false, jump: false, yaw: 0 });
     await sleep(200);
     expect(player(host.latest!, human).position).toMatchObject({ x: pinned.x, z: pinned.z });
-    // Landed; the cling is on cooldown.
-    state = await host.next('landed', s => !player(s, host).pounce && player(s, host).position.y === 0, 4000);
-    expect(player(state, host).cooldowns!.cling! - state.serverTime).toBeGreaterThan(2000);
-    expect(player(state, host).cooldowns!.pounce! - state.serverTime).toBeGreaterThan(5000);
+    state = await host.next('landed', s => !player(s, host).leaping && player(s, host).position.y === 0, 4000);
+    clearInterval(flight);
   }, 60_000);
 
   it('Purge: weapons, lag-compensated hits, walls block, reload, feeding and the reveal reel', async () => {
@@ -257,8 +257,8 @@ describe('wave 3 over real WebSockets', () => {
     state = await startRound(host, 'purge', 2, 25);
     const max = purgeEntityHealth(2);
     expect(player(state, host)).toMatchObject({ maxHealth: max, health: max });
-    expect(player(state, a).weapon).toMatchObject({ primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: null } } });
-    expect(player(state, b).weapon).toMatchObject({ primary: 'shotgun', equipped: 'shotgun', ammo: { shotgun: { mag: 6, reserve: 24 } } });
+    expect(player(state, a).weapon).toMatchObject({ primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 18, reserve: 72 } } });
+    expect(player(state, b).weapon).toMatchObject({ primary: 'shotgun', equipped: 'shotgun', ammo: { shotgun: { mag: 8, reserve: 32 } } });
     expect(player(state, a)).toMatchObject({ flares: 0 });
     expect(player(state, a).toolCharges).toBeUndefined();
     expect(state.wards).toEqual([]);
@@ -305,7 +305,7 @@ describe('wave 3 over real WebSockets', () => {
     expect(blocked.shot!.hit).toBe(false);
     expect(blocked.shot!.to).toHaveLength(WEAPONS.shotgun.pellets);
     for (const p of blocked.shot!.to) expect(p.z).toBeGreaterThan(17);
-    state = await host.next('after blocked', s => player(s, b).weapon!.ammo.shotgun!.mag === 5);
+    state = await host.next('after blocked', s => player(s, b).weapon!.ammo.shotgun!.mag === 7);
     expect(player(state, host).health).toBe(max - taken);
 
     // The Unseen goes around the wall and downs B; A comes over (but not too close).
@@ -328,7 +328,7 @@ describe('wave 3 over real WebSockets', () => {
     expect(player(state, host).health).toBe(Math.min(max, Math.round(max - taken + FEED_HEAL_FRACTION * max)));
     expect(player(state, b)).toMatchObject({ alive: false, echo: false });
 
-    // A cannot revive a fed soldier.
+    // Nobody is revived in Purge.
     state = await walk(a, state, 16.4, 19.5, 0.25);
     a.send({ type: 'interact', action: 'use' });
     await sleep(500);

@@ -11,21 +11,27 @@ import type { AbilityName, MotionBearing, NoiseState, PlayerState, PropState, Ro
 import { getMap } from '../../shared/maps/registry';
 import { groundAt } from '../../shared/maps/mapRules';
 import { walk } from '../../shared/movement';
+import { overheadAt, spaceOf } from '../../shared/maps/space';
+import { UNSEEN_HEIGHT, type UnseenMotion } from '../../shared/unseenMove';
+import type { MovementIntent } from '../../shared/gameRules';
+import { surfaceOf, UnseenPredictor, type UnseenMoment } from './unseenPredictor';
 import { EXPOSE_MS } from '../../shared/features';
 import { carriedPropOffset } from '../../shared/physics';
 import { CAMERA_LIMITS, CAMERA_PROFILES, CameraFeel } from './camera';
 import { EVENT_THRESHOLDS, SnapshotEventDetector, bindingHourActive, lanternFields, lightFields, longDarkActive, objectiveFields, type FeelEvent } from './events';
 import { evaluateProximity, type ProximityStep } from './proximity';
-import { LocalMotionPredictor, RenderClock, ServerClock, SnapshotInterpolator, type CollideFn, type MoveCommand } from './interpolation';
+import { LocalMotionPredictor, RenderClock, ServerClock, SnapshotInterpolator, type CollideFn, type CommandCounter, type MoveCommand } from './interpolation';
 import type { HandGesture } from '../visual/hands';
+import type { CreatureMoment, CreatureMotion } from '../visual/clawHands';
 import type { AudioListenerPose, AudioPosition, AudioRole, FootstepOptions, ImpactKind, RoundTransition, AudioCue, ChannelKind, FireSource } from '../audio';
-import { FIRE_JITTER_MS } from '../../shared/wave3Rules';
-import { CLING_HEIGHT, OMEN_COPY, OMEN_KINDS, WEAPONS, type OmenKind, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
-import { inferShotWeapon, omenEnvelope, pounceArc, pounceProgress, WEAPON_FEEL } from '../visual/wave3Math';
+import { REACTIVE_NOISE, findEntry, isActive, reactiveObjects } from '../../shared/reactive';
+import { FIRE_JITTER_MS, rayWallDistance } from '../../shared/wave3Rules';
+import { OMEN_COPY, OMEN_KINDS, WEAPONS, type OmenKind, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
+import { inferShotWeapon, omenEnvelope, springStep, WEAPON_FEEL } from '../visual/wave3Math';
 
 /** Purge 'shot' event payload. */
 export type ShotEventData = NonNullable<Extract<ServerMessage, { type: 'event' }>['shot']>;
-export type Wave3WorldEffect = 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
+export type Wave3WorldEffect = 'blast' | 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
 
 export type FeelEffectKind = 'flare' | 'attack' | 'hit' | 'incapacitated' | 'reveal' | 'throw' | 'whisper' | 'disturb' | 'blackout' | 'decoy' | 'motion';
 
@@ -40,6 +46,9 @@ export interface FeelWorld {
   playEffect?(kind: FeelEffectKind, position?: Vec3): void;
   /** First-person hands act out an ability. */
   playGesture?(gesture: HandGesture): void;
+  /** What the local Unseen's body is doing (every frame), and what just happened to it. */
+  setCreature?(motion: CreatureMotion | undefined): void;
+  creatureMoment?(moment: CreatureMoment, strength?: number): void;
   /** The local player's flare leaves their hand. */
   throwFlare?(): void;
   // ---- Wave 3 (optional; FacilityWorld implements them) ----
@@ -104,7 +113,11 @@ export interface FeelAudio {
   weaponSwap?(): void;
   pounce?(position?: AudioPosition): void;
   pounceLand?(position?: AudioPosition): void;
-  clingScrape?(position?: AudioPosition): void;
+  clingScrape?(position?: AudioPosition, level?: number): void;
+  land?(role: AudioRole, speed: number, position?: AudioPosition, feet?: number): void;
+  blast?(position?: AudioPosition): void;
+  tripAlarm?(position?: AudioPosition): void;
+  stabWindup?(position?: AudioPosition): void;
   cameraFlash?(position?: AudioPosition): void;
   scanner?(band?: ScanBand): void;
   medkit?(position?: AudioPosition): void;
@@ -120,6 +133,8 @@ export interface FeelAudio {
   setOmen?(kind: OmenKind | undefined, level?: number): void;
   remoteHeart?(level: number, position: AudioPosition): void;
   phantom?(kind: PhantomKind, position: AudioPosition): void;
+  /** An alarm, a bell, a television (shared/reactive.ts) begins or ends; 'sabotage': the great machine is wrecked. */
+  reactive?(kind: string, phase: 'start' | 'stop' | 'sabotage', position: AudioPosition, id: string): void;
 }
 
 const PHANTOM_ID = 'phantom';
@@ -202,9 +217,14 @@ export const FEEL_TUNING = {
   sizzleIntervalMs: 140,
   /** Wave 3: a server 'shot' by the local player within this window of a predicted local shot is the same shot. */
   localShotEchoMs: 450,
-  /** Local Unseen eye height while clinging (m above the floor) and the gentle sway (rad). */
-  clingEye: CLING_HEIGHT + 0.75,
+  /** Metres crawled between two scrapes of the claws. */
+  crawlStride: 0.95,
   clingSway: 0.025,
+  /** The eye is carried on into a surface it catches by at most this far (m), and comes straight back. */
+  brace: 0.06,
+  braceRate: 15,
+  /** Speed (m/s) at which a catch or a landing is as hard as it gets. */
+  hardImpact: 14,
   /** Pounce FOV kick (deg) at launch; knockdown eye drop (m), roll (rad) and pitch-up (rad). */
   pounceFov: 14,
   knockDrop: 1.15,
@@ -286,12 +306,32 @@ function voiceOf(id: string): number {
 export class FeelController {
   private readonly clock = new ServerClock();
   private readonly interpolator = new SnapshotInterpolator();
-  private readonly predictor = new LocalMotionPredictor();
+  /** One numbering for both predictors: changing sides never sends the server an old number. */
+  private readonly commands: CommandCounter = { seq: 0 };
+  private readonly predictor = new LocalMotionPredictor(undefined, undefined, this.commands);
+  private readonly unseen = new UnseenPredictor(this.commands);
+  /** Eye height over the feet, easing between standing, hanging and flying. */
+  private eye = 1.65;
+  private leapFov = 0;
+  private reaches = 0;
+  private brace = 0;
+  private braceSpeed = 0;
+  private braceAlong: Vec3 = { x: 0, y: 0, z: 0 };
+  private foreseen?: { at: number; hit: ReturnType<UnseenPredictor['foresee']> };
+  private crawled = 0;
+  /** Highest point of the feet in the current human jump or fall. */
+  private jumpTop?: number;
+  private lastFall = 0;
+  /** Dead in Purge: whose shoulder the camera is at. */
+  watching?: string;
+  private readonly remoteLeaps = new Map<string, { leaping: boolean; x: number; y: number; z: number; crawled: number }>();
   private readonly camera = new CameraFeel();
   private readonly detector = new SnapshotEventDetector();
   private readonly dedup = new CueDedup();
   private machinePhase?: 'ready' | 'running' | 'resting' | 'wrecked';
   private machineStep = 0;
+  /** Reactive things making their sound now. */
+  private readonly sounding = new Map<string, { since: number; kind: string; position: Vec3 }>();
   private nextMachineNoteAt = 0;
   private readonly remoteSteps = new Map<string, { x: number; z: number; travelled: number }>();
   private readonly remoteSpeed = new Map<string, { x: number; z: number; speed: number }>();
@@ -313,7 +353,6 @@ export class FeelController {
   private beamBurningAt = -Infinity;
   private lastTickSecond = -1;
   // ---- Wave 3 ----
-  private readonly pounces = new Map<string, { startedAt: number; landed: boolean }>();
   private readonly reloads = new Map<string, number>();
   /** Who felled whom (event), until the snapshot shows the fall. */
   private readonly felledBy = new Map<string, string | undefined>();
@@ -335,7 +374,8 @@ export class FeelController {
     this.reducedMotion = !!options.reducedMotion;
     this.worldHandlesCrouch = !!options.worldHandlesCrouch;
     this.renderClock = new RenderClock(undefined, options.remoteDelayMs);
-    this.predictor.onCommand = options.onCommand;
+    this.predictor.onCommand = this.unseen.onCommand = options.onCommand;
+    this.unseen.onMoment = moment => this.moved(moment);
   }
 
   /** Server time the other players are drawn at right now (for lag compensation). */
@@ -356,9 +396,12 @@ export class FeelController {
     if (key !== this.roomKey || localId !== this.localId) {
       this.interpolator.clear();
       this.predictor.reset();
+      this.unseen.reset();
+      this.remoteLeaps.clear();
       this.remoteSteps.clear();
       this.remoteSpeed.clear();
       this.map = getMap(snapshot.mapId);
+      this.unseen.setMap(this.map);
       this.predictor.setCollision(createMapCollider(snapshot.mapId), (x, z) => groundAt(this.map, x, z));
       this.interpolator.ground = (x, z) => groundAt(this.map, x, z);
       this.renderClock.reset();
@@ -376,16 +419,19 @@ export class FeelController {
     if (local) {
       const lifeChanged = this.lastLocalAlive !== undefined && this.lastLocalAlive !== local.alive;
       const phaseChanged = !!this.snapshot && this.snapshot.phase !== snapshot.phase;
-      // Clinging / pouncing: the server owns the motion outright, so follow it exactly (and snap again when it ends).
-      const locked = wave3Locked(local, snapshot.serverTime);
       // Under a beam the server renews the slow-down with every snapshot: until one says otherwise, it lasts.
       const exposedUntil = (local.exposedUntil ?? 0) - snapshot.serverTime > EXPOSE_MS - 60 ? Infinity : local.exposedUntil;
-      this.predictor.setRules({ speed: { ...local, exposedUntil }, frozenUntil: locked ? Infinity : local.knockedUntil }, this.clock.offsetMs);
-      this.predictor.reconcile(local.position, localNow, lifeChanged || phaseChanged || locked, local.ack);
+      this.predictor.setRules({ speed: { ...local, exposedUntil }, frozenUntil: local.knockedUntil }, this.clock.offsetMs);
+      this.predictor.reconcile(local.position, localNow, lifeChanged || phaseChanged, local.ack);
+      if (local.role === 'entity' && local.motion) {
+        this.unseen.setRules({ ...local, exposedUntil }, this.clock.offsetMs);
+        this.unseen.reconcile(local.position, local.motion, localNow, lifeChanged || phaseChanged, local.ack);
+      } else this.unseen.reset();
       this.lastLocalAlive = local.alive;
     }
     this.wave3Snapshot(snapshot, local, localNow);
     this.moans(snapshot);
+    this.reactiveSounds(snapshot);
     this.snapshot = snapshot;
     for (const event of this.detector.process(snapshot, localId)) this.handle(event, localNow);
   }
@@ -398,7 +444,7 @@ export class FeelController {
         this.audio.roundTransition(msg.text === 'Room restarted' ? 'restart' : 'start');
         this.camera.reset();
         this.world.resetWave3?.();
-        this.pounces.clear();
+        this.remoteLeaps.clear();
         this.reloads.clear();
         this.felledBy.clear();
         this.nextMoan.clear();
@@ -408,18 +454,33 @@ export class FeelController {
         break;
       case 'pounce': {
         const at = msg.position ?? this.playerPosition(msg.playerId);
-        if (!this.dedup.claim(`pounce:${msg.playerId ?? '?'}`, localNow, 600)) break;
-        this.audio.pounce?.(msg.playerId === this.localId ? undefined : at);
-        if (msg.playerId === this.localId) this.camera.addTrauma(0.1);
+        // Our own leaps were heard the moment we made them; only a body bowled over is news.
+        if (msg.targetId) { if (this.dedup.claim(`bowled:${msg.targetId}`, localNow, 600)) { this.audio.pounceLand?.(msg.targetId === this.localId ? undefined : at); if (at) this.world.playWave3Effect?.('pounceLand', at); if (msg.playerId === this.localId) this.camera.addTrauma(0.25); } break; }
+        if (msg.playerId !== this.localId) this.audio.pounce?.(at);
         break;
       }
       case 'cling': {
         const at = msg.position ?? this.playerPosition(msg.playerId);
-        if (!this.dedup.claim(`cling:${msg.playerId ?? '?'}`, localNow, 500)) break;
-        this.audio.clingScrape?.(msg.playerId === this.localId ? undefined : at);
+        if (msg.playerId === this.localId) break;
+        this.audio.clingScrape?.(at);
         if (at) this.world.playWave3Effect?.('clingDust', at);
         break;
       }
+      case 'stab':
+        this.audio.stabWindup?.(msg.playerId === this.localId ? undefined : msg.position);
+        if (msg.playerId === this.localId) this.world.playGesture?.('windup');
+        break;
+      case 'blast': {
+        if (!msg.position) break;
+        this.audio.blast?.(msg.position);
+        this.world.playWave3Effect?.('blast', msg.position);
+        const me = this.playerPosition(this.localId), d = me ? Math.hypot(msg.position.x - me.x, msg.position.z - me.z) : Infinity;
+        if (d < 18) this.camera.addTrauma(0.6 * (1 - d / 18));
+        break;
+      }
+      case 'alarm':
+        if (msg.targetId) this.audio.tripAlarm?.(msg.position);
+        break;
       case 'feed': {
         const at = msg.position ?? this.playerPosition(msg.playerId);
         if (!this.dedup.claim('feed', localNow, FEEL_TUNING.dedupWindowMs)) break;
@@ -508,7 +569,7 @@ export class FeelController {
       case 'incapacitated':
         // The fall itself comes from the snapshot; here it is only known who did it.
         if (msg.playerId) this.felledBy.set(msg.playerId, msg.by);
-        if (msg.by === this.localId && local?.role === 'entity') this.audio.landed?.(60);
+        if (msg.by === this.localId && local?.role === 'entity') { this.audio.landed?.(60); this.world.creatureMoment?.('catch'); }
         break;
       // 'propMove' is derived from snapshots (with positions).
       default: {
@@ -651,25 +712,24 @@ export class FeelController {
     const sampled = this.interpolator.sample(renderTime);
     const local = snapshot.players.find(p => p.id === this.localId);
     const playing = snapshot.phase === 'playing';
-    const clinging = !!local && local.alive && !!local.cling;
-    const pounce = local?.pounce && serverNow < local.pounce.endsAt + 300 ? local.pounce : undefined;
+    const climber = !!local && local.role === 'entity' && !!local.motion && this.unseen.ready;
+    const body = climber ? this.unseen.motion : undefined;
+    const clinging = !!local && local.alive && !!body?.grip;
     const knocked = !!local && local.alive && (local.knockedUntil ?? 0) > serverNow;
-    const canMove = !!local && local.alive && playing && !clinging && !pounce && !knocked;
-    const crouch = canMove && input.crouch;
+    const canMove = !!local && local.alive && playing && !knocked;
+    const crouch = canMove && input.crouch && !clinging && !body?.air;
     const sprint = canMove && input.sprint && !crouch && !local?.lantern;
     // The server hears us (at least where we look) for as long as we are in the round.
     const listening = !!local && playing && (local.alive || !!local.echo);
     const role: Role = local?.role ?? 'human';
-    let predicted = local
-      ? this.predictor.step(localNow, dt, { canMove: listening, frozen: !canMove && !local.echo, role, intent: { forward: input.forward, strafe: input.strafe, sprint: input.sprint, crouch: input.crouch, jump: !!input.jump, yaw: input.yaw } }) ?? local.position
+    const intent = { forward: input.forward, strafe: input.strafe, sprint: input.sprint, crouch: input.crouch, jump: !!input.jump, yaw: input.yaw };
+    const predicted = local
+      ? climber ? this.unseen.step(localNow, dt, listening ? { ...intent, pitch: input.pitch } : undefined) ?? local.position
+        : this.predictor.step(localNow, dt, { canMove: listening, frozen: !canMove && !local.echo, role, intent }) ?? local.position
       : undefined;
-    // The server owns cling and pounce motion: follow it exactly (the pounce along its arc).
-    if (local && pounce) predicted = pounceArc(pounce, serverNow, { x: 0, y: 0, z: 0 });
-    else if (local && clinging) predicted = { x: local.position.x, y: local.position.y, z: local.position.z };
-    if (predicted && (pounce || clinging)) this.predictor.place(predicted);
 
-    const players = sampled.players.filter(p => p.id !== this.localId).map(p => this.remoteWave3(p, renderTime));
-    if (local && predicted) players.push({ ...local, position: predicted, rotation: canMove ? input.yaw : local.rotation, crouching: crouch });
+    const players = sampled.players.filter(p => p.id !== this.localId);
+    if (local && predicted) players.push({ ...local, ...(body ? { cling: body.grip ? { normal: body.grip, since: local.cling?.since ?? 0 } : undefined, leaping: body.leaping } : {}), position: predicted, rotation: canMove ? input.yaw : local.rotation, crouching: crouch });
     const props = sampled.props.map(prop => {
       if (!predicted || prop.carrierId !== this.localId) return prop;
       const offset = carriedPropOffset(input.yaw);
@@ -721,39 +781,60 @@ export class FeelController {
     const objectiveTension = !playing || litFraction === undefined ? 0
       : (1 - litFraction) * FEEL_TUNING.darkTension + (bindingHour ? FEEL_TUNING.bindingHourTension : 0) + (longDark ? FEEL_TUNING.longDarkTension : 0);
 
-    this.pounceLandings(players, serverNow, renderTime, predicted);
+    this.remoteClimbs(players, predicted);
     this.knock += ((knocked ? 1 : 0) - this.knock) * Math.min(1, dt * (knocked ? 9 : 3));
     if (knocked && !this.wasKnocked) { this.camera.addTrauma(0.45); this.world.playWave3Effect?.('knockdown', predicted); }
     this.wasKnocked = knocked;
 
-    const velocity = this.predictor.velocity;
+    const velocity = climber ? this.unseen.velocity : this.predictor.velocity;
+    if (clinging) {
+      // Claws finding their next hold.
+      this.crawled += Math.hypot(velocity.x, velocity.y, velocity.z) * dt;
+      // A hand comes down (and is heard) at every whole reach.
+      if (this.crawled > FEEL_TUNING.crawlStride) { this.crawled -= FEEL_TUNING.crawlStride; this.reaches++; this.audio.clingScrape?.(undefined, 0.45); }
+    }
+    this.creature(body, intent, velocity, crouch, localNow);
+    if (body?.air) this.lastFall = Math.min(this.lastFall, velocity.y);
+    const airHeight = body ? (body.air ? Math.max(0, predicted.y - groundAt(this.map, predicted.x, predicted.z)) : 0) : this.predictor.airHeight;
+    if (role === 'human') {
+      if (airHeight > 0.05) this.jumpTop = Math.max(this.jumpTop ?? predicted.y, predicted.y);
+      else if (this.jumpTop !== undefined) {
+        if (canMove) this.audio.land?.('human', Math.sqrt(19.6 * Math.max(0, this.jumpTop - predicted.y)), undefined, predicted.y);
+        this.jumpTop = undefined;
+      }
+    } else this.jumpTop = undefined;
     const feel = this.camera.update({
-      dt, time: localNow / 1000, role, speed: Math.hypot(velocity.x, velocity.z), sprint, crouch, height: clinging ? 0 : pounce ? predicted.y - groundAt(this.map, predicted.x, predicted.z) : this.predictor.airHeight,
+      dt, time: localNow / 1000, role, speed: clinging || body?.air ? 0 : Math.hypot(velocity.x, velocity.z), sprint, crouch, height: airHeight,
       alive: local.alive, health: local.health, maxHealth: snapshot.settings.humanHealth || 100,
       marked: local.markedUntil > serverNow, threat: 0, reducedMotion: this.reducedMotion,
       dread: insideBlackout ? 1 : 0, exposed: exposed || burning || unveiled, empowered, channeling: !!channel,
     });
-    if (feel.footstep && canMove) this.audio.footstep(role, { sprint, crouch });
+    if (feel.footstep && canMove && !clinging && !body?.air) this.audio.footstep(role, { sprint, crouch, feet: predicted.y });
 
+    [this.brace, this.braceSpeed] = springStep(this.brace, this.braceSpeed, FEEL_TUNING.braceRate, dt);
+    const brace = this.reducedMotion ? 0 : Math.min(FEEL_TUNING.brace, this.brace);
     const position = {
-      x: predicted.x + Math.cos(input.yaw) * feel.swayX,
-      y: predicted.y,
-      z: predicted.z - Math.sin(input.yaw) * feel.swayX,
+      x: predicted.x + Math.cos(input.yaw) * feel.swayX - this.braceAlong.x * brace,
+      y: predicted.y - this.braceAlong.y * brace,
+      z: predicted.z - Math.sin(input.yaw) * feel.swayX - this.braceAlong.z * brace,
     };
     let bobY = this.worldHandlesCrouch ? feel.bobY + feel.crouchBlend * CAMERA_LIMITS.crouchDrop : feel.bobY;
     let roll = feel.roll, fovOffset = feel.fovOffset, pitchOffset = feel.pitchOffset;
-    if (clinging) {
-      // Eye at cling height, looking out from the wall, with a slow uneasy sway.
-      bobY = FEEL_TUNING.clingEye + groundAt(this.map, predicted.x, predicted.z) - predicted.y - 1.65;
-      const sway = this.reducedMotion ? 0 : FEEL_TUNING.clingSway;
-      roll = sway * Math.sin(localNow / 1000 * 0.8);
-      pitchOffset = sway * 0.5 * Math.sin(localNow / 1000 * 0.53);
-    }
-    if (pounce) {
-      const t = pounceProgress(pounce, serverNow);
-      fovOffset += (this.reducedMotion ? 0.4 : 1) * FEEL_TUNING.pounceFov * (1 - t) * Math.min(1, t * 8 + 0.3);
-      if (!this.reducedMotion) pitchOffset -= 0.12 * Math.sin(Math.PI * t);
-    }
+    if (body && local.alive) {
+      const grip = body.grip;
+      const height = grip ? (grip.y ? UNSEEN_HEIGHT - 0.3 : 0.95) : 1.65;
+      this.eye += (height - this.eye) * (1 - Math.exp(-dt * 11));
+      // Never through the ceiling.
+      const over = overheadAt(spaceOf(this.map), predicted.x, predicted.z, predicted.y + UNSEEN_HEIGHT - 0.05);
+      const eye = Math.min(this.eye, over === undefined ? Infinity : Math.max(0.5, over - predicted.y - 0.25));
+      bobY = (clinging || body.air ? 0 : bobY) + eye - 1.65;
+      const motion = this.reducedMotion ? 0 : 1;
+      // The body leans off the wall it hangs on, so you always feel which side it is.
+      if (grip && !grip.y) roll += motion * 0.07 * (grip.x * Math.cos(input.yaw) - grip.z * Math.sin(input.yaw));
+      if (clinging) pitchOffset = motion * FEEL_TUNING.clingSway * 0.5 * Math.sin(localNow / 1000 * 0.53);
+      this.leapFov += ((body.leaping ? 1 : 0) - this.leapFov) * (1 - Math.exp(-dt * (body.leaping ? 14 : 5)));
+      fovOffset += motion * FEEL_TUNING.pounceFov * this.leapFov;
+    } else this.eye = 1.65;
     if (this.knock > 0.001) {
       // Reduced motion keeps a short drop (it says "you are down") without the tilt.
       bobY -= (this.reducedMotion ? 0.5 : 1) * FEEL_TUNING.knockDrop * this.knock;
@@ -762,8 +843,10 @@ export class FeelController {
         pitchOffset += FEEL_TUNING.knockPitch * this.knock;
       }
     }
+    const watched = this.watchFrom(players, local, playing, input);
+    if (watched) { bobY = -1.65; roll = 0; fovOffset = 0; pitchOffset = 0; }
     const pose: FeelCameraPose = {
-      position, yaw: input.yaw, pitch: Math.max(-1.5, Math.min(1.5, input.pitch + pitchOffset)),
+      position: watched ?? position, yaw: input.yaw, pitch: Math.max(-1.5, Math.min(1.5, input.pitch + pitchOffset)),
       roll, fovOffset, bobY, crouching: this.worldHandlesCrouch ? crouch && !clinging : false,
     };
     if (this.world.setCameraPose) {
@@ -843,7 +926,7 @@ export class FeelController {
    * while it stands still: under its own steps the beats sound like a second set of footfalls.
    */
   private preyHearts(players: readonly PlayerState[], localNow: number): void {
-    const { x, z } = this.predictor.velocity;
+    const { x, z } = (this.snapshot?.players.find(p => p.id === this.localId)?.role === 'entity' ? this.unseen : this.predictor).velocity;
     if (Math.hypot(x, z) > 0.5) return;
     for (const { id, level } of this.prey.slice(0, 3)) {
       const player = players.find(p => p.id === id);
@@ -855,11 +938,14 @@ export class FeelController {
 
   /** Clear all state (leave room / connection lost). */
   reset(): void {
+    for (const [id, sound] of this.sounding) this.audio.reactive?.(sound.kind, 'stop', sound.position, id);
+    this.sounding.clear();
     this.setFear(0, []);
     this.friend = undefined;
     this.nextHeart.clear();
     this.interpolator.clear();
     this.predictor.reset();
+    this.unseen.reset();
     this.camera.reset();
     this.detector.reset();
     this.dedup.clear();
@@ -881,7 +967,7 @@ export class FeelController {
     this.burnSeenAt = -Infinity;
     this.beamBurningAt = -Infinity;
     this.lastTickSecond = -1;
-    this.pounces.clear();
+    this.remoteLeaps.clear();
     this.reloads.clear();
     this.knock = 0;
     this.wasKnocked = false;
@@ -927,32 +1013,6 @@ export class FeelController {
   }
 
   /** Remote players mid-pounce follow the arc (interpolation alone would slide them along the floor). */
-  private remoteWave3(p: PlayerState, renderTime: number): PlayerState {
-    const pounce = p.pounce;
-    if (!pounce || renderTime < pounce.startedAt || renderTime > pounce.endsAt) return p;
-    return { ...p, position: pounceArc(pounce, renderTime, { x: 0, y: 0, z: 0 }) };
-  }
-
-  /** Landing thud + dust for every pounce, once (local at server time, remotes at render time). */
-  private pounceLandings(players: readonly PlayerState[], serverNow: number, renderTime: number, me: Vec3 | undefined): void {
-    for (const p of players) {
-      const pounce = p.pounce;
-      if (!pounce) continue;
-      let entry = this.pounces.get(p.id);
-      if (!entry || entry.startedAt !== pounce.startedAt) { entry = { startedAt: pounce.startedAt, landed: false }; this.pounces.set(p.id, entry); }
-      const local = p.id === this.localId;
-      if (entry.landed || (local ? serverNow : renderTime) < pounce.endsAt) continue;
-      entry.landed = true;
-      if ((local ? serverNow : renderTime) - pounce.endsAt > 1500) continue;
-      this.audio.pounceLand?.(local ? undefined : pounce.to);
-      this.world.playWave3Effect?.('pounceLand', pounce.to);
-      const d = me ? Math.hypot(pounce.to.x - me.x, pounce.to.z - me.z) : Infinity;
-      if (local) this.camera.addTrauma(0.3);
-      else if (d < FEEL_TUNING.pounceShakeRange) this.camera.addTrauma(0.25 * (1 - d / FEEL_TUNING.pounceShakeRange));
-    }
-    if (this.pounces.size > 16) for (const id of [...this.pounces.keys()]) if (!players.some(p => p.id === id)) this.pounces.delete(id);
-  }
-
   /** Somebody was hurt and is still standing: the blow, the cry, the blood. */
   private struck(id: string, damage: number, by: string | undefined, localNow: number): void {
     const victim = this.snapshot?.players.find(p => p.id === id);
@@ -966,7 +1026,7 @@ export class FeelController {
     else { this.audio.playCue('hit', at); this.world.playEffect?.('hit', at); }
     if (victim?.role !== 'human') return;
     this.bleed(id, damage, by, false);
-    if (by === this.localId && this.localPlayer()?.role === 'entity') { this.audio.landed?.(damage); this.camera.addTrauma(0.12); }
+    if (by === this.localId && this.localPlayer()?.role === 'entity') { this.audio.landed?.(damage); this.camera.addTrauma(0.12); this.world.creatureMoment?.('catch'); }
   }
 
   private cry(id: string, role: Role, damage: number, localNow: number): void {
@@ -1134,17 +1194,107 @@ export class FeelController {
     for (const id of [...this.remoteSpeed.keys()]) if (!seen.has(id)) this.remoteSpeed.delete(id);
   }
 
+  /** What is sounding in the street, from the snapshot alone: a late joiner hears the alarm already ringing. */
+  private reactiveSounds(snapshot: RoomSnapshot): void {
+    if (!snapshot.reactive?.length && !this.sounding.size) return;
+    const objects = reactiveObjects(snapshot.mapId), now = snapshot.serverTime;
+    for (const [id, sound] of this.sounding) {
+      const entry = findEntry(snapshot.reactive, id);
+      if (entry?.state === 'on' && entry.startedAt === sound.since && isActive(entry, now)) continue;
+      this.sounding.delete(id);
+      this.audio.reactive?.(sound.kind, 'stop', sound.position, id);
+    }
+    for (const entry of snapshot.reactive ?? []) {
+      const object = objects.find(o => o.id === entry.id);
+      if (!object || !isActive(entry, now)) continue;
+      if (entry.state === 'on' && !this.sounding.has(entry.id)) {
+        this.sounding.set(entry.id, { since: entry.startedAt, kind: object.kind, position: object.position });
+        this.audio.reactive?.(object.kind, 'start', object.position, entry.id);
+      } else if (entry.state === 'broken' && now - entry.startedAt < 1000 && this.dedup.claim(`broken:${entry.id}:${entry.startedAt}`, Date.now(), 3000)) {
+        this.audio.shatter?.(object.position);
+        this.world.shatter?.(object.position, { x: Math.sin(object.facing) * 1.5, y: 0, z: Math.cos(object.facing) * 1.5 });
+      }
+    }
+  }
+
   /** The machine is heard where it stands: its tune while it runs, and every change of state. */
   private machineSound(machine: RoomSnapshot['machine'], localNow: number): void {
     const at = this.map.machine?.position;
     const phase = machine?.phase;
     if (at && phase !== this.machinePhase) {
+      if (phase === 'wrecked') this.audio.reactive?.('machine', 'sabotage', at, this.map.machine!.id);
+      else if (this.machinePhase === 'wrecked') this.audio.reactive?.('machine', 'stop', at, this.map.machine!.id);
       if (this.machinePhase && phase && phase !== 'ready') this.audio.machineTurn?.(phase, at);
       this.machineStep = 0; this.nextMachineNoteAt = localNow + 700;
     }
     this.machinePhase = phase;
     if (!at || phase !== 'running' || localNow < this.nextMachineNoteAt) return;
     this.nextMachineNoteAt = Math.max(localNow - 60, this.nextMachineNoteAt) + 1000 * (this.audio.machineNote?.(this.map.id as RoomSnapshot['mapId'], this.machineStep++, at) ?? 1);
+  }
+
+  /** Out of a Purge round: the camera follows a soldier still standing, over the shoulder. */
+  private watchFrom(players: readonly PlayerState[], local: PlayerState, playing: boolean, input: FeelFrameInput): Vec3 | undefined {
+    if (!playing || local.alive || local.role !== 'human' || this.snapshot?.mode !== 'purge') return undefined;
+    const mate = players.find(p => p.id === this.watching && p.alive) ?? players.find(p => p.role === 'human' && p.alive && p.id !== local.id);
+    this.watching = mate?.id;
+    if (!mate) return undefined;
+    const c = Math.cos(input.pitch), back = { x: Math.sin(input.yaw) * c, y: -Math.sin(input.pitch), z: Math.cos(input.yaw) * c };
+    const head = { x: mate.position.x, y: mate.position.y + 1.7, z: mate.position.z }, reach = Math.max(0.3, rayWallDistance(this.map, head, back, 2.6) - 0.25);
+    return { x: head.x + back.x * reach, y: head.y + back.y * reach, z: head.z + back.z * reach };
+  }
+
+  /** The local Unseen leapt, caught hold or came down. */
+  private moved(moment: UnseenMoment): void {
+    if (moment === 'leap') { this.lastFall = 0; this.foreseen = undefined; this.audio.pounce?.(undefined); this.world.creatureMoment?.('leap'); return; }
+    if (moment === 'grip') {
+      // No shake: the weight goes on into the surface for a moment, and the arms take it up.
+      const n = this.unseen.motion.grip, hard = Math.min(1, this.unseen.impact / FEEL_TUNING.hardImpact);
+      this.audio.clingScrape?.(undefined);
+      if (n) { this.braceAlong = { ...n }; this.braceSpeed += FEEL_TUNING.brace * hard * Math.E * FEEL_TUNING.braceRate; }
+      this.world.creatureMoment?.('grip', hard);
+      this.lastFall = 0;
+      return;
+    }
+    // The dip of the eye on landing is the camera's own (camera.ts), scaled by the fall.
+    this.world.creatureMoment?.('land', Math.max(0.2, Math.min(1, -this.lastFall / FEEL_TUNING.hardImpact)));
+    if (this.lastFall < -5) this.audio.pounceLand?.(undefined);
+    this.lastFall = 0;
+  }
+
+  /** Tells the hands what the body does. A leap also looks ahead, now and then, for what it is about to catch. */
+  private creature(body: UnseenMotion | undefined, intent: MovementIntent & { pitch?: number }, velocity: Vec3, crouch: boolean, localNow: number): void {
+    const at = this.unseen.body;
+    if (!body || !at) { this.world.setCreature?.(undefined); return; }
+    if (!body.leaping) this.foreseen = undefined;
+    else if (!this.foreseen || localNow - this.foreseen.at > 70) this.foreseen = { at: localNow, hit: this.unseen.foresee({ ...intent, pitch: intent.pitch ?? 0 }) };
+    const hit = this.foreseen?.hit;
+    this.world.setCreature?.({
+      velocity, air: body.air, leaping: body.leaping, crouch, stamina: body.stamina,
+      reaches: this.reaches + this.crawled / FEEL_TUNING.crawlStride,
+      grip: body.grip && surfaceOf(at, body.grip),
+      ahead: hit && { ...hit, seconds: Math.max(0, hit.seconds - (localNow - this.foreseen!.at) / 1000) },
+    });
+  }
+
+  /** What others hear of the Unseen's climbing: claws overhead, and the thud when it comes down. */
+  private remoteClimbs(players: readonly PlayerState[], me: Vec3 | undefined): void {
+    for (const p of players) {
+      if (p.role !== 'entity' || p.id === this.localId) continue;
+      const was = this.remoteLeaps.get(p.id);
+      const { x, y, z } = p.position;
+      if (!was) { this.remoteLeaps.set(p.id, { leaping: !!p.leaping, x, y, z, crawled: 0 }); continue; }
+      const step = Math.hypot(x - was.x, y - was.y, z - was.z);
+      if (p.cling && p.alive && step < 1) {
+        was.crawled += step;
+        if (was.crawled > FEEL_TUNING.crawlStride) { was.crawled = 0; this.audio.clingScrape?.(p.position, 0.6); }
+      }
+      if (was.leaping && !p.leaping && !p.cling && p.alive) {
+        this.audio.pounceLand?.(p.position); this.world.playWave3Effect?.('pounceLand', p.position);
+        const d = me ? Math.hypot(x - me.x, z - me.z) : Infinity;
+        if (d < FEEL_TUNING.pounceShakeRange) this.camera.addTrauma(0.2 * (1 - d / FEEL_TUNING.pounceShakeRange));
+      }
+      Object.assign(was, { leaping: !!p.leaping, x, y, z });
+    }
   }
 
   private remoteFootsteps(players: PlayerState[], dt: number): void {
@@ -1330,6 +1480,7 @@ export class FeelController {
 
   private noise(noise: NoiseState): void {
     const role = this.localPlayer()?.role;
+    if (noise.id.startsWith(REACTIVE_NOISE)) return; // It has a voice of its own (reactiveSounds).
     switch (noise.kind) {
       case 'footsteps':
       case 'decoy':
@@ -1358,12 +1509,6 @@ export class FeelController {
         break;
     }
   }
-}
-
-/** True while the server owns the local motion outright (wall-cling or mid-pounce). */
-export function wave3Locked(player: Pick<PlayerState, 'alive' | 'cling' | 'pounce'>, serverNow: number): boolean {
-  if (!player.alive) return false;
-  return !!player.cling || (!!player.pounce && serverNow < player.pounce.endsAt);
 }
 
 function omenFromText(text: string | undefined): OmenKind | undefined {

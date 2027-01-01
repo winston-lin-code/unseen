@@ -21,7 +21,7 @@ function player(id: string, name: string, r: Role, extra: Partial<PlayerState> =
 
 function snapshotFor(phase: RoomSnapshot['phase']): RoomSnapshot {
   const me = role === 'entity'
-    ? player('me', 'Rook', 'entity', { health: 410, maxHealth: 730, cling: params.has('cling') ? { normal: { x: 1, z: 0 }, since: now - 2000, until: now + 11_000 } : undefined, hunger: 0.6, cooldowns: { pounce: now + 4000 } })
+    ? player('me', 'Rook', 'entity', { health: 410, maxHealth: 730, cling: params.has('cling') ? { normal: { x: 1, y: 0, z: 0 }, since: now - 2000 } : undefined, hunger: 0.6, cooldowns: { pounce: now + 4000 } })
     : player('me', 'Mara', 'human', mode === 'purge'
       ? { primary: 'shotgun', weapon: { primary: 'shotgun', equipped: params.get('weapon') === 'pistol' ? 'pistol' : 'shotgun', ammo: { shotgun: { mag: Number(params.get('mag') ?? 2), reserve: 18 }, pistol: { mag: 9, reserve: null as unknown as number } }, reloadUntil: params.has('reload') ? now + 1200 : undefined }, battery: 0.7, flashlightOn: true, knockedUntil: params.has('knocked') ? now + 1200 : undefined }
       : { tool: 'scanner', toolCharges: 3, battery: 0.8, flashlightOn: true, flares: 2, cooldowns: { tool: now + 5000 } });

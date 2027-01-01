@@ -5,6 +5,7 @@
  * and `update` allocates nothing.
  */
 import * as THREE from 'three';
+import { UNSEEN_HEIGHT } from '../../shared/unseenMove';
 import type { PlayerState } from '../../shared/protocol';
 import { Avatar, type AvatarContext, veilOf } from './avatarBase';
 import { BONE, createUnseenSkeleton, REST, unseenBodyGeometry } from './unseenBody';
@@ -33,8 +34,8 @@ export function unseenWarp(speed: number, distance: number, cling: number): numb
 
 /** Sculpted at 2 m; it should have to stoop under a door frame. */
 const SCALE = 1.1;
-/** The server puts a clinging player at eye height on the wall; the body hangs around that point. */
-const CLING_DROP = 1.2;
+/** Length of the body laid out flat under a ceiling. */
+const LAID_OUT = 1.9;
 /** Cover while a focused beam is burning the veil, and at the peak of a shot or photo hit. */
 const BURN_COVER = 0.44;
 const HIT_COVER = 0.52;
@@ -89,6 +90,8 @@ export class UnseenAvatar extends Avatar {
   private hitFlare = 0;
   private cling = 0;
   private clingYaw = 0;
+  /** 0 upright .. 1 spread under a ceiling. */
+  private flat = 0;
   private leap = 0;
   private crouch = 0;
   private menace = 0;
@@ -133,16 +136,19 @@ export class UnseenAvatar extends Avatar {
   update(player: PlayerState, now: number, time: number, dt: number, visible: boolean) {
     this.track(player, dt);
     const serverNow = this.ctx.serverNow ?? now;
-    // Wall-cling: hang on the wall at cling height, back to the wall, facing out along its normal.
+    // Clinging: back to the wall, facing out along its normal; under a ceiling the same pose laid flat, face down.
     const clinging = !!player.cling && player.alive;
-    if (player.cling) this.clingYaw = Math.atan2(-player.cling.normal.x, -player.cling.normal.z);
+    const overhead = clinging && player.cling!.normal.y < 0;
+    if (player.cling) this.clingYaw = overhead ? player.rotation : Math.atan2(-player.cling.normal.x, -player.cling.normal.z);
+    this.flat = ease(this.flat, overhead ? 1 : 0, 10, dt);
     this.cling = ease(this.cling, clinging ? 1 : 0, 9, dt);
-    const pouncing = !!player.pounce && serverNow < player.pounce.endsAt;
+    const pouncing = !!player.leaping && player.alive;
     this.leap = ease(this.leap, pouncing ? 1 : 0, 13, dt);
     this.crouch = ease(this.crouch, player.crouching && !clinging ? 1 : 0, 8, dt);
     const yaw = clinging ? this.clingYaw : player.rotation;
-    this.group.position.set(player.position.x, player.position.y - CLING_DROP * smooth(this.cling), player.position.z);
-    this.group.rotation.y = yaw;
+    const flat = smooth(this.flat), half = LAID_OUT / 2 * flat;
+    this.group.position.set(player.position.x + Math.sin(yaw) * half, player.position.y + (UNSEEN_HEIGHT - 0.3) * flat, player.position.z + Math.cos(yaw) * half);
+    this.group.rotation.set(-Math.PI / 2 * flat, yaw, 0, 'YXZ');
     this.group.visible = visible;
     this.trackVelocity(player, yaw, dt);
 
@@ -158,7 +164,7 @@ export class UnseenAvatar extends Avatar {
     this.hitFlare = Math.max(0, this.hitFlare - dt * 1.5);
     const exposed = (player.exposedUntil ?? 0) > serverNow;
     this.glint = ease(this.glint, exposed ? 1 : 0, exposed ? 9 : 3.5, dt);
-    this.menace = ease(this.menace, target === 1 && player.alive ? 1 : 0, 5, dt);
+    this.menace = ease(this.menace, (target === 1 || !!player.stabAt) && player.alive ? 1 : 0, 5, dt);
     this.fall = player.alive ? 0 : Math.min(1, this.fall + dt * 1.3);
     if (!visible) return;
 

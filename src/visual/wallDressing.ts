@@ -142,7 +142,7 @@ export function dressWalls(group: THREE.Group, map: GrayboxMap) {
         if (look.skirt !== undefined) box(width, 0.17, 0.05, look.skirt, mid, base + 0.085, 0.045);
         if (look.cornice) { box(width, 0.16, 0.16, look.cornice, mid, top - 0.1, 0.08); box(width, 0.08, 0.08, look.cornice, mid, top - 0.24, 0.04); }
         if (look.neon) for (const [y, g] of [[2.75, 1], [2.63, 0.45]] as const) if (hash01(`${wall.id}:${side}:${run}`) > 0.25) box(width - 0.2, 0.035, 0.03, look.neon, mid, base + y, 0.05, g);
-        if (look.siding) for (let y = 0.24; y < high - 0.1; y += 0.32) box(width, 0.035, 0.045, look.siding, mid, base + y, 0.02);
+        if (look.siding && !(map.id === 'hollow-lane' && wall.material === 'brick')) for (let y = 0.24; y < high - 0.1; y += 0.32) box(width, 0.035, 0.045, look.siding, mid, base + y, 0.02);
         if (look.pipes) { box(width, 0.13, 0.13, look.pipes, mid, top - 0.5, 0.16); box(width, 0.07, 0.07, 0x3f4a4a, mid, top - 0.72, 0.12); if (side > 0) box(width, 0.05, 0.3, 0x35393a, mid, top - 0.25, 0.2); }
       }
     }

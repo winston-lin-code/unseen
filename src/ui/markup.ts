@@ -2,9 +2,12 @@
 import { VOICE_DISCLOSURE_TEXT } from '../../shared/voiceProtocol';
 import { METER_BARS, micMarkup } from '../voice/ui';
 import type { AbilityName, Mode, PlayerState, Role, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
+import { clockRule, winSentence } from '../../shared/outcomes';
+import { LEAP_COST } from '../../shared/unseenMove';
+import { reelHeadline } from '../reel/reelMath';
 import { MAP_IDS, getMap } from '../../shared/maps/registry';
 import { AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
-import { DEFAULT_TOOL, PRIMARY_WEAPONS, PURGE_ROUND_MS, TOOL_KINDS, type PrimaryWeapon, type ToolKind } from '../../shared/wave3';
+import { DEFAULT_TOOL, NEXT_ROUND_MS, PRIMARY_WEAPONS, PURGE_ROUND_MS, TOOL_KINDS, type PrimaryWeapon, type ToolKind } from '../../shared/wave3';
 import { type ContainmentView, type InteractionPrompt, type KeycapSlot, type LightView, loadoutLabel, resolveRoundWinner, roleDisplayName, secondsText, TOOL_COPY, type WardDisplayState, WEAPON_COPY } from './hudState';
 import { icon, keycapIcon, toolIcon } from './icons';
 
@@ -37,20 +40,20 @@ export const ROLE_COPY:Record<Role,{name:string;line:string}>={
 
 /** Purge: soldiers with guns vs a killable Unseen. */
 export const PURGE_ROLE_COPY:Record<Role,{name:string;line:string}>={
-  human:{name:'Soldier',line:'Kill the Unseen before time runs out. Every shot gives away where you are: stick together and revive the downed.'},
-  entity:{name:'The Unseen',line:'You can die here. Down every soldier or outlast the clock. Pounce from walls, and feed on the downed to heal.'},
+  human:{name:'Soldier',line:'Kill the Unseen before time runs out, or it wins. Nobody gets back up, so cover each other, and look up.'},
+  entity:{name:'The Unseen',line:'Fast, nearly invisible, and easy to kill once seen. Leap between walls and ceilings, take them one by one, and feed on the bodies to heal.'},
 };
 
 export interface RoleBrief { goal:string; actions:Array<{keys:string[];text:string}> }
 
 /** Round-start teaching: one goal and the three actions that reach it. Everything else is in the controls list. */
 export function getRoleBrief(mode:Mode,role:Role):RoleBrief {
-  const pounce={keys:['Space'],text:'cling to a wall, then click to pounce'};
+  const pounce={keys:['Space'],text:'leap where you look. You stick to walls and ceilings'};
   if(role==='entity')return mode==='purge'
-    ?{goal:'Down every soldier, or outlast the clock.',actions:[{keys:['Click'],text:'slash'},pounce,{keys:['E'],text:'feed on a downed soldier to heal'}]}
+    ?{goal:'Take every soldier, or outlast the clock.',actions:[pounce,{keys:['Click'],text:'slash. Right-click winds up a stab that kills'},{keys:['E'],text:'feed on a body to heal'}]}
     :{goal:mode==='sandbox'?'Free play: try everything.':'Put out every ward. Stay out of the light.',actions:[{keys:['E'],text:'snuff a lit ward'},{keys:['Click'],text:'slash'},pounce]};
   return mode==='purge'
-    ?{goal:'Kill the Unseen before time runs out.',actions:[{keys:['Click'],text:'fire'},{keys:['R'],text:'reload'},{keys:['E'],text:'revive a downed soldier'}]}
+    ?{goal:'Kill the Unseen before time runs out.',actions:[{keys:['Click'],text:'fire'},{keys:['R'],text:'reload'},{keys:['G'],text:'set a trip alarm on a wall'}]}
     :{goal:mode==='sandbox'?'Free play: try everything.':'Light every ward, then bind the Unseen.',actions:[{keys:['E'],text:'take a flame, place it at a dark ward'},{keys:['Right-click'],text:'hold to burn the Unseen with your light'},{keys:['Click'],text:'flare when it is close'}]};
 }
 
@@ -59,27 +62,27 @@ export function getRoleCopy(role:Role,mode?:Mode):{name:string;line:string} {
 }
 
 export const MODE_COPY:Record<Mode,{name:string;title:string;option:string;hint:string}>={
-  hunt:{name:'Hunt',title:'THE HUNT',option:'Hunt — carry the flame, bind the Unseen',hint:`All wards lit: one bind wins it for the humans. All dark for ${secondsText(LONG_DARK_MS)}: the Unseen wins. At time-out, ${TIMER_WIN_LIT_WARDS}+ lit wards = humans win.`},
-  purge:{name:'Purge',title:'THE PURGE',option:'Purge — soldiers vs a killable Unseen',hint:'Soldiers win by killing the Unseen. It wins by downing every soldier or surviving the clock.'},
+  hunt:{name:'Hunt',title:'THE HUNT',option:'Hunt — carry the flame, bind the Unseen',hint:`${winSentence('hunt','humans')} ${winSentence('hunt','entity')}`},
+  purge:{name:'Purge',title:'THE PURGE',option:'Purge — guns against the Unseen',hint:`${winSentence('purge','humans')} ${winSentence('purge','entity')} No revives. Kill it and you play it next.`},
   sandbox:{name:'Sandbox',title:'SANDBOX',option:'Sandbox — free play, no win condition',hint:'Free play. Downed humans get back up after a moment.'},
 };
 
 export function getObjectiveText(mode:Mode,role:Role,respawn:boolean,goal=4):string {
   if(mode==='sandbox')return 'Sandbox: explore, try every ability, throw things. No win condition.';
   if(mode==='purge')return role==='human'
-    ?'Kill the Unseen before time runs out. Gunfire gives you away: stay together and revive the downed (E).'
-    :'Down every soldier, or survive until time-out. Feed on the downed (E) to heal.';
+    ?'Kill the Unseen before time runs out. Nobody gets back up: stay together, watch the walls and ceilings.'
+    :'Take every soldier, or survive until time-out. Feed on the bodies (E) to heal.';
   void goal;
   if(role==='human')return `Carry the flame between wards. Light them all, then bind the Unseen. (${TIMER_WIN_LIT_WARDS}+ lit at time-out also wins.)`;
   return respawn
-    ?'Snuff the wards and lanterns. Bring the Long Dark. (Respawn is on: downed humans come back.)'
-    :`Snuff the wards and lanterns. Bring the Long Dark. (All dark for ${secondsText(LONG_DARK_MS)}, or under ${TIMER_WIN_LIT_WARDS} lit at time-out, and you win.)`;
+    ?`Snuff the wards and lanterns. Bring the Long Dark. (All dark for ${secondsText(LONG_DARK_MS)}, or under ${TIMER_WIN_LIT_WARDS} lit at time-out, and you win. Respawn is on: downed humans come back.)`
+    :`Snuff the wards and lanterns. Bring the Long Dark. (All dark for ${secondsText(LONG_DARK_MS)}, every human down, or under ${TIMER_WIN_LIT_WARDS} lit at time-out, and you win.)`;
 }
 
 /** One-line objective for narrow screens. */
 export function getObjectiveShortText(mode:Mode,role:Role,goal=4):string {
   if(mode==='sandbox')return 'Sandbox · free play';
-  if(mode==='purge')return role==='human'?'Kill the Unseen':'Down every soldier or outlast the clock';
+  if(mode==='purge')return role==='human'?'Kill the Unseen':'Take every soldier or outlast the clock';
   void goal;
   return role==='human'?'Light every ward, then bind the Unseen':'Put out every ward';
 }
@@ -99,15 +102,15 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
   const purge=ctx.mode==='purge';
   const roleEntries:ControlEntry[]=role==='entity'
     ?[
-      {keys:['1','Click'],action:'Slash (hunger empowers it)'},
-      {keys:['Click'],action:'While clinging: pounce (knocks a human down)'},
+      {keys:['Click'],action:purge?'Slash (four kill)':'Slash (hunger empowers it)'},
+      ...(purge?[{keys:['Right-click'],action:'Stab: a loud wind-up, then one blow kills'},{keys:['G'],action:'Throw a pipe bomb (it hurts you too)'}]:[]),
       {keys:['2'],action:'Speak ahead in a stolen voice (none yet: whisper). You steal one when a human talks near you'},
-      {keys:['3'],action:'Disturb nearest prop'},
+      {keys:['3'],action:'Disturb: set off what you face (alarms, bells, windows), or fling the nearest prop'},
       {keys:['F'],action:`Blackout: lights die within ${BLACKOUT_RADIUS} m`},
-      {keys:['Q'],action:'Decoy footsteps ahead'},
-      {keys:['R'],action:'Reveal: a scare that shows you'},
+      {keys:['Q'],action:'Decoy footsteps ahead. At a front door they ring the bell'},
+      purge?{keys:['R'],action:'Sense: see soldiers through walls (keep still)'}:{keys:['R'],action:'Reveal: a scare that shows you'},
       purge
-        ?{keys:['E'],action:'On a downed soldier: feed (heals you) / wreck the machine / grab'}
+        ?{keys:['E'],action:'On a body: feed (heals you) / wreck the machine / grab'}
         :{keys:['E'],action:'Snuff lit ward or lantern / wreck the machine / grab'},
     ]
     :purge
@@ -116,7 +119,8 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
         {keys:['R'],action:'Reload'},
         {keys:['Q'],action:'Swap: primary ⇄ pistol'},
         {keys:['F'],action:'Flashlight (uses battery)'},
-        {keys:['E'],action:'Revive a downed teammate / start the machine / grab'},
+        {keys:['G'],action:'Trip alarm: point at a wall within reach'},
+        {keys:['E'],action:'Start the machine / grab'},
         {keys:['V'],action:'Hold: walkie-talkie (the Unseen hears the squelch)'},
       ]
       :[
@@ -133,8 +137,8 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
     {keys:['Mouse'],action:'Look (click game to capture)'},
     {keys:['P'],action:'Full screen'},
     {keys:['Shift'],action:'Sprint'},
-    {keys:['C'],action:role==='entity'?`Crouch (still ${secondsText(AMBUSH_STILL_MS)} = harder slash) · on a wall: let go`:'Crouch'},
-    {keys:['Space'],action:role==='entity'?'Jump · next to a wall: cling / let go':'Jump'},
+    {keys:['C'],action:role==='entity'?`Crouch (still ${secondsText(AMBUSH_STILL_MS)} = harder slash) · on a wall or ceiling: let go`:'Crouch'},
+    {keys:['Space'],action:role==='entity'?'Leap where you look · you stick to walls and ceilings, WASD crawls':'Jump'},
     ...roleEntries,
     {keys:['Click'],action:'Throw held prop'},
     {keys:['Enter'],action:'Chat'},
@@ -155,8 +159,8 @@ export interface AbilityKey { key:string; label:string; alt?:string; ability?:Ab
 export function getAbilityKeys(role:Role,echo=false,ctx?:LoadoutContext):AbilityKey[] {
   if(echo&&role==='human')return [{key:'Q',label:'Ping',ability:'ping'}];
   if(ctx){
-    if(role==='entity')return [{key:'Click',label:'Slash',ability:'attack',slot:'click'},{key:'Space',label:'Cling',ability:'cling',slot:'space'},{key:'E',label:ctx.mode==='purge'?'Feed':'Snuff',slot:'use'},{key:'F',label:'Blackout',ability:'blackout',slot:'blackout',minor:true},{key:'Q',label:'Decoy',ability:'decoy',slot:'decoy',minor:true},{key:'R',label:'Reveal',ability:'reveal',minor:true},{key:'2',label:'Mimic',ability:'whisper',minor:true},{key:'3',label:'Disturb',ability:'disturb',minor:true}];
-    if(ctx.mode==='purge')return [{key:'Click',label:'Fire',slot:'click'},{key:'R',label:'Reload',ability:'reload',slot:'reload'},{key:'E',label:'Revive',slot:'use'},{key:'Q',label:'Swap',ability:'swap',minor:true},{key:'F',label:'Light',ability:'flashlight',minor:true},{key:'V',label:'Radio',minor:true}];
+    if(role==='entity')return [{key:'Click',label:'Slash',ability:'attack',slot:'click'},{key:'Space',label:'Leap',slot:'space'},...(ctx.mode==='purge'?[{key:'RMB',label:'Stab',ability:'stab'} as AbilityKey]:[]),{key:'E',label:ctx.mode==='purge'?'Feed':'Snuff',slot:'use'},...(ctx.mode==='purge'?[{key:'G',label:'Bomb',ability:'bomb',minor:true},{key:'R',label:'Sense',ability:'sense',minor:true}] as AbilityKey[]:[]),{key:'F',label:'Blackout',ability:'blackout',slot:'blackout',minor:true},{key:'Q',label:'Decoy',ability:'decoy',slot:'decoy',minor:true},...(ctx.mode==='purge'?[]:[{key:'R',label:'Reveal',ability:'reveal',minor:true} as AbilityKey]),{key:'2',label:'Mimic',ability:'whisper',minor:true},{key:'3',label:'Disturb',ability:'disturb',slot:'disturb',minor:true}];
+    if(ctx.mode==='purge')return [{key:'Click',label:'Fire',slot:'click'},{key:'R',label:'Reload',ability:'reload',slot:'reload'},{key:'E',label:'Use',slot:'use'},{key:'G',label:'Alarm',ability:'alarm',minor:true},{key:'Q',label:'Swap',ability:'swap',minor:true},{key:'F',label:'Light',ability:'flashlight',minor:true},{key:'V',label:'Radio',minor:true}];
     return [{key:'E',label:'Use',slot:'use'},{key:'RMB',label:'Focus',slot:'focus'},{key:'Click',label:'Flare',ability:'flare',slot:'click'},{key:'F',label:'Light',ability:'flashlight',minor:true},{key:'Q',label:'Scan',ability:'motion',minor:true},{key:'G',label:ctx.tool?TOOL_COPY[ctx.tool]?.key??'Tool':'Tool',ability:'tool',minor:true},{key:'V',label:'Radio',minor:true}];
   }
   return role==='entity'
@@ -165,7 +169,7 @@ export function getAbilityKeys(role:Role,echo=false,ctx?:LoadoutContext):Ability
 }
 
 function abilityMarkup(a:AbilityKey):string {
-  return `<div class="ability${a.minor?' minor':''}"${a.ability?` data-ability="${a.ability}"`:''}${a.slot?` data-slot="${a.slot}"`:''}><span class="ability-icon" data-icon="${escapeHtml(a.label)}">${icon(keycapIcon(a.label,a.slot))}</span><kbd>${escapeHtml(a.key)}</kbd><small>${escapeHtml(a.label)}</small>${a.ability?'<span class="cd" aria-hidden="true"></span>':''}${a.ability==='tool'?'<span class="charges hidden" aria-hidden="true"></span>':a.ability==='flare'?'<span id="flarePips" class="charges"></span>':''}</div>`;
+  return `<div class="ability${a.minor?' minor':''}"${a.ability?` data-ability="${a.ability}"`:''}${a.slot?` data-slot="${a.slot}"`:''}><span class="ability-icon" data-icon="${escapeHtml(a.label)}">${icon(keycapIcon(a.label,a.slot))}</span><kbd>${escapeHtml(a.key)}</kbd><small>${escapeHtml(a.label)}</small>${a.ability?'<span class="cd" aria-hidden="true"></span>':''}${a.ability==='tool'||a.ability==='bomb'||a.ability==='alarm'?'<span class="charges hidden" aria-hidden="true"></span>':a.ability==='flare'?'<span id="flarePips" class="charges"></span>':''}</div>`;
 }
 
 /** Keycaps in two groups, so a narrow HUD breaks between groups and never strands a single key. */
@@ -180,11 +184,11 @@ function kbd(keys:string[]):string {
 
 const HOW_TO_PLAY=`<ol class="howto-steps">
 <li><strong>One player is the Unseen</strong>, nearly invisible. Everyone else works together against it.</li>
-<li><strong>Hunt: carry the flame.</strong> <kbd>E</kbd> at a lit ward takes a flame, <kbd>E</kbd> at a dark ward places it. A dropped lantern dies in ${secondsText(LANTERN_GUTTER_MS)}. Light every ward and one bind wins. The Unseen snuffs wards with <kbd>E</kbd>: all dark for ${secondsText(LONG_DARK_MS)} and it wins. At time-out, ${TIMER_WIN_LIT_WARDS}+ lit wards = humans win.</li>
+<li><strong>Hunt: carry the flame.</strong> <kbd>E</kbd> at a lit ward takes a flame, <kbd>E</kbd> at a dark ward places it. A dropped lantern dies in ${secondsText(LANTERN_GUTTER_MS)}. The Unseen snuffs wards with <kbd>E</kbd>. ${winSentence('hunt','humans')} ${winSentence('hunt','entity')}</li>
 <li><strong>Hunt: light is the weapon.</strong> Hold <kbd>Right-click</kbd> to focus your beam and <kbd>Click</kbd> to flare: both burn its veil. Once it is <strong>unveiled</strong>, get within ${BIND_RANGE} m and press <kbd>E</kbd> to bind it.</li>
 <li><strong>Hunt: tools.</strong> Pick one in the lobby, use it with <kbd>G</kbd>. The fallen become <strong>Echoes</strong> who can ping the Unseen with <kbd>Q</kbd> until a friend revives them with <kbd>E</kbd>.</li>
-<li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>E</kbd> revive. Kill it to win. It wins by downing every soldier or surviving the clock.</li>
-<li><strong>Playing the Unseen:</strong> <kbd>Click</kbd> slashes. <kbd>Space</kbd> at a wall clings to it, then <kbd>Click</kbd> pounces. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a downed soldier feeds and heals you.</li>
+<li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>G</kbd> trip alarm. ${winSentence('purge','humans')} ${winSentence('purge','entity')} Nobody is revived. Whoever kills the Unseen plays it next, and the next round starts by itself after ${secondsText(NEXT_ROUND_MS)}.</li>
+<li><strong>Playing the Unseen:</strong> <kbd>Space</kbd> leaps where you look and you stick to the wall or ceiling you hit: <kbd>WASD</kbd> crawls, <kbd>Space</kbd> leaps off, <kbd>C</kbd> lets go. <kbd>Click</kbd> slashes. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a body feeds and heals you, <kbd>Right-click</kbd> winds up a killing stab, <kbd>G</kbd> throws a pipe bomb and <kbd>R</kbd> senses soldiers through walls while you keep still.</li>
 <li><strong>Every place has one great machine</strong> (the cross-shaped mark on your map). Humans start it with <kbd>E</kbd>: while it runs, its light burns the Unseen. The Unseen can wreck it.</li>
 <li><strong>Fear is a signal.</strong> Whipping around, a shaking voice, and being hurt, alone or in the dark all raise it. When the Unseen stands still it hears frightened hearts, and it can whisper to the most scared player alone, and they start to see and hear things nobody else does. Ask your friends. Stay together in the light to calm down.</li>
 <li><strong>Omens</strong> bend one rule for a short while. Read the banner at the top.</li>
@@ -255,13 +259,19 @@ export interface LobbyModel {
   result?:string;
   /** Server-declared winner of the last round, when the server sends one. */
   winner?:ServerRoundWinner;
+  /** Mode that round was played in (the host may have switched since). */
+  resultMode?:Mode;
 }
 
-const RESULT_HEADLINE={human:'HUMANS WIN',entity:'THE UNSEEN WINS',neutral:'ROUND OVER'} as const;
-
-export function renderResultMarkup(result:string,serverWinner?:ServerRoundWinner):string {
+export function renderResultMarkup(result:string,serverWinner?:ServerRoundWinner,mode?:Mode):string {
   const winner=resolveRoundWinner(serverWinner,result);
-  return `<div class="result-card result-${winner}" role="status"><div class="result-kicker">Last round</div><div class="result-headline">${RESULT_HEADLINE[winner]}</div><div class="result-text">${escapeHtml(result)}</div></div>`;
+  return `<div class="result-card result-${winner}" role="status"><div class="result-kicker">Last round</div><div class="result-headline">${reelHeadline(winner==='human'?'humans':winner==='entity'?'entity':'none',mode)}</div><div class="result-text">${escapeHtml(result)}</div></div>`;
+}
+
+/** Who hunts next: whoever killed the Unseen, or the Unseen itself when it earned another round. */
+export function nextUnseenText(snapshot:Pick<RoomSnapshot,'players'|'nextEntityId'>,localId:string):string {
+  const next=snapshot.players.find(p=>p.id===snapshot.nextEntityId);
+  return !next?'':next.id===localId?'You play the Unseen.':`${next.name} plays the Unseen.`;
 }
 
 function playerRow(p:PlayerState,snapshot:RoomSnapshot,localId:string,host:boolean):string {
@@ -275,8 +285,14 @@ function playerRow(p:PlayerState,snapshot:RoomSnapshot,localId:string,host:boole
   return `<li class="player-row${isYou?' is-you':''}"><span class="player-name">${name}${isYou?'<span class="you-tag">You</span>':''}${isHost?'<span class="host-tag" title="Host">Host</span>':''}</span><span class="player-side">${gear?`<span class="loadout-tag" title="Loadout">${escapeHtml(gear)}</span>`:''}${host?'':`<span class="player-role role-badge-${p.role}">${escapeHtml(side)}</span>`}${assign}</span></li>`;
 }
 
+/** Between Purge rounds the roster already shows the next round's sides, as the line above it says. */
+function withNextRoles(snapshot:RoomSnapshot):RoomSnapshot {
+  const next=snapshot.mode==='purge'?snapshot.nextEntityId:undefined;
+  return next&&snapshot.players.some(p=>p.id===next)?{...snapshot,players:snapshot.players.map(p=>({...p,role:p.id===next?'entity':'human'}))}:snapshot;
+}
+
 export function renderRoomLobbyMarkup(model:LobbyModel):string {
-  const {snapshot,localId}=model;
+  const {localId}=model,snapshot=withNextRoles(model.snapshot);
   const host=snapshot.hostId===localId;
   const local=snapshot.players.find(p=>p.id===localId);
   const dis=host?'':' disabled';
@@ -285,7 +301,7 @@ export function renderRoomLobbyMarkup(model:LobbyModel):string {
   const mapOptions=getMapOptions();
   const currentMap=mapOptions.find(m=>m.id===snapshot.mapId);
   const hostName=snapshot.players.find(p=>p.id===snapshot.hostId)?.name??'the host';
-  const roundOptions=snapshot.mode==='purge'?[...new Set([300000,PURGE_ROUND_MS,600000])]:[600000,900000,1200000];
+  const roundOptions=snapshot.mode==='purge'?[...new Set([PURGE_ROUND_MS,360000,480000])]:[600000,900000,1200000];
   const modeCopy=MODE_COPY[snapshot.mode]??MODE_COPY.hunt;
   if(!roundOptions.includes(s.roundLength))roundOptions.push(s.roundLength);
   roundOptions.sort((a,b)=>a-b);
@@ -294,14 +310,15 @@ export function renderRoomLobbyMarkup(model:LobbyModel):string {
 <div class="room-head-text"><div class="brand">${host?'YOU ARE HOSTING':'JOINED'} // ${snapshot.players.length}/8 PLAYERS</div><h1 class="title title-sm" data-text="${modeCopy.title}">${modeCopy.title}</h1><p class="tagline">${escapeHtml(currentMap?.name??'Unknown map')} · ${snapshot.mode==='sandbox'?'no timer, no pressure':`${Math.round(s.roundLength/60000)} min round`}</p></div>
 <div class="room-code-card"><div class="room-code-label"><div class="section-title">Room code</div><div id="copyStatus" class="copy-status" role="status"></div></div><div class="room-code" id="roomCode" aria-label="Room code ${code.split('').join(' ')}">${code}</div><div class="copy-row"><button id="copyInvite" class="secondary" type="button">Copy invite link</button><button id="copyCode" class="secondary" type="button">Copy code</button></div></div>
 </header>
-${model.result?renderResultMarkup(model.result,model.winner):''}
+${model.result?renderResultMarkup(model.result,model.winner,model.resultMode??snapshot.mode):''}
+${snapshot.nextRoundAt?`<p class="next-round" id="nextRound" role="status"><strong id="nextRoundTime"></strong> <span>${escapeHtml(nextUnseenText(snapshot,localId))}</span></p>`:''}
 ${renderLoadoutMarkup({mode:snapshot.mode,local})}
 <div class="lobby-grid">
 <section class="players" aria-labelledby="playersHeading"><div class="section-title" id="playersHeading">Players ${snapshot.players.length}/8${host?' · tap a role to assign':''}</div><ul class="player-list">${snapshot.players.map(p=>playerRow(p,snapshot,localId,host)).join('')}</ul>${snapshot.players.length<2?'<p class="muted small">Waiting for friends? Send the invite link. You can also start solo to explore.</p>':''}</section>
 <section class="settings" aria-labelledby="settingsHeading"><div class="section-title" id="settingsHeading">${host?'Host settings':`Settings · set by ${escapeHtml(hostName)}`}</div>
 <label class="setting"><span>Map</span><select id="map"${dis}>${mapOptions.map(m=>`<option value="${escapeHtml(m.id)}"${m.id===snapshot.mapId?' selected':''}>${escapeHtml(m.name)}</option>`).join('')}</select></label>
 ${currentMap?.blurb?`<p class="setting-hint">${escapeHtml(currentMap.blurb)}</p>`:''}
-<label class="setting setting-mode"><span>Mode</span><select id="mode"${dis}>${(['hunt','purge','sandbox'] as Mode[]).map(m=>`<option value="${m}"${snapshot.mode===m?' selected':''}>${escapeHtml(MODE_COPY[m].option)}</option>`).join('')}</select></label>
+<label class="setting setting-mode"><span>Mode</span><select id="mode"${dis}>${(['purge','hunt','sandbox'] as Mode[]).map(m=>`<option value="${m}"${snapshot.mode===m?' selected':''}>${escapeHtml(MODE_COPY[m].option)}</option>`).join('')}</select></label>
 <p class="setting-hint" id="modeHint">${escapeHtml(modeCopy.hint)}</p>
 <label class="setting"><span>Round length</span><select id="roundLength"${dis}>${roundOptions.map(v=>`<option value="${v}"${s.roundLength===v?' selected':''}>${Math.round(v/60000)} min</option>`).join('')}</select></label>
 <label class="setting"><span>${snapshot.mode==='purge'?'Soldier health':'Human health'}</span><input id="health" type="number" min="25" max="200" step="5" value="${s.humanHealth}" inputmode="numeric"${dis}></label>
@@ -310,7 +327,7 @@ ${snapshot.mode==='hunt'?`<label class="setting setting-check"><span>Respawn dow
 </div>
 ${roleCards(local?.role,snapshot.mode)}
 <details class="howto"><summary>How to play</summary>${HOW_TO_PLAY}</details>
-<div class="lobby-actions"><span id="startReason" class="start-reason" role="status">${escapeHtml(host?(model.startReason??'Ready when you are.'):`Waiting for ${hostName} to start.`)}</span><button id="leave" class="secondary" type="button">Leave</button><button id="start" class="primary" type="button"${host&&!model.startReason?'':' disabled'} aria-describedby="startReason">${host?'Start round':'Host starts'}</button></div>
+<div class="lobby-actions"><span id="startReason" class="start-reason" role="status">${escapeHtml(snapshot.nextRoundAt?'The next round starts by itself.':host?(model.startReason??'Ready when you are.'):`Waiting for ${hostName} to start.`)}</span><button id="leave" class="secondary" type="button">Leave</button><button id="start" class="primary" type="button"${host&&!model.startReason?'':' disabled'} aria-describedby="startReason">${host?(snapshot.nextRoundAt?'Start now':'Start round'):'Host starts'}</button></div>
 </div>`;
 }
 
@@ -333,8 +350,7 @@ export function renderHudMarkup(m:HudModel):string {
   const entity=m.role==='entity';
   const purge=m.mode==='purge';
   const soldier=purge&&!entity;
-  const timerLabel=purge?'Time remaining. If the Unseen survives until time-out, it wins.':`Time remaining. ${TIMER_WIN_LIT_WARDS} or more lit wards at time-out means the humans win.`;
-  const timerTitle=purge?'Unseen alive at time-out = it wins':`≥${TIMER_WIN_LIT_WARDS} lit wards at time-out = humans win`;
+  const timerTitle=clockRule(m.mode);
   return `<div class="vignette" id="hudVignette" aria-hidden="true"></div>
 <div class="damage-flash" id="damageFlash" aria-hidden="true"></div>
 <div class="crosshair${entity?' entity':''}${soldier?' soldier':''}" aria-hidden="true"></div>
@@ -344,7 +360,7 @@ export function renderHudMarkup(m:HudModel):string {
 ${entity?`<div id="mimicChip" class="radio-chip mimic-chip hidden"><span class="radio-lamp" aria-hidden="true"></span><span class="radio-text"><strong id="mimicTitle" role="status"></strong><small id="mimicDetail"></small></span><span class="radio-bars" aria-hidden="true">${METER_BARS}</span><span class="radio-charge" aria-hidden="true"><i id="mimicProgress"></i></span></div>`:''}
 <div id="knockOverlay" class="knock-overlay hidden" role="alert"></div>
 <div id="polaroidStack" class="polaroid-stack" aria-live="polite"></div>
-<div class="hud-area hud-tc"><div class="round-line"><span id="roundTimer" class="timer hidden" aria-label="${timerLabel}" title="${timerTitle}"></span><span id="squadCount" class="squad-count hidden"></span></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div><div id="bossBar" class="boss-bar hidden" role="meter" aria-label="${entity?'Your health':'The Unseen health'}" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="boss-row"><span id="bossLabel" class="boss-label">${entity?'Your health':'The Unseen'}</span><span id="bossValue" class="boss-value"></span></div><div class="boss-track"><div id="bossLag" class="boss-lag"></div><div id="bossFill" class="boss-fill"></div></div></div>${entity?'':meter('veil','Its veil','veil-meter enemy-veil')}<div id="omenChip" class="omen-chip hidden" role="status"></div>
+<div class="hud-area hud-tc"><div class="round-line"><span id="roundTimer" class="timer hidden" aria-label="Time remaining. ${timerTitle}" title="${timerTitle}"></span><span id="squadCount" class="squad-count hidden"></span></div><div id="containment" class="containment hidden" aria-label="Containment progress"></div>${entity?'':`<div id="bossBar" class="boss-bar hidden" role="meter" aria-label="The Unseen health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><div class="boss-row"><span id="bossLabel" class="boss-label">The Unseen</span><span id="bossValue" class="boss-value"></span></div><div class="boss-track"><div id="bossLag" class="boss-lag"></div><div id="bossFill" class="boss-fill"></div></div></div>`}${entity?'':meter('veil','Its veil','veil-meter enemy-veil')}<div id="omenChip" class="omen-chip hidden" role="status"></div>
 <div id="phaseBanner" class="phase-banner hidden" role="alert"></div>
 <div id="unveilAlert" class="unveil-alert hidden" role="alert"></div>
 <div id="echoBar" class="echo-bar hidden" role="status"></div>
@@ -355,6 +371,7 @@ ${entity?`<div id="mimicChip" class="radio-chip mimic-chip hidden"><span class="
 ${renderRoleBannerMarkup(m)}
 <div id="channelBar" class="channel-bar hidden" role="status"><div id="channelLabel" class="channel-label"></div><div class="channel-track"><div id="channelFill" class="channel-fill"></div></div></div>
 <div id="interaction" class="interaction hidden"></div>
+<div id="actionNote" class="action-note hidden" role="status"></div>
 <div class="hud-area hud-tl">
 <div id="minimap" class="minimap" role="img" aria-label="Map of the area around you"><span class="minimap-key"><kbd>M</kbd><span class="minimap-key-text">Map</span></span></div>
 <div id="gameInfo" class="game-info role-${m.role}"><div id="gameObjectiveShort" class="game-objective-short"></div><ul id="wardList" class="ward-list hidden" aria-label="Wards"></ul><div id="statusChips" class="status-chips" aria-live="polite"></div></div>
@@ -362,15 +379,18 @@ ${renderRoleBannerMarkup(m)}
 <div class="hud-area hud-feed"><div id="eventFeed" class="event-feed" role="log" aria-live="polite" aria-relevant="additions"></div></div>
 ${renderPauseCardMarkup(m)}
 <div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat</label><input id="chatInput" maxlength="120" placeholder="Enter to chat" autocomplete="off" enterkeyhint="send"></div><div class="vitals"><div id="micMeter" class="mic" aria-label="Your microphone">${micMarkup(true)}</div>${entity
-  ?`<div id="healthRow" class="state-line"><span id="healthLabel"></span></div>${meter('hunger','Hunger','hunger-meter')}${meter('veil','Veil','veil-meter primary-meter')}`
+  ?`<div id="healthRow" class="state-line"><span id="healthLabel"></span></div>${purge?'':meter('hunger','Hunger','hunger-meter')}${meter('stamina','Stamina','stamina-meter',LEAP_COST)}${purge?OWN_HEALTH:meter('veil','Veil','veil-meter primary-meter')}`
   :`<div class="gear">${meter('battery','Battery','battery-meter')}</div><div id="healthRow" class="meter primary-meter health-meter"><span class="meter-label" id="healthLabel"></span><div class="meter-track"><div id="healthFill" class="meter-fill"></div></div><span class="meter-value" id="healthValue"></span></div>`}</div></div>
 <div class="hud-area hud-br">${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
 <div id="downOverlay" class="down-overlay hidden" role="alert"></div>`;
 }
 
-/** Every bar in the HUD: name, bar, number. */
-function meter(id:string,label:string,cls:string):string {
-  return `<div id="${id}Meter" class="meter ${cls} hidden"><span id="${id}Label" class="meter-label">${label}</span><div class="meter-track"><div id="${id}Fill" class="meter-fill"></div></div><span id="${id}Value" class="meter-value"></span></div>`;
+/** Purge: the Unseen's own health, in the same row as a soldier's. Filled by the wave-3 HUD like the soldiers' boss bar. */
+const OWN_HEALTH='<div id="bossBar" class="meter primary-meter own-health hidden" role="meter" aria-label="Your health" aria-valuemin="0" aria-valuemax="100" aria-valuenow="100"><span id="bossLabel" class="meter-label">Health</span><div class="meter-track"><div id="bossLag" class="boss-lag"></div><div id="bossFill" class="boss-fill"></div></div><span id="bossValue" class="meter-value"></span></div>';
+
+/** Every bar in the HUD: name, bar, number. `notch` (0..1) marks an amount that matters, like the price of a leap. */
+function meter(id:string,label:string,cls:string,notch?:number):string {
+  return `<div id="${id}Meter" class="meter ${cls} hidden"><span id="${id}Label" class="meter-label">${label}</span><div class="meter-track${notch===undefined?'':` notched" style="--notch:${notch*100}%`}"><div id="${id}Fill" class="meter-fill"></div></div><span id="${id}Value" class="meter-value"></span></div>`;
 }
 
 function briefActions(actions:RoleBrief['actions']):string {
@@ -405,9 +425,7 @@ export function renderWeaponPanelMarkup():string {
 export function getDownMessage(mode:Mode,respawn:boolean,opts:{revivable?:boolean;reviverName?:string}={}):string {
   if(mode==='sandbox')return 'Recovering… you will be back in a moment.';
   if(opts.reviverName)return `Hold on — ${opts.reviverName} is reviving you.`;
-  if(mode==='purge')return opts.revivable
-    ?'Hold on — a soldier can revive you (E). If the Unseen feeds on you first, you are out.'
-    :'You are out for this round. Watch the feed and cheer on the squad.';
+  if(mode==='purge')return 'Watching the squad. You are back next round.';
   if(opts.revivable)return respawn
     ?'Hold on — a teammate can revive you (E), or you return at the next safe spawn.'
     :'Hold on — a teammate can revive you. Call for help in chat.';
@@ -432,7 +450,7 @@ export function renderInteractionPrompt(prompt:InteractionPrompt):string {
     case 'machine':return `<kbd>E</kbd> Start the <strong>${escapeHtml(prompt.label)}</strong> <span class="sep">·</span> <span class="held">its light burns the Unseen</span>`;
     case 'wreck':return `<kbd>E</kbd> Wreck the <strong>${escapeHtml(prompt.label)}</strong>`;
     case 'machineWait':return `<span class="held">${escapeHtml(prompt.label)} ${prompt.wrecked?'wrecked':'cooling down'}: ${prompt.seconds} s</span>`;
-    case 'cling':return '<kbd>Space</kbd> Cling to the wall';
+    case 'reactive':return `<kbd>E</kbd> ${escapeHtml(prompt.verb)} the <strong>${escapeHtml(prompt.noun)}</strong>`;
     case 'grab':return `<kbd>E</kbd> Grab ${escapeHtml(prompt.item)}`;
     case 'feed':return `<kbd>E</kbd> Feed on <strong>${escapeHtml(prompt.name)}</strong> <span class="sep">·</span> <span class="held">heals you</span>`;
     default:return '';

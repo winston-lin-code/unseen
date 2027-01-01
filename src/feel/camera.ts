@@ -86,7 +86,7 @@ export const CAMERA_PROFILES: Record<Role, CameraProfile> = {
   entity: {
     stepLength: 2.1, bobAmplitude: 0.016, sprintBobAmplitude: 0.022, crouchBobAmplitude: 0.01,
     swayAmplitude: 0.018, rollAmplitude: 0.008, referenceSpeed: 5.8, sprintFov: 7, baseFov: 3,
-    breathAmplitude: 0.012, breathRate: 0.9, distortionFov: 1.4, distortionRoll: 0.009, threatFov: 2, landingScale: 0.45,
+    breathAmplitude: 0.012, breathRate: 0.9, distortionFov: 1.4, distortionRoll: 0.009, threatFov: 2, landingScale: 0.8,
   },
 };
 
@@ -256,8 +256,7 @@ export class CameraFeel {
       + CAMERA_STATE_FEEL.exposedFov * Math.max(this.exposedBlend, this.recoil)
       + CAMERA_STATE_FEEL.empoweredFov * this.empoweredBlend * (0.5 + 0.5 * Math.sin(t * CAMERA_STATE_FEEL.empoweredRate * Math.PI * 2));
     if (input.reducedMotion) fov = (profile.baseFov + profile.sprintFov * this.fovSprint) * 0.35;
-    let bobY = (bob + breath + this.landOffset + shake * 0.05 * n2) * motion
-      + (input.reducedMotion ? this.landOffset * 0.25 : 0);
+    let bobY = (bob + breath + this.landOffset + shake * 0.05 * n2) * motion;
     const swayX = clamp((sway + shake * 0.04 * n3) * motion, -CAMERA_LIMITS.maxSway, CAMERA_LIMITS.maxSway);
     const pitchOffset = clamp((this.landOffset * 0.25 + shake * 0.03 * n3 + CAMERA_STATE_FEEL.exposedRecoilPitch * this.recoil * this.recoil + this.kick) * motion, -CAMERA_LIMITS.maxPitch, CAMERA_LIMITS.maxPitch);
 

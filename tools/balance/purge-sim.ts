@@ -1,3 +1,5 @@
+// OUT OF DATE: models Purge as released in 3e668e7 (timed wall-cling, pounce damage, revives). Since then the Unseen
+// climbs freely on stamina, nobody is revived and its health is lower. Run it from that commit, or re-model it first.
 /**
  * Purge balance model: a fast, seeded, headless simulation of soldiers vs the Unseen.
  *

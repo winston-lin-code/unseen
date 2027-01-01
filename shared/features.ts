@@ -104,7 +104,7 @@ export const DECOY_COOLDOWN_MS = 15000;
 export const DECOY_RANGE = 10;
 export const DECOY_MS = 6000;
 
-export const ABILITY_NAMES: readonly AbilityName[] = ['attack','whisper','disturb','reveal','flare','flashlight','motion','blackout','decoy','ping','cling','pounce','tool','reload','swap'];
+export const ABILITY_NAMES: readonly AbilityName[] = ['attack','whisper','disturb','reveal','flare','flashlight','motion','blackout','decoy','ping','pounce','stab','bomb','sense','alarm','tool','reload','swap'];
 export const INTERACT_ACTIONS = ['grab','drop','throw','use'] as const;
 export type InteractAction = typeof INTERACT_ACTIONS[number];
 

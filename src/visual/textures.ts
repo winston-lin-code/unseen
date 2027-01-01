@@ -343,6 +343,21 @@ export class TextureLibrary {
   }
 
   /** Soft radial glow for halos and sprites. */
+  /** A full moon with its seas, for a sky where it hangs low and large. */
+  moon() {
+    return this.special('moon', () => {
+      const [element, ctx] = canvas(256);
+      ctx.beginPath(); ctx.arc(128, 128, 122, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = '#e9ecf4'; ctx.fillRect(0, 0, 256, 256);
+      const rand = seeded(1031);
+      for (const [x, y, r] of [[92, 84, 40], [140, 72, 30], [168, 104, 26], [70, 130, 34], [108, 152, 22], [176, 150, 15]]) for (let i = 0; i < 9; i++) blob(ctx, 256, x + (rand() - 0.5) * r, y + (rand() - 0.5) * r, r * (0.5 + rand() * 0.5), '96,108,142', 0.16);
+      for (let i = 0; i < 26; i++) blob(ctx, 256, rand() * 256, rand() * 256, 3 + rand() * 9, rand() > 0.5 ? '250,250,255' : '130,140,170', 0.35);
+      const texture = new THREE.CanvasTexture(element);
+      texture.colorSpace = THREE.SRGBColorSpace;
+      return texture;
+    });
+  }
+
   glow() {
     return this.special('glow', () => {
       const [element, ctx] = canvas(128);

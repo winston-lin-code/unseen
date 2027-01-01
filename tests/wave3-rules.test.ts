@@ -1,16 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import { getMap } from '../shared/maps/registry.js';
+import { spaceOf } from '../shared/maps/space.js';
 import { nearestWallFace } from '../shared/maps/mapRules.js';
 import type { GrayboxMap } from '../shared/maps/types.js';
 import {
-  CAMERA_RANGE, CLING_HEIGHT, CLING_REACH, HIT_HEIGHT, MAX_REWIND_MS, OMEN_DURATION_MS, OMEN_FIRST_MS, OMEN_GAP_MS, POUNCE_RANGE, WEAPONS,
+  ALARM_REACH, BOMB_DAMAGE, BOMB_RADIUS, CAMERA_RANGE, HIT_HEIGHT, MAX_REWIND_MS, OMEN_DURATION_MS, OMEN_FIRST_MS, OMEN_GAP_MS, WEAPONS,
   type ReelMoment, type ReelMomentKind,
 } from '../shared/wave3.js';
 import {
   FIRE_JITTER_MS, NEAR_MISS_COOLDOWN_MS, PositionHistory, REEL_MAX_BYTES, REEL_MAX_MOMENTS, REEL_PRIORITY, ReelRecorder,
-  cameraCatches, clampPitch, clampRewind, clingFace, createWeaponState, decimateSamples, finishReload, firstTouched, mulberry32, omenActive,
-  omenText, parseLoadout, pelletDirections, pounceEnd, rayCylinderHit, rayWallDistance, scanBand, selectMoments, startOmenSchedule,
-  startReload, stepOmens, swapWeapon, tracePellet, tryFire, viewDirection,
+  alarmBeam, blastDamage, cameraCatches, clampPitch, clampRewind, crossesBeam, createWeaponState, decimateSamples, finishReload, firstTouched, mulberry32, omenActive,
+  omenText, parseLoadout, pelletDirections, rayCylinderHit, rayWallDistance, scanBand, selectMoments, startOmenSchedule,
+  startReload, stepBomb, stepOmens, strikeTarget, swapWeapon, tracePellet, tryFire, viewDirection,
 } from '../shared/wave3Rules.js';
 
 const facility = getMap('research-facility');
@@ -51,7 +52,7 @@ describe('instant camera', () => {
   });
 });
 
-describe('wall-cling faces', () => {
+describe('wall faces', () => {
   it('finds the nearest face and its outward normal', () => {
     const face = nearestWallFace(tiny, 0.8, 0, 0.8)!;
     expect(face.normal).toEqual({ x: 1, z: 0 });
@@ -67,36 +68,49 @@ describe('wall-cling faces', () => {
     expect(face.normal).toEqual({ x: 0, z: -1 });
     expect(nearestWallFace(facility, 16, 10, 0.8)).toBeUndefined();
   });
-  it('reaches a wall from a step away but not from mid-corridor', () => {
-    // tiny's face is at x 0.25. Touching is about 0.4 m, and 0.84 m used to be refused.
-    for (const gap of [0.43, 0.84, CLING_REACH - 0.01]) expect(clingFace(tiny, 0.25 + gap, 0)?.normal).toEqual({ x: 1, z: 0 });
-    expect(clingFace(tiny, 0.25 + CLING_REACH + 0.01, 0)).toBeUndefined();
-    // A 3 m corridor keeps an unclingable middle.
-    expect(CLING_REACH).toBeLessThan(1.5);
+});
+
+describe('the Unseen strikes one body', () => {
+  const from = { x: 0, y: 0, z: 0 }, at = (x: number, z: number, y = 0) => ({ position: { x, y, z } });
+  it('takes the nearest in front, never behind or through a wall', () => {
+    const near = at(0, -1.2), far = at(0.2, -1.9), behind = at(0, 1.2);
+    expect(strikeTarget({ collisions: [] }, from, 0, 0, [far, near, behind], 2.2)).toBe(near);
+    expect(strikeTarget({ collisions: [] }, from, 0, 0, [behind], 2.2)).toBeUndefined();
+    expect(strikeTarget({ collisions: [box(-2, 2, -0.8, -0.6)] }, from, 0, 0, [near], 2.2)).toBeUndefined();
   });
-  it('only clings to things tall enough to hang on', () => {
-    const block = (height: number) => ({
-      collisions: [box(-0.25, 0.25, -5, 5)],
-      geometry: [{ id: 'g', kind: 'cover' as const, position: { x: 0, y: height / 2, z: 0 }, size: { x: 0.5, y: height, z: 10 }, color: 0, collisionId: 'w' }],
-    });
-    expect(clingFace(block(1), 0.8, 0)).toBeUndefined();
-    expect(clingFace(block(CLING_HEIGHT), 0.8, 0)?.collisionId).toBe('w');
-    // A low crate in front does not hide the wall behind it.
-    const crate = { ...box(0.6, 0.7, -5, 5), id: 'crate' };
-    const both = { collisions: [box(-0.25, 0.25, -5, 5), crate], geometry: [...block(3).geometry, { ...block(1).geometry[0], id: 'c', collisionId: 'crate' }] };
-    expect(clingFace(both, 1.1, 0)?.collisionId).toBe('w');
+  it('reaches down from above when it looks down', () => {
+    const below = at(0, -0.5);
+    expect(strikeTarget({ collisions: [] }, { x: 0, y: 2.5, z: 0 }, 0, -1.3, [below], 2.6)).toBe(below);
   });
 });
 
-describe('pounce path', () => {
-  it('leaps the full range in the open and stops before walls', () => {
-    const open = pounceEnd(facility, { x: 16, z: 15 }, 0);
-    expect(open.z).toBeCloseTo(15 - POUNCE_RANGE);
-    // Toward the breakroom-east wall (+Z): stops short of it.
-    const blocked = pounceEnd(facility, { x: 16, z: 15 }, Math.PI);
-    expect(blocked.z).toBeLessThan(16.775 - 0.38 + 1e-9);
-    expect(blocked.z).toBeGreaterThanOrEqual(15);
+describe('pipe bombs and trip alarms', () => {
+  it('hurts most close in and not at all at the edge', () => {
+    expect(blastDamage(1)).toBe(BOMB_DAMAGE);
+    expect(blastDamage(4)).toBeLessThan(BOMB_DAMAGE);
+    expect(blastDamage(BOMB_RADIUS)).toBe(0);
   });
+  it('bounces a bomb off the floor and brings it to rest', () => {
+    const bomb = { position: { x: 16, y: 1.4, z: 13 }, velocity: { x: 0, y: 2, z: 6 } };
+    for (let i = 0; i < 60; i++) stepBomb(spaceOf(facility), bomb, 0.05);
+    expect(bomb.position.y).toBeLessThan(0.2);
+    expect(bomb.position.y).toBeGreaterThan(0);
+    expect(bomb.position.z).toBeLessThan(16.9);
+    expect(Math.hypot(bomb.velocity.x, bomb.velocity.z)).toBeLessThan(0.5);
+  });
+  it('sets an alarm only on a wall in reach, and hears what crosses the beam', () => {
+    const eye = { x: 16, y: 1.6, z: 15.5 };
+    expect(alarmBeam(facility, { ...eye, z: 16.7 - ALARM_REACH - 1.5 }, Math.PI, 0)).toBeUndefined();
+    const beam = alarmBeam(facility, eye, Math.PI, -0.5)!;
+    expect(beam.to.z).toBeLessThan(beam.from.z - 1);
+    const mid = { x: beam.from.x, y: 0, z: (beam.from.z + beam.to.z) / 2 };
+    expect(crossesBeam(beam, mid, 1.1)).toBe(true);
+    expect(crossesBeam(beam, { ...mid, y: 2.5 }, 1.1)).toBe(false);
+    expect(crossesBeam(beam, { ...mid, x: mid.x + 1 }, 1.1)).toBe(false);
+  });
+});
+
+describe('swept paths', () => {
   it('hits the first target swept by the leap', () => {
     const targets = [{ id: 'far', p: { x: 0, z: -6 } }, { id: 'near', p: { x: 0.9, z: -2 } }, { id: 'wide', p: { x: 3, z: -1 } }];
     expect(firstTouched({ x: 0, z: 0 }, { x: 0, z: -8 }, targets, t => t.p, 1.1)?.id).toBe('near');
@@ -162,7 +176,7 @@ describe('ammo, reload and fire interval', () => {
   it('starts full, consumes, enforces interval and refuses the wrong weapon', () => {
     const w = createWeaponState('rifle');
     expect(w.ammo.rifle).toEqual({ mag: 30, reserve: 90 });
-    expect(w.ammo.pistol!.reserve).toBe(Infinity);
+    expect(w.ammo.pistol).toEqual({ mag: 18, reserve: 72 });
     expect(tryFire(w, 'pistol', 1000, 0)).toBe('notEquipped');
     expect(tryFire(w, 'rifle', 1000, 0)).toBeUndefined();
     expect(tryFire(w, 'rifle', 1000 + WEAPONS.rifle.interval - FIRE_JITTER_MS - 1, 1000)).toBe('tooSoon');
@@ -173,27 +187,27 @@ describe('ammo, reload and fire interval', () => {
     const w = createWeaponState('shotgun');
     expect(startReload(w, 0)).toBe(false); // full
     let t = 0;
-    for (let i = 0; i < 6; i++) { expect(tryFire(w, 'shotgun', t, t - 1000)).toBeUndefined(); t += 1000; }
+    for (let i = 0; i < WEAPONS.shotgun.magazine; i++) { expect(tryFire(w, 'shotgun', t, t - 1000)).toBeUndefined(); t += 1000; }
     expect(tryFire(w, 'shotgun', t, 0)).toBe('empty');
     expect(startReload(w, t)).toBe(true);
     expect(tryFire(w, 'shotgun', t + 100, 0)).toBe('reloading');
     expect(finishReload(w, t + WEAPONS.shotgun.reloadMs - 1)).toBe(false);
     expect(finishReload(w, t + WEAPONS.shotgun.reloadMs)).toBe(true);
-    expect(w.ammo.shotgun).toEqual({ mag: 6, reserve: 18 });
+    expect(w.ammo.shotgun).toEqual({ mag: 8, reserve: 24 });
     tryFire(w, 'shotgun', t + 5000, 0);
     expect(startReload(w, t + 5000)).toBe(true);
     expect(swapWeapon(w)).toBe('pistol');
     expect(w.reloadUntil).toBeUndefined();
-    expect(w.ammo.shotgun!.mag).toBe(5);
+    expect(w.ammo.shotgun!.mag).toBe(7);
     expect(swapWeapon(w)).toBe('shotgun');
   });
-  it('pistol reserve is unlimited and an empty primary reserve cannot reload', () => {
+  it('pistol reloads from its own clips and an empty primary reserve cannot reload', () => {
     const w = createWeaponState('rifle');
     swapWeapon(w);
     w.ammo.pistol!.mag = 0;
     expect(startReload(w, 0)).toBe(true);
     finishReload(w, WEAPONS.pistol.reloadMs);
-    expect(w.ammo.pistol).toEqual({ mag: 12, reserve: Infinity });
+    expect(w.ammo.pistol).toEqual({ mag: 18, reserve: 54 });
     swapWeapon(w);
     w.ammo.rifle = { mag: 0, reserve: 0 };
     expect(startReload(w, 10_000)).toBe(false);

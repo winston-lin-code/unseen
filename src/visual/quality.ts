@@ -64,6 +64,11 @@ export function qualityPixelRatio(level: QualityLevel, deviceRatio: number, widt
   return Math.max(0.5, Math.min(profile.maxPixelRatio, safe, byPixels));
 }
 
+/** How far the torch turns down for a surface this close. Beside a ledge the torch can sit below the floor it points at (a negative distance). */
+export function beamDim(distance: number, reach: number): number {
+  return Math.max(0.1, Math.min(1, (Math.max(0, distance) / reach) ** 1.6));
+}
+
 /** Smallest render scale: below it the picture gets visibly soft. */
 export const MIN_SCALE = 0.7;
 /** On screens faster than 60 Hz the last bit of speed is worth only this much sharpness. */

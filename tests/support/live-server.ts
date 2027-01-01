@@ -31,7 +31,7 @@ export interface LiveServer { url: string; pid: number; stop(): Promise<void> }
 export async function startServer(label = 'Game server'): Promise<LiveServer> {
   const child: ChildProcess = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     cwd: fileURLToPath(new URL('../..', import.meta.url)),
-    env: { ...process.env, HOST: '127.0.0.1', PORT: '0' },
+    env: { ...process.env, HOST: '127.0.0.1', PORT: '0', UNSEEN_OPENING_MODE: 'hunt' },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const url = await new Promise<string>((resolve, reject) => {

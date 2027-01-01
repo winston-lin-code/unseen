@@ -11,6 +11,7 @@ import { orpheumTheatreMap } from './orpheum-theatre.js';
 import { halcyonFerryMap } from './halcyon-ferry.js';
 import { groundAt, openFacing } from './mapRules.js';
 import { scaleMap } from './scale.js';
+import { raiseWalls } from './space.js';
 
 export type { MapId } from '../protocol.js';
 /** Maps the lobby offers, first one the default. */
@@ -18,16 +19,17 @@ export const MAP_IDS: readonly MapId[] = ['starfall-galleria', 'grand-aspen', 'm
 export const DEFAULT_MAP_ID: MapId = MAP_IDS[0];
 export const MAPS: Record<MapId, GrayboxMap> = {
   // Authored on a compact grid; spread out so 8 players have room to split up and hide.
-  'starfall-galleria': scaleMap(starfallGalleriaMap),
-  'grand-aspen': scaleMap(grandAspenMap),
-  'merriweather-pier': scaleMap(merriweatherPierMap),
-  'hollow-lane': scaleMap(hollowLaneMap),
-  'ashgrove-manor': scaleMap(ashgroveManorMap),
-  'sterling-house': scaleMap(sterlingHouseMap),
-  'orpheum-theatre': scaleMap(orpheumTheatreMap),
-  'halcyon-ferry': scaleMap(halcyonFerryMap),
+  // Walls are raised well out of arm's reach: the Unseen climbs them and hangs from the ceilings.
+  'starfall-galleria': scaleMap(raiseWalls(starfallGalleriaMap, 4, true)),
+  'grand-aspen': scaleMap(raiseWalls(grandAspenMap, 3.2, true)),
+  'merriweather-pier': scaleMap(raiseWalls(merriweatherPierMap, 2.4, false, 3.1)),
+  'hollow-lane': scaleMap(raiseWalls(hollowLaneMap, 2, false, 3.1)),
+  'ashgrove-manor': scaleMap(raiseWalls(ashgroveManorMap, 3.4, true)),
+  'sterling-house': scaleMap(raiseWalls(sterlingHouseMap, 3, true)),
+  'orpheum-theatre': scaleMap(raiseWalls(orpheumTheatreMap, 4, true)),
+  'halcyon-ferry': scaleMap(raiseWalls(halcyonFerryMap, 2.6, true)),
   // Retired from the lobby (one big hall). The rule tests and load tools still use it as a test range.
-  'research-facility': scaleMap(facilityMap),
+  'research-facility': scaleMap(raiseWalls(facilityMap, 0, true)),
 };
 
 // Normalize every spawn to face open space (authored facings near walls looked straight at them).

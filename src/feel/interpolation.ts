@@ -181,14 +181,10 @@ export class SnapshotInterpolator {
     for (const p of players) {
       if (typeof p.movedAt !== 'number' || !finiteVec(p.position)) { this.tracks.delete(p.id); continue; }
       let track = this.tracks.get(p.id);
-      const held = !!p.cling || !!p.pounce;
-      if (!held) {
-        const lag = Math.max(0, Math.min(MOVE_BANK_MS, time - p.movedAt));
-        if (!track) this.tracks.set(p.id, track = { points: [], lag, shift: lag });
-        track.lag = Math.max(lag, track.lag * 0.995);
-      } else if (!track) this.tracks.set(p.id, track = { points: [], lag: 0, shift: 0 });
-      // The server itself moves a pouncing player, on its own time.
-      const at = held ? time - track.shift : Math.max(p.movedAt, time - MOVE_BANK_MS), last = track.points.at(-1);
+      const lag = Math.max(0, Math.min(MOVE_BANK_MS, time - p.movedAt));
+      if (!track) this.tracks.set(p.id, track = { points: [], lag, shift: lag });
+      track.lag = Math.max(lag, track.lag * 0.995);
+      const at = Math.max(p.movedAt, time - MOVE_BANK_MS), last = track.points.at(-1);
       const point = { t: at, position: { ...p.position }, rotation: p.rotation };
       if (last && at <= last.t) { point.t = last.t; track.points[track.points.length - 1] = point; }
       else track.points.push(point);
@@ -348,7 +344,11 @@ export interface MoveCommand {
   crouch: boolean;
   jump: boolean;
   yaw: number;
+  /** The Unseen leaps where it looks; humans leave it out. */
+  pitch?: number;
 }
+/** Running number of the commands, shared by whoever predicts: the server must never see it go back. */
+export interface CommandCounter { seq: number }
 interface PendingCommand extends MoveCommand {
   sentAt: number;
   /** Height at the start: decides which ledges it can cross. */
@@ -367,7 +367,6 @@ interface PendingCommand extends MoveCommand {
 export class LocalMotionPredictor {
   /** Called with each finished command, in order. */
   onCommand?: (command: MoveCommand) => void;
-  private seq = 0;
   private feet?: Vec3;
   /** Position at the start of the open command. */
   private base: Vec3 = { x: 0, y: 0, z: 0 };
@@ -392,7 +391,7 @@ export class LocalMotionPredictor {
   private clockOffset = 0;
   private velocityValue: Vec3 = { x: 0, y: 0, z: 0 };
   private ground: (x: number, z: number) => number = () => 0;
-  constructor(private readonly tuning = PREDICTION_TUNING, private collide: CollideFn = freeMove) {}
+  constructor(private readonly tuning = PREDICTION_TUNING, private collide: CollideFn = freeMove, private readonly counter: CommandCounter = { seq: 0 }) {}
 
   setCollision(collide?: CollideFn, ground?: (x: number, z: number) => number): void { this.collide = collide ?? freeMove; this.ground = ground ?? (() => 0); }
   /** Position to show. */
@@ -418,7 +417,7 @@ export class LocalMotionPredictor {
   }
 
   /** Feed the local player's authoritative position from a snapshot. `ack` = last command it includes. */
-  reconcile(position: Vec3, localNow: number, forceSnap = false, ack = this.seq): void {
+  reconcile(position: Vec3, localNow: number, forceSnap = false, ack = this.counter.seq): void {
     if (!finiteVec(position)) return;
     const previous = this.auth, previousAt = this.authAt;
     this.auth = { ...position }; this.authAt = localNow;
@@ -543,7 +542,7 @@ export class LocalMotionPredictor {
     if (dt <= 0) return;
     const x = open.x / open.ms, z = open.z / open.ms, sin = Math.sin(open.yaw), cos = Math.cos(open.yaw);
     const round = (v: number) => Math.round(v * 1e4) / 1e4;
-    const command: MoveCommand = { seq: ++this.seq, dt, forward: round(-sin * x - cos * z), strafe: round(cos * x - sin * z),
+    const command: MoveCommand = { seq: ++this.counter.seq, dt, forward: round(-sin * x - cos * z), strafe: round(cos * x - sin * z),
       sprint: open.sprint, crouch: open.crouch, jump: open.jump, yaw: open.yaw };
     this.pending.push({ ...command, sentAt: localNow, y: this.feet!.y });
     this.base = { ...this.feet! };

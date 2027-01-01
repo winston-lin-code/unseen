@@ -5,19 +5,20 @@ import { existsSync } from 'node:fs';
 import { deflateRawSync } from 'node:zlib';
 import { WebSocketServer, WebSocket } from 'ws';
 import type { RawData, WebSocket as WsType } from 'ws';
-import type { BlackoutState, ChannelState, ClientMessage, DroppedLanternState, MachineState, PlayerState, PropState, RoomSnapshot, NoiseState, Mode, RoomPhase, RoundWinner, ServerMessage, Vec3, WardState } from '../shared/protocol.js';
+import type { AlarmState, BlackoutState, BombState, ChannelState, ClientMessage, DroppedLanternState, MachineState, PlayerState, PropState, RoomSnapshot, NoiseState, Mode, RoomPhase, RoundWinner, ServerMessage, Vec3, WardState } from '../shared/protocol.js';
 import {
-  BATTERY_LANTERN_BONUS_MS, CAMERA_MARK_MS, CAMERA_RECHARGE_MS, CAMERA_VEIL_BURN, CLING_COOLDOWN_MS, CLING_HEIGHT, CLING_MAX_MS,
+  BATTERY_LANTERN_BONUS_MS, CAMERA_MARK_MS, CAMERA_RECHARGE_MS, CAMERA_VEIL_BURN, ALARM_RING_MS, BOMB_FUSE_MS, BOMB_RADIUS, BOMB_SELF_FACTOR, NEXT_ROUND_MS, PIPE_BOMBS,
+  PURGE_KNOCKDOWN_MS, PURGE_POUNCE_DAMAGE, PURGE_SLASH_COOLDOWN_MS, PURGE_SLASH_DAMAGE, SENSE_COOLDOWN_MS, SENSE_MS, STAB_COOLDOWN_MS, STAB_RANGE, STAB_WINDUP_MS, TRIP_ALARMS,
   CLING_VEIL_REGEN_MULT, DEFAULT_TOOL, FEED_HEAL_FRACTION, FEED_MS, GUNFIRE_REVEAL_MS, MEDKIT_HEAL, MEDKIT_REACH,
-  OMEN_DURATION_MS, POUNCE_COOLDOWN_MS, POUNCE_DAMAGE, POUNCE_HIT_RADIUS, POUNCE_KNOCKDOWN_MS, POUNCE_SPEED,
+  OMEN_DURATION_MS, POUNCE_COOLDOWN_MS, POUNCE_DAMAGE, POUNCE_HIT_RADIUS, POUNCE_KNOCKDOWN_MS,
   purgeEntityHealth, PURGE_ROUND_MS, TOOL_CHARGES, TOOL_COOLDOWN_MS, WEAPONS,
   type PhotoEvent, type ToolKind,
 } from '../shared/wave3.js';
 import {
   CROUCH_EYE_HEIGHT, EYE_HEIGHT, FEED_RANGE, HISTORY_MS, PositionHistory, ReelRecorder, cameraCatches, clampPitch, clampRewind,
   createWeaponState, finishReload, firstTouched, hashSeed, isWeaponKind, mulberry32, omenActive, omenText, parseLoadout,
-  clingFace, damageAt, pelletDirections, pounceEnd, scanBand, sightClear, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
-  type OmenSchedule, type ShotTarget,
+  alarmBeam, blastDamage, crossesBeam, damageAt, pelletDirections, scanBand, stepBomb, strikeTarget, viewDirection, sightClear, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
+  type BombBody, type OmenSchedule, type ShotTarget,
 } from '../shared/wave3Rules.js';
 import { ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName, type MovementIntent } from '../shared/gameRules.js';
 import {
@@ -25,7 +26,7 @@ import {
   BIND_CANCEL_RANGE, BIND_CHANNEL_MS, BIND_IMMUNITY_MS, BIND_PUSHBACK, BIND_RANGE, BIND_STAGGER_MS, BINDING_HOUR_VEIL_CAP,
   FOCUS_HALF_ANGLE, FOCUS_RANGE, PING_COOLDOWN_MS, PING_RANGE, SNUFF_RANGE,
   UNVEIL_MS, VEIL_AFTER_UNVEIL, WARD_REGION_RADIUS,
-  flareVeil, initialLitWardIds, lightRegionAt, nearBurningWard, roundedPosition, stepVeil, timerWinner, updateObjectives,
+  flareVeil, initialLitWardIds, lightRegionAt, nearBurningWard, roundedPosition, stepVeil, updateObjectives,
   veilBurnRate, veilRegenRate, walkableAlong, type ObjectiveState, type VeilState,
   DECOY_COOLDOWN_MS, DECOY_MS, EXPOSE_MS, FLARE_COOLDOWN_MS, FLARE_RANGE, HUNGER_BURST_MS, HUNGER_RANGE, MAX_FLARES,
   MOTION_COOLDOWN_MS, MOTION_RANGE, MOTION_RECENT_MS, REVIVE_CHANNEL_MS, REVIVE_HEALTH_FRACTION, REVIVE_RANGE,
@@ -41,12 +42,21 @@ import {
   ALONE_RANGE, FEAR_SEND_MS, FEAR_SHAKEN, FEAR_TERRIFIED, PREY_RANGE, createFear, noteInput, noteShock, noteVoice, phantomDue, stepFear,
   type FearState, type PhantomEvent, type PhantomKind,
 } from '../shared/fear.js';
+import { roundEnding } from '../shared/outcomes.js';
 import { DEFAULT_MAP_ID, getMap, isMapId } from '../shared/maps/registry.js';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { propLayout } from '../shared/maps/props.js';
 import { groundAt, planRoundSpawns, spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId } from '../shared/protocol.js';
-import { allowedIntent, createMoveClock, runMoveCommand, settleOnGround, type MoveClock } from '../shared/movement.js';
+import {
+  DOORBELL_RANGE, REACTIVE, REACTIVE_NOISE, REACTIVE_NOISE_MS, REACTIVE_TOUCH_MS, TELEVISION_RANGE, canSpeak, hitReactive, powerCut,
+  reactiveBeside, reactiveInReach, reactiveInSight, reactiveObjects, reactivesTouched, speakThrough, startReactive, stepReactives,
+  type ReactiveEntry, type ReactiveObject,
+} from '../shared/reactive.js';
+import { MIMIC_RANGE, isVec3 } from '../shared/voiceProtocol.js';
+import { allowedIntent, createMoveClock, runMoveCommand, runUnseenCommand, settleOnGround, type MoveClock } from '../shared/movement.js';
+import { restingMotion, UNSEEN_HEIGHT } from '../shared/unseenMove.js';
+import { spaceOf } from '../shared/maps/space.js';
 import { clampPhysicsDt, requestJump, stepVertical, stepFreeProp, throwVelocity, carriedPropOffset, type VerticalState } from '../shared/physics.js';
 
 interface ClientSession { id: string; ws: WsType }
@@ -66,6 +76,8 @@ interface Room {
   wards: WardState[];
   blackouts: BlackoutState[];
   machine?: MachineState;
+  /** Alarms, bells and televisions that are busy, resting, out or broken. */
+  reactive: ReactiveEntry[];
   /** Lanterns on the floor (gutter out after 10 s). */
   lanterns: DroppedLanternState[];
   /** Binding Hour / Long Dark state (mirrored into snapshots). */
@@ -84,6 +96,12 @@ interface Room {
   /** Humans who left while down this round. The next joiners take their place, still down. */
   fallen: number;
   fearSentAt: number;
+  bombs: (BombState & BombBody)[];
+  alarms: (AlarmState & { ownerId: string })[];
+  /** Purge: soldiers the Unseen has taken this round, who plays it next, and when that round starts by itself. */
+  kills: number;
+  nextEntityId?: string;
+  nextRoundAt?: number;
 }
 
 /** Server-only per-player feature state. Never serialized. */
@@ -111,6 +129,8 @@ interface PlayerExtra {
   lanternBonus: boolean;
   /** Purge: fed on by the Unseen; out for the rest of the round (not revivable). */
   out: boolean;
+  /** Purge: damage dealt to the Unseen this round. */
+  dealt: number;
   fear: FearState;
   moveClock: MoveClock;
   /** Last fear message sent to this player (resent only when it changes). */
@@ -119,7 +139,7 @@ interface PlayerExtra {
 const extras = new Map<string, PlayerExtra>();
 function freshExtra(): PlayerExtra {
   return { flashlight: { wanted: true, battery: 1 }, ambush: { windowUntil: 0 }, burstUntil: 0, lastMovedAt: 0, focusHeld: false, veil: { veil: 1, lastBurnAt: 0, immuneUntil: 0 }, lastHumanBurnAt: 0, staggerUntil: 0,
-    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, fear: createFear(), fearSent: '', moveClock: createMoveClock() };
+    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, dealt: 0, fear: createFear(), fearSent: '', moveClock: createMoveClock() };
 }
 function extraFor(id: string): PlayerExtra {
   let extra = extras.get(id);
@@ -144,7 +164,11 @@ function initFeatures(player: PlayerState, mode: Mode) {
   player.weapon = soldier ? createWeaponState(player.primary) : undefined;
   player.maxHealth = undefined;
   player.cling = undefined;
-  player.pounce = undefined;
+  player.leaping = undefined;
+  player.motion = player.role === 'entity' ? restingMotion() : undefined;
+  player.stabAt = player.senseUntil = undefined;
+  player.ruined = undefined;
+  player.gadgets = mode !== 'purge' ? undefined : player.role === 'entity' ? PIPE_BOMBS : TRIP_ALARMS;
   player.knockedUntil = undefined;
   player.hunger = 0;
   player.exposedUntil = 0;
@@ -178,6 +202,9 @@ const voice = createVoiceRelay<Room>({
   onNerve: (id, level) => noteVoice(extraFor(id).fear, level, Date.now()),
   pushNoise: (room, noise) => {
     room.noises.push(noise);
+    const now = Date.now(), mimic = voice.snapshotFields(room).voice.mimics.find(m => !m.onlyFor && m.until > now);
+    const set = mimic && reactiveBeside(reactiveObjects(room.mapId), 'television', mimic.position, 0.5);
+    if (set) speakThrough(room.reactive, set, now, mimic.until);
     // The relay only pushes noises for a validated Mimic: a reel highlight.
     room.reel?.moment(Date.now(), 'mimic', 'The Unseen spoke in a stolen voice', noise.position, entityFor(room)?.id);
   },
@@ -189,6 +216,35 @@ app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 if (existsSync('dist')) {
   app.use(express.static('dist'));
   app.use((_req, res) => res.sendFile(`${process.cwd()}/dist/index.html`));
+}
+
+/** Something in the street answers back. Nobody is told who did it: that is for the players to work out. */
+function setOff(room: Room, object: ReactiveObject | undefined, now: number): boolean {
+  if (!object || !startReactive(room.reactive, object, now)) return false;
+  if (REACTIVE[object.kind].loud) reactiveNoise(room, object, now);
+  return true;
+}
+function reactiveNoise(room: Room, object: ReactiveObject, now: number) {
+  room.noises.push({ id: `${REACTIVE_NOISE}${object.id}-${now}`, position: { ...object.position }, kind: 'disturb', expiresAt: now + REACTIVE_NOISE_MS });
+}
+/** Bullets, thrown props and blasts: whatever lies along the line from `a` to `b`. */
+function strikeReactives(room: Room, a: Vec3, b: Vec3, pad: number, now: number) {
+  for (const object of reactivesTouched(reactiveObjects(room.mapId), a, b, pad)) if (hitReactive(room.reactive, object, now)) reactiveNoise(room, object, now);
+}
+/** Last thing E can mean: never beside a ward or the machine, where a hand means something else. */
+function touchReactive(room: Room, player: PlayerState, now: number) {
+  if (player.lantern || (player.knockedUntil ?? 0) > now || player.motion?.air || (player.unveiledUntil ?? 0) > now || isStaggered(player, now)) return;
+  const at = getMap(room.mapId).machine?.position;
+  if ((at && horizontalDistance(player.position, at) <= MACHINE_RANGE) || room.wards.some(w => horizontalDistance(player.position, w.position) <= WARD_RANGE)) return;
+  const object = reactiveInReach(reactiveObjects(room.mapId), room.reactive, player);
+  if (object && checkCooldown(player.id, 'touch', REACTIVE_TOUCH_MS, now)) setOff(room, object, now);
+}
+/** A voice thrown beside a working television comes out of the television. The relay checks the request as always. */
+function throughTelevision(room: Room, player: PlayerState, msg: ClientMessage): ClientMessage {
+  if (msg.type !== 'voice-mimic' || msg.targetId !== undefined || player.role !== 'entity' || room.phase !== 'playing' || !isVec3(msg.position)) return msg;
+  const set = reactiveBeside(reactiveObjects(room.mapId), 'television', msg.position, TELEVISION_RANGE);
+  if (!set || !canSpeak(room.reactive, set) || horizontalDistance(player.position, msg.position) > MIMIC_RANGE || horizontalDistance(player.position, set.position) > MIMIC_RANGE) return msg;
+  return { ...msg, position: { ...msg.position, x: set.position.x, z: set.position.z } };
 }
 
 function makeMachine(mapId: MapId): MachineState | undefined {
@@ -223,8 +279,10 @@ function makeProps(mapId: MapId = DEFAULT_MAP_ID): PropState[] {
 }
 
 const HUNT_ROUND_MS = 900000;
+/** New rooms open in Purge: short rounds, squad against one hunter. */
+const OPENING_MODE: Mode = process.env.UNSEEN_OPENING_MODE === 'hunt' ? 'hunt' : 'purge';
 function newRoom(code: string, hostId: string): Room {
-  return { code, hostId, mode:'hunt', mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), brokenGlass:[], noises:[], settings:{roundLength:HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
+  return { code, hostId, mode:OPENING_MODE, bombs:[], alarms:[], kills:0, mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), brokenGlass:[], noises:[], reactive:[], settings:{roundLength:OPENING_MODE==='purge' ? PURGE_ROUND_MS : HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
     roundLengthCustom:false, history:new Map(), shotSeq:0, fallen:0, fearSentAt:0 };
 }
 
@@ -246,7 +304,7 @@ function broadcast(room: Room, message: unknown) {
 /** Positions keep millimetres: whole centimetres are a visible shiver at 20 snapshots a second. */
 const round2 = (key: string, value: unknown) => {
   if (typeof value !== 'number' || Number.isInteger(value)) return value;
-  const grain = key === 'x' || key === 'y' || key === 'z' ? 1000 : 100;
+  const grain = key === 'x' || key === 'y' || key === 'z' ? 1000 : key === 'stamina' ? 10000 : 100;
   return Math.round(value * grain) / grain;
 };
 /** Serialize once per audience: humans see decoys as ordinary footsteps; only the entity sees 'decoy'. */
@@ -277,6 +335,9 @@ function snapshot(room: Room): RoomSnapshot {
   return { roomCode:room.code, mode:room.mode, mapId:room.mapId, phase:room.phase, hostId:room.hostId, roundEndsAt:room.roundEndsAt, serverTime:Date.now(), players:[...room.players.values()].map(snapshotPlayer), props:room.props, noises:room.noises, settings:room.settings,
     wards:room.wards, machine:room.machine, blackouts:room.blackouts, containment:containmentScore(room.wards), containmentGoal:room.wards.length,
     bindingHour:room.objective.bindingHour, longDarkEndsAt:room.objective.longDarkEndsAt, lanterns:room.lanterns,
+    reactive:room.reactive.length ? room.reactive : undefined,
+    bombs:room.bombs.map(({id,position,explodesAt})=>({id,position,explodesAt})), alarms:room.alarms.map(({id,from,to,trippedUntil})=>({id,from,to,trippedUntil})),
+    nextRoundAt:room.nextRoundAt, nextEntityId:room.nextEntityId,
     omen:room.phase==='playing' ? room.omens?.current : undefined, nextOmenAt:room.phase==='playing' ? room.omens?.nextAt : undefined, ...voice.snapshotFields(room) };
 }
 
@@ -310,6 +371,7 @@ function resetRoom(room: Room, mapId = room.mapId): boolean {
   room.wards = makeWards(room.mapId, entityStart, room.mode); room.blackouts=[]; room.lanterns=[]; room.machine = makeMachine(room.mapId);
   room.objective = { bindingHour: false }; room.roundStartedAt = 0;
   room.omens = undefined; room.reel = undefined; room.history.clear(); room.fallen = 0;
+  room.bombs = []; room.alarms = []; room.reactive = []; room.kills = 0;
   if (room.mode === 'purge') {
     const soldiers = [...room.players.values()].filter(p => p.role === 'human').length;
     const entity = entityFor(room);
@@ -350,7 +412,7 @@ function cooldownReady(id: string, ability: string, now: number) {
   return now >= (cooldowns.get(`${id}:${ability}`) ?? 0);
 }
 
-const COOLDOWN_ABILITIES = ['attack','whisper','disturb','reveal','flare','flashlight','motion','blackout','decoy','ping','cling','pounce','tool'] as const;
+const COOLDOWN_ABILITIES = ['attack','whisper','disturb','reveal','flare','flashlight','motion','blackout','decoy','ping','pounce','stab','bomb','sense','tool'] as const;
 function cooldownsFor(id: string): PlayerState['cooldowns'] {
   const out: NonNullable<PlayerState['cooldowns']> = {};
   for (const ability of COOLDOWN_ABILITIES) { const until=cooldowns.get(`${id}:${ability}`); if (until) out[ability]=until; }
@@ -362,12 +424,13 @@ function endRound(room: Room, text: string, winner: RoundWinner = 'none') {
   room.phase='lobby'; room.roundEndsAt=0;
   for (const player of room.players.values()) {
     player.channel=undefined;
-    if (player.cling || player.pounce) { player.cling=undefined; player.pounce=undefined; const v=getVerticalState(player.id); v.velocityY=0; v.grounded=false; }
+    player.cling=undefined; player.leaping=undefined; player.stabAt=player.senseUntil=undefined;
     player.knockedUntil=undefined;
   }
   room.lanterns=[];
   room.blackouts=[];
-  room.omens=undefined;
+  room.omens=undefined; room.bombs=[]; room.alarms=[]; room.reactive=[];
+  if (room.mode==='purge') planNextRound(room,winner,now);
   const rattled=[...room.players.values()].filter(p=>p.role==='human').map(p=>({id:p.id,name:p.name,peak:Math.round(extraFor(p.id).fear.peak*100)/100}))
     .sort((a,b)=>b.peak-a.peak)[0];
   broadcast(room,{type:'event',kind:'roundEnd',text,winner,...(room.mode!=='sandbox' && rattled && rattled.peak>=FEAR_TERRIFIED ? {rattled} : {})});
@@ -376,6 +439,28 @@ function endRound(room: Room, text: string, winner: RoundWinner = 'none') {
     recorder.sample(now,reelSubjects(room),true);
     broadcast(room,{type:'reel',reel:recorder.finish(now,winner)});
   }
+}
+
+/** Kill the Unseen and you play it next. It keeps the part as long as it takes at least one soldier a round. */
+function planNextRound(room: Room, winner: RoundWinner, now: number) {
+  const entity=entityFor(room), soldiers=[...room.players.values()].filter(p=>p.role==='human');
+  const best=soldiers.reduce<PlayerState|undefined>((a,b)=>(!a || extraFor(b.id).dealt>extraFor(a.id).dealt ? b : a),undefined);
+  const heir=best && extraFor(best.id).dealt>0 ? best : soldiers[Math.floor(Math.random()*soldiers.length)];
+  if (winner==='humans') room.nextEntityId??=heir?.id;
+  else room.nextEntityId=entity && room.kills>0 ? entity.id : heir?.id;
+  room.nextRoundAt=room.players.size>1 && winner!=='none' ? now+NEXT_ROUND_MS : undefined;
+}
+
+function startRound(room: Room) {
+  const next=room.nextEntityId ? room.players.get(room.nextEntityId) : undefined;
+  if (next && room.mode==='purge') for (const p of room.players.values()) p.role=p===next ? 'entity' : 'human';
+  room.nextEntityId=undefined; room.nextRoundAt=undefined;
+  ensureOneEntity([...room.players.values()]);
+  if (!resetRoom(room)) return;
+  const startedAt=Date.now();
+  room.phase='playing'; room.roundStartedAt=startedAt; room.roundEndsAt=room.mode==='sandbox'?0:startedAt+room.settings.roundLength;
+  if (room.mode!=='sandbox') { room.omens=startOmenSchedule(startedAt); room.reel=new ReelRecorder(room.mapId,startedAt); room.reel.sample(startedAt,reelSubjects(room),true); }
+  broadcast(room,{type:'event',kind:'roundStart',text:room.mode==='hunt'?'The Hunt begins.':room.mode==='purge'?'The Purge begins.':'Sandbox is open.'});
 }
 
 function reelSubjects(room: Room) {
@@ -396,7 +481,7 @@ function checkObjectives(room: Room, now: number) {
   for (const event of result.events) {
     broadcast(room,{type:'event',kind:event.startsWith('binding')?'bindingHour':'longDark',text:OBJECTIVE_TEXT[event]});
   }
-  if (result.winner==='entity') endRound(room,'The Long Dark swallowed the humans','entity');
+  if (result.winner==='entity') { const end=roundEnding(room.mode,'longDark'); endRound(room,end.text,end.winner); }
 }
 
 function isStaggered(player: PlayerState, now: number) {
@@ -440,9 +525,9 @@ function handleUse(room: Room, player: PlayerState, now: number): boolean {
   const machine=room.machine;
   const atMachine=!!machine && horizontalDistance(player.position,getMap(room.mapId).machine!.position)<=MACHINE_RANGE;
   if (player.role==='entity') {
-    if ((player.unveiledUntil??0)>now || isStaggered(player,now) || player.cling || player.pounce) return false;
+    if ((player.unveiledUntil??0)>now || isStaggered(player,now) || player.cling || player.motion?.air) return false;
     if (room.mode==='purge') {
-      const prey=nearest(player.position,[...room.players.values()].filter(p=>revivable(room,p)),p=>p.position,FEED_RANGE);
+      const prey=nearest(player.position,[...room.players.values()].filter(p=>edible(room,p)),p=>p.position,FEED_RANGE);
       if (prey) { beginChannel(player,'feed',prey.id,now,FEED_MS); return true; }
     }
     const dropped=nearest(player.position,room.lanterns,l=>l.position,LANTERN_PICKUP_RANGE);
@@ -480,10 +565,13 @@ function handleUse(room: Room, player: PlayerState, now: number): boolean {
   }
 }
 
-/** Downed human that teammates can revive: Hunt Echoes (no respawn) and downed Purge soldiers not yet fed on. */
+/** A dead soldier with something left on the bones. */
+function edible(room: Room, p: PlayerState): boolean { return room.mode==='purge' && p.role==='human' && !p.alive && !p.ruined; }
+
+/** Downed human that teammates can revive: Hunt Echoes (no respawn). In Purge the dead stay dead. */
 function revivable(room: Room, p: PlayerState): boolean {
   if (p.role!=='human' || p.alive || extraFor(p.id).out) return false;
-  return room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn);
+  return room.mode==='hunt' && !room.settings.respawn;
 }
 
 function channelStillValid(room: Room, player: PlayerState, now: number): boolean {
@@ -495,10 +583,10 @@ function channelStillValid(room: Room, player: PlayerState, now: number): boolea
       && extra.lastHumanBurnAt<channel.startedAt && horizontalDistance(start,player.position)<=CHANNEL_MOVE_LIMIT;
   }
   if (channel.kind==='wreck') return player.role==='entity' && !!room.machine && room.machine.phase!=='wrecked' && (player.unveiledUntil??0)<=now && !isStaggered(player,now)
-    && !player.cling && !player.pounce && horizontalDistance(start,player.position)<=CHANNEL_MOVE_LIMIT;
+    && !player.cling && !player.motion?.air && horizontalDistance(start,player.position)<=CHANNEL_MOVE_LIMIT;
   if (channel.kind==='feed') {
     const prey=room.players.get(channel.targetId);
-    return player.role==='entity' && !!prey && revivable(room,prey) && room.mode==='purge' && !player.cling && !player.pounce
+    return player.role==='entity' && !!prey && edible(room,prey) && !player.cling && !player.motion?.air
       && horizontalDistance(start,player.position)<=CHANNEL_MOVE_LIMIT && horizontalDistance(player.position,prey.position)<=FEED_RANGE+0.5;
   }
   if (player.role!=='human') return false;
@@ -550,7 +638,7 @@ function completeBind(room: Room, binder: PlayerState, entity: PlayerState, now:
   const winning=room.mode==='hunt' && room.objective.bindingHour;
   broadcast(room,{type:'event',kind:'bind',text:winning?`${binder.name} bound the Unseen in the Binding Hour`:`${binder.name} bound the Unseen. It staggers`,playerId:binder.id,position:{...entity.position}});
   room.reel?.moment(now,'bind',`${binder.name} bound the Unseen`,entity.position,binder.id);
-  if (winning) { endRound(room,'The humans bound the Unseen in the Binding Hour','humans'); return; }
+  if (winning) { const end=roundEnding(room.mode,'bound'); endRound(room,end.text,end.winner); return; }
   const extra=extraFor(entity.id); const state=extra.veil;
   state.veil=1; state.immuneUntil=now+BIND_IMMUNITY_MS; state.lastBurnAt=now;
   extra.staggerUntil=now+BIND_STAGGER_MS;
@@ -572,6 +660,7 @@ function updateFeatures(room: Room, now: number, dt: number) {
   const players=[...room.players.values()];
   const humans=players.filter(p=>p.role==='human');
   const flicker=omenActive(room.omens,'flicker',now);
+  if (room.reactive.length) room.reactive=stepReactives(room.reactive,reactiveObjects(room.mapId),now,voice.snapshotFields(room).voice.mimics.some(m=>!m.onlyFor));
   if (room.machine) room.machine=stepMachine(room.machine,now);
   const machineLit=(p: PlayerState)=>inMachineLight(map,room.machine,p.position,room.blackouts,now);
   for (const human of humans) {
@@ -684,7 +773,7 @@ function completeFeed(room: Room, entity: PlayerState, now: number) {
   if (!prey) return;
   const max=entity.maxHealth ?? entity.health;
   entity.health=Math.min(max,Math.round(entity.health+FEED_HEAL_FRACTION*max));
-  extraFor(prey.id).out=true;
+  extraFor(prey.id).out=true; prey.ruined=true;
   prey.alive=false; prey.echo=false; prey.channel=undefined;
   for (const other of room.players.values()) if (other.channel?.targetId===prey.id) other.channel=undefined;
   const text=`The Unseen fed on ${prey.name}`;
@@ -699,7 +788,7 @@ function updateRecovery(room: Room, now: number) {
   const canRespawn = sandbox || (room.settings.respawn && room.mode === 'hunt');
   // Nobody left standing means nobody can be reviving either.
   if (!canRespawn && participants.length > 0 && participants.every(p => !p.alive)) {
-    endRound(room, room.mode === 'purge' ? 'The Unseen took every soldier' : 'The Unseen caught every human', 'entity');
+    const end=roundEnding(room.mode,'allDown'); endRound(room,end.text,end.winner);
     return;
   }
   for (const player of getRespawnCandidates(participants, canRespawn)) {
@@ -800,7 +889,7 @@ function updateFear(room: Room, now: number, dt: number) {
   }
 }
 
-/** Damage a living human; at 0 they go down (Echo in Hunt, revivable soldier in Purge). Returns true if downed. */
+/** Damage a living human; at 0 they go down (Echo in Hunt, out for the round in Purge). Returns true if downed. */
 /** Tells the room either way, so everyone near hears and sees it land. */
 function damageHuman(room: Room, target: PlayerState, damage: number, now: number, by: PlayerState, text=''): boolean {
   target.health=Math.max(0,target.health-damage);
@@ -812,6 +901,7 @@ function damageHuman(room: Room, target: PlayerState, damage: number, now: numbe
   target.downedAt=now;
   for (const other of room.players.values()) if (other.role==='human' && other.alive) noteShock(extraFor(other.id).fear,0.35);
   target.echo=room.mode==='hunt' && !room.settings.respawn;
+  if (by.role==='entity') room.kills+=1;
   target.flashlightOn=false;
   target.knockedUntil=undefined;
   if (target.weapon) target.weapon.reloadUntil=undefined;
@@ -840,66 +930,44 @@ function handleLoadout(room: Room, player: PlayerState, msg: unknown) {
   }
 }
 
-function dropCling(player: PlayerState, now: number) {
-  if (!player.cling) return;
-  player.cling=undefined;
-  cooldowns.set(`${player.id}:cling`,now+CLING_COOLDOWN_MS);
-  const vertical=getVerticalState(player.id);
-  vertical.velocityY=0; vertical.grounded=false;
+function dropCling(player: PlayerState, _now: number) {
+  player.cling=undefined; player.leaping=undefined;
+  if (player.motion) { const air=player.motion.air || !!player.motion.grip; player.motion={...player.motion,grip:undefined,onward:undefined,leaping:false,air,velocity:{x:0,y:0,z:0}}; }
 }
 
-function toggleCling(room: Room, entity: PlayerState, now: number) {
-  if (entity.cling) {
-    dropCling(entity,now);
-    sendToPlayer(entity.id,{type:'event',kind:'cling',text:'You let go of the wall',playerId:entity.id,position:{...entity.position}});
-    return;
-  }
-  if ((entity.unveiledUntil??0)>now || isStaggered(entity,now) || entity.channel || entity.carrying) return;
-  if (!cooldownReady(entity.id,'cling',now)) return;
-  const face=clingFace(getMap(room.mapId),entity.position.x,entity.position.z);
-  if (!face) { sendToPlayer(entity.id,{type:'event',kind:'cling',text:'No wall close enough to cling to',playerId:entity.id}); return; }
-  entity.cling={normal:face.normal,since:now,until:now+CLING_MAX_MS};
-  entity.position.y=groundAt(getMap(room.mapId),entity.position.x,entity.position.z)+CLING_HEIGHT;
-  entity.crouching=false;
-  const vertical=getVerticalState(entity.id); vertical.velocityY=0; vertical.grounded=false;
-  // Private: humans only learn what the snapshot already shows.
-  sendToPlayer(entity.id,{type:'event',kind:'cling',text:'You cling to the wall. Click to pounce',playerId:entity.id,position:{...entity.position}});
+/** One command of the Unseen: running, leaping, crawling over walls and ceilings (shared/unseenMove.ts). */
+function moveUnseen(room: Room, entity: PlayerState, msg: unknown, raw: MovementIntent, now: number, pitch=extraFor(entity.id).pitch) {
+  const extra=extraFor(entity.id), before={...entity.position};
+  const intent={...allowedIntent(entity,raw),pitch};
+  entity.rotation=intent.yaw;
+  const event=runUnseenCommand(getMap(room.mapId),entity,extra.moveClock,msg as {seq?:unknown;dt?:unknown},intent,{...entity,burstUntil:extra.burstUntil,staggerUntil:extra.staggerUntil},now);
+  const motion=entity.motion!;
+  if (!motion.grip) entity.cling=undefined;
+  else if (!entity.cling || entity.cling.normal.x!==motion.grip.x || entity.cling.normal.y!==motion.grip.y || entity.cling.normal.z!==motion.grip.z) entity.cling={normal:{...motion.grip},since:entity.cling?.since ?? now};
+  entity.leaping=motion.leaping || undefined;
+  entity.crouching=intent.crouch && !motion.grip && !motion.air;
+  if ((motion.grip || motion.air) && entity.channel) entity.channel=undefined;
+  const moved=distance(before,entity.position);
+  if (moved>0.001) extra.lastMovedAt=now;
+  updateAmbush(extra.ambush,intent.crouch,Math.hypot(intent.forward,intent.strafe)>0.1 || intent.jump,now);
+  if (event==='leap') broadcast(room,{type:'event',kind:'pounce',text:'',playerId:entity.id,position:before});
+  if (event==='grip') broadcast(room,{type:'event',kind:'cling',text:'',playerId:entity.id,position:{...entity.position}});
+  if (motion.leaping || event) pounceOn(room,entity,before,now);
 }
 
-function startPounce(room: Room, entity: PlayerState, now: number) {
-  if (!entity.cling || !checkCooldown(entity.id,'pounce',POUNCE_COOLDOWN_MS,now)) return;
-  const from={...entity.position};
-  const end=pounceEnd(getMap(room.mapId),from,entity.rotation);
-  const length=horizontalDistance(from,end);
-  dropCling(entity,now);
-  entity.pounce={from,to:{x:end.x,y:groundAt(getMap(room.mapId),end.x,end.z),z:end.z},startedAt:now,endsAt:now+Math.max(50,Math.round(length/POUNCE_SPEED*1000))};
-  sendToPlayer(entity.id,{type:'event',kind:'pounce',text:'You pounce',playerId:entity.id,position:from});
-}
-
-function endPounce(entity: PlayerState) {
-  entity.pounce=undefined;
-  const vertical=getVerticalState(entity.id); vertical.velocityY=0; vertical.grounded=false;
-}
-
-/** Server-simulated leap: move along the path, hit the first living human it sweeps through. */
-function stepPounce(room: Room, entity: PlayerState, now: number) {
-  const pounce=entity.pounce!;
-  const span=pounce.endsAt-pounce.startedAt;
-  const k=span>0 ? Math.min(1,Math.max(0,(now-pounce.startedAt)/span)) : 1;
-  const prev={x:entity.position.x,z:entity.position.z};
-  const next={x:pounce.from.x+(pounce.to.x-pounce.from.x)*k,z:pounce.from.z+(pounce.to.z-pounce.from.z)*k};
-  entity.position={x:next.x,y:pounce.from.y+(pounce.to.y-pounce.from.y)*k,z:next.z};
-  const victims=[...room.players.values()].filter(p=>p.role==='human' && p.alive);
-  const victim=firstTouched(prev,next,victims,p=>p.position,POUNCE_HIT_RADIUS);
-  if (victim) {
-    endPounce(entity);
-    const text=`The Unseen pounced on ${victim.name}`;
-    broadcast(room,{type:'event',kind:'pounce',text,playerId:entity.id,targetId:victim.id,position:{...victim.position}});
-    room.reel?.moment(now,'pounce',text,victim.position,victim.id);
-    if (!damageHuman(room,victim,POUNCE_DAMAGE,now,entity)) { victim.knockedUntil=now+POUNCE_KNOCKDOWN_MS; victim.crouching=false; }
-    return;
-  }
-  if (k>=1) endPounce(entity);
+/** A leap that lands on somebody bowls them over. */
+function pounceOn(room: Room, entity: PlayerState, from: Vec3, now: number) {
+  if (!cooldownReady(entity.id,'pounce',now)) return;
+  const near=[...room.players.values()].filter(p=>p.role==='human' && p.alive && Math.abs(p.position.y+0.9-entity.position.y-UNSEEN_HEIGHT/2)<1.4);
+  const victim=firstTouched(from,entity.position,near,p=>p.position,POUNCE_HIT_RADIUS);
+  if (!victim || !checkCooldown(entity.id,'pounce',POUNCE_COOLDOWN_MS,now)) return;
+  const purge=room.mode==='purge', text=`The Unseen pounced on ${victim.name}`;
+  broadcast(room,{type:'event',kind:'pounce',text,playerId:entity.id,targetId:victim.id,position:{...victim.position}});
+  room.reel?.moment(now,'pounce',text,victim.position,victim.id);
+  const damage=purge ? PURGE_POUNCE_DAMAGE : POUNCE_DAMAGE;
+  if (damage>0 && damageHuman(room,victim,damage,now,entity)) return;
+  victim.knockedUntil=now+(purge ? PURGE_KNOCKDOWN_MS : POUNCE_KNOCKDOWN_MS); victim.crouching=false;
+  if (!damage) dropLantern(room,victim,now);
 }
 
 /** 'tool' ability: camera, scanner, med kit or spare battery (Hunt/Sandbox humans). */
@@ -981,6 +1049,78 @@ function useBattery(player: PlayerState): boolean {
   return true;
 }
 
+function killUnseen(room: Room, entity: PlayerState, by: PlayerState, now: number) {
+  entity.health=0; entity.alive=false; entity.channel=undefined; entity.cling=undefined; entity.leaping=undefined; entity.stabAt=undefined;
+  const own=by===entity;
+  const text=own ? 'The Unseen blew itself up' : `${by.name} killed the Unseen`;
+  broadcast(room,{type:'event',kind:'killed',text,playerId:by.id,targetId:entity.id,position:{...entity.position}});
+  room.reel?.moment(now,'kill',text,entity.position,by.id);
+  room.nextEntityId=own ? undefined : by.id;
+  endRound(room,text,roundEnding(room.mode,'killed').winner);
+}
+
+/** The Unseen's own extras in Purge: the stab, pipe bombs and aura sight. */
+function usePurgeAbility(room: Room, entity: PlayerState, ability: string, now: number) {
+  if (ability==='stab' && !entity.stabAt && checkCooldown(entity.id,'stab',STAB_COOLDOWN_MS,now)) {
+    entity.stabAt=now+STAB_WINDUP_MS; entity.channel=undefined;
+    broadcast(room,{type:'event',kind:'stab',text:'',playerId:entity.id,position:{...entity.position}});
+  }
+  if (ability==='bomb' && (entity.gadgets??0)>0 && checkCooldown(entity.id,'bomb',700,now)) {
+    entity.gadgets!-=1;
+    const look=viewDirection(entity.rotation,extraFor(entity.id).pitch), y=entity.position.y+(entity.cling ? 0.5 : 1.3);
+    room.bombs.push({id:`bomb-${now}`,position:{x:entity.position.x,y,z:entity.position.z},velocity:{x:look.x*13,y:look.y*13+3,z:look.z*13},explodesAt:now+BOMB_FUSE_MS});
+    broadcast(room,{type:'event',kind:'noise',text:'',position:{...entity.position,y}});
+  }
+  // It must hold still to feel for them.
+  if (ability==='sense' && (entity.cling || now-extraFor(entity.id).lastMovedAt>250) && checkCooldown(entity.id,'sense',SENSE_COOLDOWN_MS,now)) entity.senseUntil=now+SENSE_MS;
+}
+
+/** A soldier sticks a trip alarm on the wall in front of them. */
+function placeAlarm(room: Room, soldier: PlayerState, now: number) {
+  if (room.mode!=='purge' || !(soldier.gadgets!>0)) return;
+  const eye={x:soldier.position.x,y:soldier.position.y+(soldier.crouching?CROUCH_EYE_HEIGHT:EYE_HEIGHT),z:soldier.position.z};
+  const beam=alarmBeam(getMap(room.mapId),eye,soldier.rotation,extraFor(soldier.id).pitch);
+  if (!beam) { sendToPlayer(soldier.id,{type:'event',kind:'alarm',text:'Point at a wall within reach'}); return; }
+  soldier.gadgets!-=1;
+  room.alarms.push({id:`alarm-${soldier.id}-${now}`,ownerId:soldier.id,...beam,trippedUntil:0});
+  sendToPlayer(soldier.id,{type:'event',kind:'alarm',text:'Trip alarm set',playerId:soldier.id,position:beam.from});
+}
+
+/** Per-tick Purge rules: the stab lands, bombs fly and burst, alarms watch. */
+function updatePurge(room: Room, now: number, dt: number) {
+  const entity=entityFor(room), map=getMap(room.mapId);
+  if (entity?.alive && entity.stabAt && now>=entity.stabAt) {
+    entity.stabAt=undefined;
+    const prey=strikeTarget(map,entity.position,entity.rotation,extraFor(entity.id).pitch,[...room.players.values()].filter(p=>p.role==='human' && p.alive),STAB_RANGE);
+    if (prey) { prey.ruined=true; damageHuman(room,prey,Math.max(prey.health,1),now,entity,`${prey.name} was run through`); }
+  }
+  for (const alarm of room.alarms) if (entity?.alive && now>=alarm.trippedUntil && crossesBeam(alarm,entity.position,UNSEEN_HEIGHT)) {
+    alarm.trippedUntil=now+ALARM_RING_MS;
+    broadcast(room,{type:'event',kind:'alarm',text:'A trip alarm is ringing',position:alarm.from,targetId:alarm.id});
+  }
+  for (const bomb of room.bombs) stepBomb(spaceOf(map),bomb,dt);
+  const due=room.bombs.filter(b=>now>=b.explodesAt);
+  if (!due.length) return;
+  room.bombs=room.bombs.filter(b=>now<b.explodesAt);
+  for (const bomb of due) {
+    const at={...bomb.position,y:bomb.position.y+0.25};
+    broadcast(room,{type:'event',kind:'blast',text:'',position:at,playerId:entity?.id});
+    for (const p of [...room.players.values()]) {
+      const reach=distance(at,{...p.position,y:p.position.y+0.8});
+      if (!p.alive || reach>=BOMB_RADIUS || !sightClear(map,at,p.position,true)) continue;
+      const damage=blastDamage(reach);
+      if (damage<=0) continue;
+      if (p.role==='human') { if (entity) { const gone=damage>=p.health; if (gone) p.ruined=true; damageHuman(room,p,damage,now,entity,`${p.name} was caught in the blast`); } }
+      else {
+        p.health=Math.max(0,p.health-Math.round(damage*BOMB_SELF_FACTOR));
+        if (p.health<=0) { killUnseen(room,p,p,now); return; }
+      }
+    }
+    strikeReactives(room,at,at,BOMB_RADIUS,now);
+    for (const prop of room.props) { const d=distance(at,prop.position); if (!prop.carrierId && d<BOMB_RADIUS) { const k=6*(1-d/BOMB_RADIUS)/Math.max(0.4,d); prop.velocity={x:(prop.position.x-at.x)*k,y:4*(1-d/BOMB_RADIUS),z:(prop.position.z-at.z)*k}; } }
+  }
+}
+
 /** Purge trigger pull: validated, lag-compensated hitscan. */
 function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage,{type:'fire'}>, now: number) {
   const state=shooter.weapon;
@@ -1007,6 +1147,7 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
   for (const dir of pelletDirections(msg.yaw,pitch,spec,rng)) {
     const result=tracePellet(map,origin,dir,spec.range,targets);
     to.push({x:Math.round(result.point.x*100)/100,y:Math.round(result.point.y*100)/100,z:Math.round(result.point.z*100)/100});
+    strikeReactives(room,origin,result.point,0.2,now);
     if (!result.targetId) continue;
     const dealt=damageAt(spec,result.distance);
     if (result.targetId===entity?.id) entityDamage+=dealt;
@@ -1022,13 +1163,10 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
   shooter.markedUntil=Math.max(shooter.markedUntil,now+GUNFIRE_REVEAL_MS);
   for (const [id,damage] of friendly) { const mate=room.players.get(id); if (mate?.alive) damageHuman(room,mate,damage,now,shooter,`${mate.name} was hit by ${shooter.name}`); }
   if (entity && entityDamage>0 && entity.alive) {
+    extra.dealt+=entityDamage;
     entity.health=Math.max(0,entity.health-entityDamage);
     if (entity.health<=0) {
-      entity.alive=false; entity.channel=undefined; entity.cling=undefined; entity.pounce=undefined;
-      const text=`${shooter.name} killed the Unseen`;
-      broadcast(room,{type:'event',kind:'killed',text,playerId:shooter.id,targetId:entity.id,position:{...entity.position}});
-      room.reel?.moment(now,'kill',text,entity.position,shooter.id);
-      endRound(room,'The soldiers purged the Unseen','humans');
+      killUnseen(room,entity,shooter,now);
     }
   }
 }
@@ -1037,12 +1175,6 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
 function updateWave3(room: Room, now: number) {
   const players=[...room.players.values()];
   for (const p of players) {
-    if (p.cling && (now>=p.cling.until || !p.alive)) {
-      dropCling(p,now);
-      sendToPlayer(p.id,{type:'event',kind:'cling',text:'Your grip gives out',playerId:p.id,position:{...p.position}});
-    }
-    if (p.cling) p.position.y=CLING_HEIGHT;
-    if (p.pounce) { if (p.alive) stepPounce(room,p,now); else endPounce(p); }
     if (p.knockedUntil!==undefined && now>=p.knockedUntil) p.knockedUntil=undefined;
     if (p.weapon) finishReload(p.weapon,now);
     const extra=extraFor(p.id);
@@ -1128,7 +1260,7 @@ wss.on('connection', (ws, req) => {
     for (const candidate of rooms.values()) if (candidate.players.has(session.id)) { room=candidate; break; }
     if (!room) return;
     const player=room.players.get(session.id)!;
-    if (voice.handle(session.id, msg as never)) return;
+    if (voice.handle(session.id, throughTelevision(room, player, msg) as never)) return;
 
     if (msg.type==='leave') { ws.close(); return; }
     if (msg.type==='chat') {
@@ -1143,6 +1275,7 @@ wss.on('connection', (ws, req) => {
       if (msg.type==='setRole' && (room.phase==='lobby' || room.mode==='sandbox')) {
         const target=room.players.get(msg.targetId);
         if(target && (msg.role==='human' || msg.role==='entity')){
+          room.nextEntityId=undefined;
           target.role=msg.role;
           if (msg.role==='entity') {
             for (const candidate of room.players.values()) if (candidate.id!==target.id && candidate.role==='entity') candidate.role='human';
@@ -1153,7 +1286,7 @@ wss.on('connection', (ws, req) => {
         }
       }
       if (msg.type==='setMode' && room.phase==='lobby' && (msg.mode==='hunt' || msg.mode==='sandbox' || msg.mode==='purge') && msg.mode!==room.mode) {
-        room.mode=msg.mode;
+        room.mode=msg.mode; room.nextRoundAt=undefined; room.nextEntityId=undefined;
         if (!room.roundLengthCustom) room.settings.roundLength=msg.mode==='purge' ? PURGE_ROUND_MS : HUNT_ROUND_MS;
         room.wards=makeWards(room.mapId,undefined,room.mode); room.machine=makeMachine(room.mapId);
         for (const p of room.players.values()) initFeatures(p,room.mode);
@@ -1172,16 +1305,12 @@ wss.on('connection', (ws, req) => {
       }
       if (msg.type==='startRound') {
         if (room.players.size===0) return;
-        ensureOneEntity([...room.players.values()]);
-        if (!resetRoom(room)) return;
-        const startedAt=Date.now();
-        room.phase='playing'; room.roundStartedAt=startedAt; room.roundEndsAt=room.mode==='sandbox'?0:startedAt+room.settings.roundLength;
-        if (room.mode!=='sandbox') { room.omens=startOmenSchedule(startedAt); room.reel=new ReelRecorder(room.mapId,startedAt); room.reel.sample(startedAt,reelSubjects(room),true); }
-        broadcast(room,{type:'event',kind:'roundStart',text:room.mode==='hunt'?'The Hunt begins.':room.mode==='purge'?'The Purge begins. Hunt the Unseen down.':'Sandbox is open.'});
+        startRound(room);
       }
       if (msg.type==='restartRound') {
         // A host-ended round still gets its reveal reel (endRound sends it), then the room resets.
         if (room.phase==='playing' && room.reel) endRound(room,'The host ended the round','none');
+        room.nextRoundAt=undefined;
         if (resetRoom(room)) { room.phase='lobby'; room.roundEndsAt=0; broadcast(room,{type:'event',kind:'roundStart',text:'Room restarted'}); }
       }
     }
@@ -1199,8 +1328,9 @@ wss.on('connection', (ws, req) => {
       const extra=extraFor(player.id);
       extra.pitch=clampPitch((msg as { pitch?: unknown }).pitch);
       if (player.role==='human') noteInput(extra.fear,intent.yaw,intent.sprint,now);
-      // Clinging, mid-pounce or knocked down: aim only, no movement or jumps.
-      if (player.cling || player.pounce || (player.knockedUntil??0)>now) {
+      if (player.role==='entity') { moveUnseen(room,player,msg,intent,now); return; }
+      // Knocked down: aim only, no movement or jumps.
+      if ((player.knockedUntil??0)>now) {
         runCommand(room,player,msg,intent,now,true); player.rotation=intent.yaw; player.crouching=false;
         if (player.role==='human') { extra.focusHeld=intent.focus===true; player.focusing=extra.focusHeld && !!player.flashlightOn && !player.lantern; }
         return;
@@ -1211,7 +1341,6 @@ wss.on('connection', (ws, req) => {
       const before={x:player.position.x,z:player.position.z};
       runCommand(room,player,msg,intent,now);
       if (horizontalDistance(before,player.position)>0.001) extra.lastMovedAt=now;
-      if (player.role==='entity') updateAmbush(extra.ambush,intent.crouch,Math.hypot(intent.forward,intent.strafe)>0.1 || intent.jump,now);
       const vertical=getVerticalState(player.id);
       settleOnGround(getMap(room.mapId),player.position,vertical);
       const ground=groundAt(getMap(room.mapId),player.position.x,player.position.z);
@@ -1219,18 +1348,19 @@ wss.on('connection', (ws, req) => {
       requestJump(vertical,intent.jump,player.role,player.position.y,ground);
     }
 
-    if (msg.type==='interact' && isInteractAction(msg.action) && !player.cling && !player.pounce) {
+    if (msg.type==='interact' && isInteractAction(msg.action) && !player.cling) {
       const carrying=player.carrying ? room.props.find(p=>p.id===player.carrying) : undefined;
       const now=Date.now();
       const tryGrab=()=>{
-        if (player.lantern) return;
+        if (player.lantern) return false;
         const prop=room!.props.find(p=>p.carrierId===undefined && distance(player.position,p.position)<2.1);
-        if (prop && !carrying) { thrownGlass.delete(prop); prop.carrierId=player.id; player.carrying=prop.id; prop.velocity={x:0,y:0,z:0}; player.channel=undefined; }
+        if (prop && !carrying) { thrownGlass.delete(prop); prop.carrierId=player.id; player.carrying=prop.id; prop.velocity={x:0,y:0,z:0}; player.channel=undefined; return true; }
+        return false;
       };
       if (msg.action==='grab') tryGrab();
       if (msg.action==='use') {
         if (carrying) releaseCarriedProp(room, player);
-        else if (!player.channel && !handleUse(room, player, now)) tryGrab();
+        else if (!player.channel && !handleUse(room, player, now) && !tryGrab()) touchReactive(room, player, now);
       }
       if (msg.action==='drop' && carrying) releaseCarriedProp(room, player);
       else if (msg.action==='drop' && player.lantern) dropLantern(room, player, now);
@@ -1295,18 +1425,18 @@ wss.on('connection', (ws, req) => {
         if (msg.ability==='swap' && player.weapon && room.mode==='purge' && checkCooldown(player.id,'swap',250,now)) swapWeapon(player.weapon);
       }
       const unveiled=player.role==='entity' && ((player.unveiledUntil??0)>now || isStaggered(player,now));
-      // Mid-leap the Unseen can do nothing else; while clinging, attack means pounce.
-      if (player.role==='entity' && player.pounce) return;
-      if (player.role==='entity' && msg.ability==='cling') toggleCling(room,player,now);
-      else if (player.role==='entity' && player.cling && (msg.ability==='pounce' || msg.ability==='attack')) { if (!unveiled) startPounce(room,player,now); }
-      else if (player.role==='entity') {
-        if(msg.ability==='attack' && !unveiled && checkCooldown(player.id,'attack',ATTACK_COOLDOWN_MS,now)) {
-          const targets=[...room.players.values()].filter(target=>target.role==='human' && target.alive && distance(player.position,target.position)<ATTACK_RANGE);
-          if (targets.length) {
+      if (player.role==='human' && msg.ability==='alarm') placeAlarm(room,player,now);
+      if (player.role==='entity' && room.mode==='purge') usePurgeAbility(room,player,msg.ability,now);
+      if (player.role==='entity') {
+        if(msg.ability==='attack' && !unveiled && !player.stabAt && checkCooldown(player.id,'attack',room.mode==='purge'?PURGE_SLASH_COOLDOWN_MS:ATTACK_COOLDOWN_MS,now)) {
+          // One blow, one body: whoever it is facing, and never through a wall.
+          const target=strikeTarget(getMap(room.mapId),player.position,player.rotation,extra.pitch,[...room.players.values()].filter(p=>p.role==='human' && p.alive),ATTACK_RANGE);
+          if (target && room.mode==='purge') damageHuman(room,target,PURGE_SLASH_DAMAGE,now,player,`${target.name} was slashed`);
+          else if (target) {
             const hungry=(player.hunger??0)>=1;
             const ambush=ambushReady(extra.ambush,now);
             const damage=attackDamage(hungry,ambush);
-            for(const target of targets) damageHuman(room,target,damage,now,player,`${target.name} was struck${hungry?' by a starving lunge':ambush?' from ambush':''}`);
+            damageHuman(room,target,damage,now,player,`${target.name} was struck${hungry?' by a starving lunge':ambush?' from ambush':''}`);
             if (hungry) { player.hunger=0; extra.burstUntil=now+HUNGER_BURST_MS; }
             if (ambush) consumeAmbush(extra.ambush,now);
           }
@@ -1320,21 +1450,26 @@ wss.on('connection', (ws, req) => {
             room.noises.push({id:`n-${now}-${++noiseSeq}`,position:p,kind:'whisper',expiresAt:now+4000});
           }
         }
-        if(msg.ability==='disturb' && checkCooldown(player.id,'disturb',6000,now)) {
+        // Disturb wakes the thing it is looking at. With nothing there it flings the nearest prop.
+        if(msg.ability==='disturb' && checkCooldown(player.id,'disturb',6000,now) && !setOff(room,reactiveInSight(reactiveObjects(room.mapId),room.reactive,player),now)) {
           const prop=room.props.filter(p=>p.carrierId===undefined).sort((a,b)=>distance(player.position,a.position)-distance(player.position,b.position))[0];
           if(prop && distance(player.position,prop.position)<12){prop.velocity={x:(Math.random()-0.5)*8,y:3,z:(Math.random()-0.5)*8};room.noises.push({id:`n-${now}-${++noiseSeq}`,position:prop.position,kind:'disturb',expiresAt:now+3000});}
         }
-        if(msg.ability==='reveal' && checkCooldown(player.id,'reveal',12000,now)) player.revealUntil=now+2200;
+        if(msg.ability==='reveal' && room.mode!=='purge' && checkCooldown(player.id,'reveal',12000,now)) player.revealUntil=now+2200;
         if(msg.ability==='blackout' && !unveiled && checkCooldown(player.id,'blackout',BLACKOUT_COOLDOWN_MS,now)) {
           const position={x:player.position.x,y:0,z:player.position.z};
-          room.blackouts.push({id:`b-${now}-${++noiseSeq}`,position,radius:BLACKOUT_RADIUS,until:now+BLACKOUT_MS});
+          const dark={id:`b-${now}-${++noiseSeq}`,position,radius:BLACKOUT_RADIUS,until:now+BLACKOUT_MS};
+          room.blackouts.push(dark); powerCut(room.reactive,reactiveObjects(room.mapId),dark,now);
           // Lanterns caught in the blackout as it falls are dropped.
           for (const human of room.players.values()) if (human.lantern && horizontalDistance(human.position,position)<=BLACKOUT_RADIUS) dropLantern(room,human,now);
           for (const human of room.players.values()) if (human.role==='human') human.flashlightOn=flashlightEffective(room,human,now);
           broadcast(room,{type:'event',kind:'blackout',text:'The lights die nearby',position});
         }
         if(msg.ability==='decoy' && !unveiled && checkCooldown(player.id,'decoy',DECOY_COOLDOWN_MS,now)) {
-          room.noises.push({id:`n-${now}-${++noiseSeq}`,position:decoyPosition(getMap(room.mapId),player.position,player.rotation),kind:'decoy',expiresAt:now+DECOY_MS});
+          const position=decoyPosition(getMap(room.mapId),player.position,player.rotation);
+          room.noises.push({id:`n-${now}-${++noiseSeq}`,position,kind:'decoy',expiresAt:now+DECOY_MS});
+          // Footsteps that end at a front door ring the bell.
+          setOff(room,reactiveBeside(reactiveObjects(room.mapId),'doorbell',position,DOORBELL_RANGE),now);
         }
       }
     }
@@ -1357,7 +1492,7 @@ wss.on('connection', (ws, req) => {
         voice.onLeave(session.id);
         verticalStates.delete(session.id);
         extras.delete(session.id);
-        for (const ability of [...COOLDOWN_ABILITIES,'swap']) cooldowns.delete(`${session.id}:${ability}`);
+        for (const ability of [...COOLDOWN_ABILITIES,'swap','touch']) cooldowns.delete(`${session.id}:${ability}`);
         // Revives aimed at the departing player end; their own channel leaves with them.
         for (const other of room.players.values()) if (other.channel?.targetId===session.id) other.channel=undefined;
         if(room.hostId===session.id) room.hostId=nextHost(room.players,session.id);
@@ -1379,6 +1514,8 @@ httpServer.listen(PORT, HOST, () => {
   console.log(`Listening on http://${HOST}:${port}`);
 });
 let lastPropStepAt = 0;
+/** A prop flying at least this fast (m/s) sets off or breaks what it runs into. */
+const REACTIVE_HIT_SPEED = 2.5;
 setInterval(() => {
   const now=Date.now();
   const propDt = clampPhysicsDt(lastPropStepAt, now);
@@ -1395,19 +1532,26 @@ setInterval(() => {
       }
       prop.carrierId = undefined;
       const velocity = { ...prop.velocity };
-      if (stepFreeProp(prop, map, propDt) && thrownGlass.delete(prop)) shatterProp(room, prop, velocity, now);
+      const met = stepFreeProp(prop, map, propDt);
+      const speed = Math.hypot(velocity.x, velocity.z);
+      if (met && room.phase === 'playing' && speed > REACTIVE_HIT_SPEED) {
+        // A blocked prop stays where it was a step ago, short of what it hit: look on along its flight.
+        const ahead = 0.6 / speed, p = prop.position;
+        strikeReactives(room, p, { x: p.x + velocity.x * ahead, y: p.y, z: p.z + velocity.z * ahead }, 0.5, now);
+      }
+      if (met && thrownGlass.delete(prop)) shatterProp(room, prop, velocity, now);
     }
     returnGlass(room, now);
     room.noises=room.noises.filter(n=>n.expiresAt>now);
     if (room.phase === 'playing') updateFeatures(room, now, featureDt);
     if (room.phase === 'playing') updateWave3(room, now);
+    if (room.phase === 'playing' && room.mode === 'purge') updatePurge(room, now, propDt);
     if (room.phase === 'playing') updateFear(room, now, featureDt);
-    if(room.phase==='playing' && room.mode==='hunt' && room.roundEndsAt>0 && now>=room.roundEndsAt) {
-      const lit=room.wards.filter(w=>w.lit).length;
-      const winner=timerWinner(lit);
-      endRound(room,winner==='humans'?`Dawn: the humans held ${lit} wards`:`Dawn: only ${lit} ward${lit===1?'':'s'} still burn. The Unseen wins`,winner);
+    if (room.phase === 'lobby' && room.nextRoundAt && now >= room.nextRoundAt) { if (room.players.size > 1) startRound(room); else room.nextRoundAt = undefined; }
+    if(room.phase==='playing' && room.mode!=='sandbox' && room.roundEndsAt>0 && now>=room.roundEndsAt) {
+      const end=roundEnding(room.mode,'clock',room.wards.filter(w=>w.lit).length);
+      endRound(room,end.text,end.winner);
     }
-    if(room.phase==='playing' && room.mode==='purge' && room.roundEndsAt>0 && now>=room.roundEndsAt) endRound(room,'Time is up. The Unseen survived the Purge','entity');
     if (room.phase === 'playing') updateRecovery(room, now);
     for(const player of room.players.values()) if(player.markedUntil<now) player.markedUntil=0;
     voice.tick(room, now);
@@ -1423,7 +1567,14 @@ setInterval(() => {
   for (const room of rooms.values()) {
     for(const player of room.players.values()){
       const vertical=getVerticalState(player.id);
-      if(player.alive && !player.cling && !player.pounce){
+      if (player.role==='entity' && player.alive) {
+        // A client that has gone quiet still falls and lands (and nobody hangs in the air by pulling the plug).
+        const extra=extraFor(player.id);
+        if (player.motion && (player.motion.air || player.cling) && now-player.lastInputAt>400)
+          moveUnseen(room,player,{dt:50},{forward:0,strafe:0,sprint:false,crouch:true,jump:false,yaw:player.rotation},now,extra.pitch);
+        continue;
+      }
+      if(player.alive){
         const stepped=stepVertical(vertical,player.position.y,physicsDt,groundAt(getMap(room.mapId),player.position.x,player.position.z));
         player.position.y=stepped.y;
       }

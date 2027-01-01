@@ -1,11 +1,11 @@
 /**
  * Pure (DOM/WebGL-free) helpers for the wave-3 visuals: mirror reflection, sound-sight ring
- * filtering, the polaroid camera, pounce arcs, weapon animation curves, omen grading and a
+ * filtering, the polaroid camera, weapon animation curves, omen grading and a
  * fixed-size slot pool. Everything here is unit tested in Node.
  */
 import type { NoiseState, PlayerState, Vec3 } from '../../shared/protocol';
 import type { MapCollision } from '../../shared/maps/types';
-import type { MapMirror, OmenKind, PhotoEvent, PounceState, WeaponKind } from '../../shared/wave3';
+import type { MapMirror, OmenKind, PhotoEvent, WeaponKind } from '../../shared/wave3';
 
 // ---------------------------------------------------------------------------------------------
 // Slot pool
@@ -286,30 +286,6 @@ export function flashFalloff(u: number, v: number): number {
   const dx = (u - 0.5) * 1.25, dy = (v - 0.48);
   const r2 = dx * dx + dy * dy;
   return Math.max(0.18, 1.18 - r2 * 2.6);
-}
-
-// ---------------------------------------------------------------------------------------------
-// Pounce
-
-/** Peak height (m) added at the middle of a pounce. */
-export const POUNCE_ARC_HEIGHT = 1.1;
-
-/** 0..1 progress of a pounce at a server time. */
-export function pounceProgress(pounce: Pick<PounceState, 'startedAt' | 'endsAt'>, serverNow: number): number {
-  const span = pounce.endsAt - pounce.startedAt;
-  if (!(span > 0)) return 1;
-  return Math.max(0, Math.min(1, (serverNow - pounce.startedAt) / span));
-}
-
-/** Position along a pounce arc (from -> to with a parabolic hop). Writes into `out`. */
-export function pounceArc<T extends { x: number; y: number; z: number }>(pounce: PounceState, serverNow: number, out: T, height = POUNCE_ARC_HEIGHT): T {
-  const t = pounceProgress(pounce, serverNow);
-  // The server moves the leap at constant speed; only the hop is added.
-  const s = t;
-  out.x = pounce.from.x + (pounce.to.x - pounce.from.x) * s;
-  out.z = pounce.from.z + (pounce.to.z - pounce.from.z) * s;
-  out.y = pounce.from.y + (pounce.to.y - pounce.from.y) * s + 4 * height * t * (1 - t);
-  return out;
 }
 
 // ---------------------------------------------------------------------------------------------

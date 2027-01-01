@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { PlayerState, RoomSnapshot } from '../shared/protocol';
-import { CLING_HEIGHT, type PhotoEvent } from '../shared/wave3';
-import { createFeelController, FEEL_TUNING, wave3Locked, type FeelAudio, type FeelWorld } from '../src/feel/integration';
+import { type PhotoEvent } from '../shared/wave3';
+import { createFeelController, type FeelAudio, type FeelWorld } from '../src/feel/integration';
 
 function player(id: string, extra: Partial<PlayerState> = {}): PlayerState {
   return { id, name: id, role: 'human', position: { x: 0, y: 0, z: 0 }, rotation: 0, health: 100, alive: true, crouching: false, revealUntil: 0, markedUntil: 0, stunHits: 0, ready: false, lastInputAt: 0, ...extra };
@@ -30,37 +30,23 @@ const idle = { forward: 0, strafe: 0, sprint: false, crouch: false, yaw: 0, pitc
 const soldier = (extra: Partial<PlayerState> = {}) => player('me', { weapon: { primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: Infinity } } }, ...extra });
 
 describe('FeelController wave 3', () => {
-  it('lets the server own cling: no local drift, eye at cling height, no footsteps', () => {
+  it('leaps at once, grips with the claws, and looks out from the ceiling without footsteps', () => {
     const { world, audio } = fakes();
-    const feel = createFeelController(world, audio, { worldHandlesCrouch: true });
-    const clingState = { normal: { x: 1, z: 0 }, since: 900, until: 20_000 };
-    const me = player('me', { role: 'entity', position: { x: 2, y: CLING_HEIGHT, z: 3 }, cling: clingState });
+    const sent: number[] = [];
+    const feel = createFeelController(world, audio, { worldHandlesCrouch: true, onCommand: (c) => sent.push(c.seq) });
+    const me = player('me', { role: 'entity', position: { x: 16, y: 0, z: 13 }, motion: { velocity: { x: 0, y: 0, z: 0 }, air: false, leaping: false, held: false, stamina: 1 } });
     feel.onSnapshot(snapshot(1000, [me]), 'me', 0);
-    feel.onSnapshot(snapshot(1050, [me]), 'me', 50);
-    let pose;
-    for (let t = 60; t < 600; t += 16) pose = feel.frame(t, { ...idle, forward: 1, sprint: true });
-    expect(pose!.position.x).toBeCloseTo(2, 1);
-    expect(pose!.position.z).toBeCloseTo(3, 1);
-    expect(pose!.position.y + 1.65 + pose!.bobY).toBeCloseTo(FEEL_TUNING.clingEye, 5);
+    let pose, fov = 0;
+    for (let t = 16; t < 420; t += 16) { pose = feel.frame(t, { ...idle, pitch: 1.4, jump: t < 40 }); fov = Math.max(fov, pose!.fovOffset); }
+    expect(audio.pounce).toHaveBeenCalledTimes(1);
+    expect(audio.clingScrape).toHaveBeenCalledTimes(1);
+    expect(fov).toBeGreaterThan(2);
+    expect(pose!.position.y).toBeGreaterThan(1.5);
     expect(audio.footstep).not.toHaveBeenCalled();
-    expect(wave3Locked(me, 1000)).toBe(true);
-    expect(wave3Locked({ ...me, cling: undefined }, 1000)).toBe(false);
-  });
-
-  it('follows a pounce arc with an FOV kick, then lands once with a thud', () => {
-    const { world, audio } = fakes();
-    const feel = createFeelController(world, audio);
-    const pounce = { from: { x: 0, y: CLING_HEIGHT, z: 0 }, to: { x: 0, y: 0, z: -8 }, startedAt: 1000, endsAt: 1600 };
-    const me = player('me', { role: 'entity', pounce });
-    feel.onSnapshot(snapshot(1000, [me]), 'me', 0);
-    const mid = feel.frame(300, idle)!;
-    expect(mid.position.z).toBeLessThan(-2);
-    expect(mid.position.z).toBeGreaterThan(-6);
-    expect(mid.position.y).toBeGreaterThan(0.5);
-    expect(mid.fovOffset).toBeGreaterThan(3);
-    for (let t = 316; t < 1200; t += 16) feel.frame(t, idle);
-    expect(audio.pounceLand).toHaveBeenCalledTimes(1);
-    expect(world.playWave3Effect).toHaveBeenCalledWith('pounceLand', pounce.to);
+    expect(sent.length).toBeGreaterThan(3);
+    // The server telling us about our own leap does not play it again.
+    feel.onEvent({ type: 'event', kind: 'pounce', text: '', playerId: 'me', position: me.position }, 430);
+    expect(audio.pounce).toHaveBeenCalledTimes(1);
   });
 
   it('drops and tilts the camera while a human is knocked down, then recovers', () => {
@@ -180,9 +166,9 @@ describe('FeelController wave 3', () => {
     expect(world.onPhoto).toHaveBeenCalledTimes(1);
     expect(audio.cameraFlash).toHaveBeenCalledWith(photo.position);
 
-    feel.onEvent({ type: 'event', kind: 'cling', text: '', playerId: 'ent', position: { x: 3, y: CLING_HEIGHT, z: 0 } }, 300);
-    expect(audio.clingScrape).toHaveBeenCalledWith({ x: 3, y: CLING_HEIGHT, z: 0 });
-    expect(world.playWave3Effect).toHaveBeenCalledWith('clingDust', { x: 3, y: CLING_HEIGHT, z: 0 });
+    feel.onEvent({ type: 'event', kind: 'cling', text: '', playerId: 'ent', position: { x: 3, y: 2.4, z: 0 } }, 300);
+    expect(audio.clingScrape).toHaveBeenCalledWith({ x: 3, y: 2.4, z: 0 });
+    expect(world.playWave3Effect).toHaveBeenCalledWith('clingDust', { x: 3, y: 2.4, z: 0 });
     feel.onEvent({ type: 'event', kind: 'feed', text: '', playerId: 'ent', position: { x: 3, y: 0, z: 0 } }, 400);
     expect(audio.feed).toHaveBeenCalled();
     feel.onEvent({ type: 'event', kind: 'killed', text: 'The Unseen is dead', playerId: 'ent', position: { x: 3, y: 0, z: 0 } }, 500);

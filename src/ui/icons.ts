@@ -35,6 +35,10 @@ const PATHS = {
   // The Unseen
   slash: '<path d="M6 4c.5 5.500-.5 10-3 14M12.500 4c.5 6-.7 11.500-4 16M19 4c.5 6-.7 11.500-4 16"/>',
   cling: '<path d="M4 3v18M4 8h5M4 16h5M9 8c5 0 4 8 0 8M13 9.500 18 6M13.500 12H20M13 14.500l5 3.500"/>',
+  stab: '<path d="M19 3 9.500 12.500M9.500 12.500l2 2L21 5l-2-2M7 11l6 6M8.500 15.500 4 20"/>',
+  bomb: '<path d="M4 14 13 5l6 6-9 9zM16 8l3-3M19 5l1.500-1.500M7 11l6 6"/>',
+  sense: '<path d="M2.500 12S6 6 12 6s9.500 6 9.500 6S18 18 12 18 2.500 12 2.500 12z"/><circle cx="12" cy="12" r="2.800"/>',
+  alarm: '<path d="M4 8h5v8H4zM9 12h2M13 12h2M17 12h2M21 12h.5M5 4v1M8 4v1"/>',
   pounce: '<path d="M4 19c1-8 6-12 13-11.500M13 4l4.500 3.700L14 12.500M16 17l4-1M15 20l4.500 0"/>',
   snuff: '<path d="M12 3c.6 3.600 5.500 5.600 5.500 11A5.500 5.500 0 0 1 6.500 14c0-2.300 1.200-3.800 2.300-5 .4 1.400 1 2 1.700 2.400C10.300 8.200 10.700 5.300 12 3Z"/><path d="M4 4l16 17"/>',
   blackout: '<path d="M9.500 17.500h5M10 20.500h4M8 13.500a5.500 5.500 0 1 1 8 0c-1 1.100-1.500 2-1.500 4h-5c0-2-.5-2.900-1.500-4Z"/><path d="M4 3l16 18"/>',
@@ -60,11 +64,12 @@ const LABEL_ICONS: Record<string, IconName> = {
   Focus: 'focus', Flare: 'flare', Throw: 'throw', Scan: 'motion', Radio: 'radio', Ping: 'ping',
   Camera: 'camera', 'Scan+': 'scanner', Medkit: 'medkit', Battery: 'spareBattery', Tool: 'camera',
   Fire: 'fire', Reload: 'reload', Swap: 'swap',
-  Slash: 'slash', Pounce: 'pounce', Cling: 'cling', 'Let go': 'drop', Snuff: 'snuff', Start: 'machine', Wreck: 'machine', Feed: 'hunger', Blackout: 'blackout',
+  Slash: 'slash', Leap: 'pounce', Stab: 'stab', Bomb: 'bomb', Sense: 'sense', Alarm: 'alarm', Snuff: 'snuff', Start: 'machine', Wreck: 'machine', Feed: 'hunger', Blackout: 'blackout',
   Decoy: 'footsteps', Reveal: 'reveal', Mimic: 'mimic', Disturb: 'disturb',
 };
 /** `use` is the E key: there "Light" means kindling a ward, not the torch. */
 export function keycapIcon(label: string, slot?: string): IconName {
   if (slot === 'use' && label === 'Light') return 'flame';
+  if (slot === 'disturb') return 'disturb';
   return LABEL_ICONS[label] ?? 'hand';
 }

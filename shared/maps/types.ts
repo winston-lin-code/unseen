@@ -74,7 +74,7 @@ export type DecorKind =
   | 'santaThrone' | 'grottoHut' | 'organPipes' | 'grandChandelier' | 'candles' | 'dustSheet'
   | 'carousel' | 'ferrisWheel' | 'clownMouth' | 'tentRoof' | 'bumperCar' | 'awning' | 'animatronic' | 'fortuneTeller' | 'prizes'
   | 'officeDesk' | 'copier' | 'fileCabinets' | 'projector' | 'projectorScreen' | 'chairRow' | 'boardTable' | 'whiteboard' | 'waterCooler' | 'vending' | 'buffet' | 'brokenWindow' | 'streamer' | 'deadTubes'
-  | 'snowCar' | 'snowman' | 'yardLamp' | 'gateHut'
+  | 'snowCar' | 'snowman' | 'yardLamp' | 'gateHut' | 'window'
   | 'ticketBooth' | 'vanity' | 'filmProjector' | 'movieScreen' | 'curtain' | 'filmCans' | 'dustbins' | 'boiler' | 'settee' | 'backdrop' | 'rain';
 
 /** Things found on ships, drawn by src/visual/shipDressing.ts. */
@@ -170,6 +170,8 @@ export interface GrayboxMap {
   fidelityNote: string;
   /** Horizontal spread applied to the authored 60x44 layout (see scale.ts); 1 when unscaled. */
   layoutScale?: number;
+  /** Indoors: every floor without `openSky` has a ceiling. */
+  roofed?: boolean;
   bounds: { minX: number; maxX: number; minZ: number; maxZ: number };
   floors: MapFloor[];
   geometry: MapBox[];

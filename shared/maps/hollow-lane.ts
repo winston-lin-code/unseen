@@ -296,6 +296,9 @@ const floors: MapFloor[] = [
   { id: 'ravine-lip', x: 15.5, z: 20.8, width: 29, depth: 2.4, color: 0x141817, material: 'plaster' },
 ];
 
+/** What burns behind the curtains. */
+const LAMPLIGHT = 0xffb866, CANDLE = 0xff9238, OILLAMP = 0xff9f4e, TELLY = 0x8fb4ff;
+
 const spawns: MapSpawn[] = [
   // Entity starts at the dead end and in the outer woods; humans start along the lane and houses.
   { id: 'cul-de-sac-woods', team: 'entity', position: { x: 25.5, y: 0, z: -6 }, facing: Math.PI / 2 },
@@ -366,7 +369,18 @@ export const hollowLaneMap: GrayboxMap = {
     // Halloween, abandoned: pumpkins still lit on every stoop and along the kerb.
     ...([[-22.6, -6.8], [-19.4, -6.7], [11.4, -9.9], [15, -10], [-6.7, 7.9], [-2.9, 7.8], [-14.8, 5.4], [-2, 5.5], [3.4, -5.5], [-8, -5.4], [10.5, 5.6], [19.9, 1.1], [-22, 9], [22.6, 9.4], [15.8, 18.2], [-24.5, 18.6]] as const).map(([x, z], i) => decor('pumpkin', x, z, { turn: i * 1.9, scale: 0.8 + (i % 3) * 0.25 })),
     ...([[-13.8, -8.2, 0.4], [3, -9.4, 2], [-12.2, 9.6, 1.2], [24, 14.6, 4]] as const).map(([x, z, turn]) => decor('scarecrow', x, z, { turn })),
-    decor('lights', -22.6, -7, { y: 3.4, to: { x: -16, z: -7 } }), decor('lights', 10, -10.2, { y: 3.4, to: { x: 20, z: -10.2 } }), decor('lights', -10.4, 8.2, { y: 3.4, to: { x: 0.4, z: 8.2 } }),
+    // Strung along the house fronts, from nail to nail.
+    decor('lights', -26.4, -7.8, { y: 4.3, to: { x: -20.9, z: -7.8 } }), decor('lights', -20.9, -7.8, { y: 4.3, to: { x: -15.1, z: -7.8 } }), decor('lights', -10.9, 8.8, { y: 4.3, to: { x: 0.9, z: 8.8 } }),
+    // Windows: a colour is a light left on. `y` from 3.1 up is the upper floor.
+    decor('window', -24.375, -7.825, { y: 1.75, size: [2.6, 1.4, 0], onWall: true, color: TELLY }), decor('window', -17.25, -7.825, { y: 1.75, size: [2.8, 1.4, 0], onWall: true, color: LAMPLIGHT }), decor('window', -24.375, -7.825, { y: 3.1, size: [1.7, 1.3, 0], onWall: true }),
+    decor('window', -21.0, -7.825, { y: 3.1, size: [1.3, 1.3, 0], onWall: true, color: LAMPLIGHT }), decor('window', -17.25, -7.825, { y: 3.1, size: [1.7, 1.3, 0], onWall: true }), decor('window', -14.825, -9.375, { y: 1.75, turn: Math.PI / 2, size: [1.8, 1.3, 0], onWall: true, color: LAMPLIGHT }),
+    decor('window', -14.825, -14.625, { y: 3.1, turn: Math.PI / 2, size: [1.5, 1.3, 0], onWall: true }), decor('window', -18.5, -16.175, { y: 1.95, turn: Math.PI, size: [2.2, 1.1, 0], onWall: true, color: LAMPLIGHT }), decor('window', 10.375, -10.825, { y: 1.75, size: [1.7, 1.4, 0], onWall: true, scale: 0.9 }),
+    decor('window', 16.5, -10.825, { y: 1.75, size: [2.4, 1.4, 0], onWall: true, color: CANDLE }), decor('window', 10.5, -10.825, { y: 3.1, size: [1.5, 1.3, 0], onWall: true }), decor('window', 13.188, -10.825, { y: 3.1, size: [1.3, 1.2, 0], onWall: true }),
+    decor('window', 16.5, -10.825, { y: 3.1, size: [1.7, 1.3, 0], onWall: true, scale: 0.9 }), decor('window', 19.531, -10.825, { y: 3.1, size: [1.9, 1.1, 0], onWall: true }), decor('window', 8.825, -14.0, { y: 1.75, turn: -Math.PI / 2, size: [2, 1.3, 0], onWall: true }),
+    decor('window', 10.95, -17.175, { y: 1.75, turn: Math.PI, size: [2, 1.3, 0], onWall: true }), decor('window', -8.375, 8.825, { y: 1.75, turn: Math.PI, size: [2.5, 1.5, 0], onWall: true, color: OILLAMP }), decor('window', -1.312, 8.825, { y: 1.75, turn: Math.PI, size: [2.3, 1.5, 0], onWall: true, color: OILLAMP }),
+    decor('window', -8.375, 8.825, { y: 3.1, turn: Math.PI, size: [1.4, 1.5, 0], onWall: true }), decor('window', -4.8, 8.825, { y: 3.1, turn: Math.PI, size: [1.1, 1.5, 0], onWall: true }), decor('window', -1.312, 8.825, { y: 3.1, turn: Math.PI, size: [1.4, 1.5, 0], onWall: true, color: OILLAMP }),
+    decor('window', 1.175, 11.875, { y: 1.75, turn: Math.PI / 2, size: [1.9, 1.4, 0], onWall: true, color: OILLAMP }), decor('window', 1.175, 15.312, { y: 3.1, turn: Math.PI / 2, size: [1.5, 1.4, 0], onWall: true }), decor('window', -11.175, 16.375, { y: 3.1, turn: -Math.PI / 2, size: [1.5, 1.4, 0], onWall: true, color: OILLAMP }),
+    decor('window', -7.5, 18.175, { y: 1.75, size: [2, 1.4, 0], onWall: true }),
   ],
   spawns,
   labels,
@@ -375,7 +389,7 @@ export const hollowLaneMap: GrayboxMap = {
     { id: 'sign-road-closed', text: 'ROAD CLOSED', position: { x: -29.3, y: 1.9, z: 0 }, facing: 'east', width: 2.6, style: 'painted', color: 0xf0c060 },
     { id: 'number-7', text: '7', position: { x: -19.6, y: 1.9, z: -7.78 }, facing: 'north', width: 0.5, style: 'plate', color: 0xe8dcb8 },
     { id: 'number-9', text: '9', position: { x: 14.6, y: 1.9, z: -10.78 }, facing: 'north', width: 0.5, style: 'plate', color: 0xe8dcb8 },
-    { id: 'number-4', text: '4', position: { x: -4.8, y: 1.9, z: 8.78 }, facing: 'south', width: 0.5, style: 'plate', color: 0xe8dcb8 },
+    { id: 'number-4', text: '4', position: { x: -3.25, y: 1.9, z: 8.78 }, facing: 'south', width: 0.5, style: 'plate', color: 0xe8dcb8 },
   ],
   wards: [
     { id: 'ward-playground', label: 'Playground', position: { x: -22, y: 0, z: 5 } },

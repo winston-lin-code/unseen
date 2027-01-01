@@ -12,10 +12,12 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { GrayboxMap, MapBox, MapFloor } from '../../shared/maps/types';
 import { groundAt } from '../../shared/maps/mapRules';
+import type { BlackoutState } from '../../shared/protocol';
 import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
 import { addFacilityDecor, facilityDressingBoxes, facilityDressingLights } from './facilityDressing';
 import { dressPlace } from './placeDressing';
 import { dressWalls } from './wallDressing';
+import { dressHollowLane, type DeadSpot, isHollowLane, laneSurface, redrawnHere, updateLane } from './hollowLane';
 import { depthFirst, depthOnlyMaterial, splitByCell } from './staticMesh';
 import type { SurfaceKind, TextureLibrary } from './textures';
 
@@ -47,6 +49,8 @@ export interface BuiltLight {
   coneBase: number;
   /** 0..1 blackout strength set by the world each frame (lights die and spark). */
   dim?: number;
+  /** What is drawn of it, for a lamp that swings. */
+  parts: THREE.Object3D[];
 }
 
 export interface BuiltMap {
@@ -54,6 +58,8 @@ export interface BuiltMap {
   lights: BuiltLight[];
   mood: MapMood;
   theme: MapTheme;
+  /** A place with a life of its own (Hollow Lane): once per frame. */
+  update?(time: number, blackouts: readonly BlackoutState[] | undefined, serverNow: number, entityVision?: number, dead?: DeadSpot): void;
 }
 
 const coneVertex = /* glsl */ `
@@ -203,7 +209,11 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   const ceiling = mood.indoor ? ceilingHeight(map) : undefined;
   const lids = mood.indoor ? ceilingPlanes(map) : [];
 
-  const boxes: MapBox[] = [...map.geometry.filter((box) => !box.hidden), ...doorHeaders(map), ...riseBoxes(map)];
+  // Hollow Lane bakes its own light first: every surface made after this reads it.
+  const lane = isHollowLane(map);
+  if (lane) dressHollowLane(group, map, mood.moonDirection);
+
+  const boxes: MapBox[] = [...map.geometry.filter((box) => !box.hidden && !(lane && redrawnHere(box))), ...doorHeaders(map), ...riseBoxes(map)];
   let planned = planMapLights(map, theme, mood);
   if (theme === 'facility' && map.id === 'research-facility') {
     boxes.push(...facilityDressingBoxes(map, ceiling));
@@ -215,6 +225,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     const lid = ceilingAt(lids, light.position.x, light.position.z);
     if (lid === undefined) continue;
     const limit = lid - (light.style === 'chandelier' ? 0.95 : 0.06);
+    if (light.style === 'ceiling' || light.style === 'chandelier') light.cord = Math.max(0, lid - light.position.y);
     if (light.position.y > limit) {
       light.position.y = limit;
       light.coneHeight = Math.min(light.coneHeight, limit);
@@ -230,7 +241,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   };
   const litGlass: THREE.BufferGeometry[] = [];
   const darkGlass: THREE.BufferGeometry[] = [];
-  const litChance = theme === 'suburb' ? 0.45 : 0.2;
+  const litChance = lane ? 0 : theme === 'suburb' ? 0.45 : 0.2;
   for (const box of boxes) {
     const kind: SurfaceKind = box.material ?? 'concrete';
     if (kind === 'glass') {
@@ -266,7 +277,9 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     const merged = mergeGeometries(entry.geometries, false);
     for (const g of entry.geometries) g.dispose();
     if (!merged) continue;
-    const mesh = new THREE.Mesh(merged, surfaceMaterial(entry.kind, theme, textures, mood.carpet));
+    const material = surfaceMaterial(entry.kind, theme, textures, mood.carpet);
+    if (lane) laneSurface(material, entry.floor && (entry.kind === 'asphalt' || entry.kind === 'grass') ? entry.kind : 'plain');
+    const mesh = new THREE.Mesh(merged, material);
     mesh.name = key;
     mesh.castShadow = !entry.floor;
     mesh.receiveShadow = true;
@@ -295,6 +308,10 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   // ---- Set dressing and the signs a real place would have (area labels are never drawn) ------
   dressPlace(group, map);
   dressWalls(group, map);
+  if (lane) for (const name of ['dressing', 'architecture']) group.getObjectByName(name)?.traverse((part) => {
+    const material = (part as THREE.Mesh).material;
+    if (material instanceof THREE.MeshStandardMaterial) laneSurface(material, 'plain');
+  });
 
   // ---- Lights --------------------------------------------------------------------------------
   const lights = buildLights(group, planned, textures, theme, maxPointLights);
@@ -302,7 +319,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   // ---- Decals --------------------------------------------------------------------------------
   addGrime(group, map, floors, textures, theme);
   if (theme === 'suburb' || map.floors.some((floor) => floor.openSky)) addOutdoor(group, map, mood, textures);
-  for (const floor of map.floors) if (floor.material === 'asphalt') addRoadDetail(group, floor, textures);
+  for (const floor of map.floors) if (floor.material === 'asphalt') addRoadDetail(group, floor, textures, lane);
   if (theme === 'manor') addPortraits(group, map, textures);
 
   // Nothing in these moves: cut the map-wide meshes into cells, walls and ceilings depth first.
@@ -314,7 +331,17 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     if (/^(box:|ceiling$)/.test(mesh.name)) for (const piece of pieces) depthFirst(piece, (mesh.material as THREE.Material).side === THREE.DoubleSide ? sheet : solid);
   }
 
-  return { group, lights, mood, theme };
+  return { group, lights, mood, theme, ...(lane ? { update: laneUpdate(lights) } : {}) };
+}
+
+/** Every lamp of the lane, and the one that hangs on a chain. */
+function laneUpdate(lights: BuiltLight[]): NonNullable<BuiltMap['update']> {
+  const hung = lights.find((entry) => entry.planned.id === 'old-lamp-pole-lamp'), rest = hung?.parts.map((part) => part.position.x) ?? [];
+  return (time, blackouts, serverNow, entityVision, dead) => {
+    updateLane(time, blackouts, serverNow, entityVision, dead);
+    const lean = (0.075 * Math.sin(time * 1.15) + 0.03 * Math.sin(time * 1.9 + 1)) * (0.7 + 0.3 * Math.sin(time * 0.21));
+    hung?.parts.forEach((part, i) => { part.position.x = rest[i] + lean * 0.9; if (!(part as THREE.Light).isLight) part.rotation.z = lean; });
+  };
 }
 
 function buildLights(group: THREE.Group, planned: PlannedLight[], textures: TextureLibrary, theme: MapTheme, maxPointLights: number) {
@@ -340,6 +367,13 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
     vertexShader: coneVertex, fragmentShader: coneFragment,
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
   });
+  /** A cord from the fixture up to the ceiling. */
+  const hang = (fixture: THREE.Group, x: number, length: number, material: THREE.Material) => {
+    if (length < 0.15) return;
+    const cord = new THREE.Mesh(geoms.chain, material);
+    cord.scale.y = length; cord.position.set(x, length / 2, 0);
+    fixture.add(cord);
+  };
   let pointLights = 0;
   for (const light of planned) {
     const color = new THREE.Color(light.color);
@@ -355,18 +389,20 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
     switch (light.style) {
       case 'ceiling': {
         fixture.add(new THREE.Mesh(geoms.ceilingHousing, housing));
+        for (const end of [-0.38, 0.38]) hang(fixture, end, light.cord ?? 0, housing);
         const tube = new THREE.Mesh(geoms.ceilingTube, emissive); tube.position.y = -0.05; fixture.add(tube);
         glowSize = 1.6; cone = true; coneRadius = 0.5;
         break;
       }
       case 'street': {
         fixture.add(new THREE.Mesh(geoms.streetHead, housing));
+        hang(fixture, 0, light.cord ?? 0, housing);
         const lens = new THREE.Mesh(geoms.streetLens, emissive); lens.position.y = -0.08; fixture.add(lens);
         glowSize = 2.6; glowOpacity = 0.7; cone = true; coneRadius = 0.6;
         break;
       }
       case 'chandelier': {
-        const chain = new THREE.Mesh(geoms.chain, brass); chain.position.y = 0.55; fixture.add(chain);
+        hang(fixture, 0, Math.max(1, light.cord ?? 1), brass);
         const ring = new THREE.Mesh(geoms.ring, brass); ring.rotation.x = Math.PI / 2; fixture.add(ring);
         for (let i = 0; i < 6; i++) {
           const angle = (i * Math.PI) / 3;
@@ -402,7 +438,7 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
     glow.position.set(x, y + (light.style === 'sconce' ? 0.2 : -0.06), z);
     group.add(glow);
 
-    const entry: BuiltLight = { planned: light, emissive, emissiveBase: emissive.emissiveIntensity, glow: glowMaterial, glowBase: glowOpacity, coneBase: 0 };
+    const entry: BuiltLight = { planned: light, emissive, emissiveBase: emissive.emissiveIntensity, glow: glowMaterial, glowBase: glowOpacity, coneBase: 0, parts: [fixture, glow] };
     if (cone && light.coneHeight > 1) {
       const material = coneBase.clone();
       (material.uniforms.uColor.value as THREE.Color).copy(color);
@@ -415,6 +451,7 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
       coneMesh.renderOrder = 5;
       group.add(coneMesh);
       entry.cone = material;
+      entry.parts.push(coneMesh);
       entry.coneBase = base;
     }
     if (pointLights < maxPointLights) {
@@ -423,6 +460,7 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
       point.castShadow = false;
       group.add(point);
       entry.light = point;
+      entry.parts.push(point);
       pointLights++;
     } else {
       // No real light: lean on the fixture/halo so the space still reads as lit.
@@ -506,7 +544,7 @@ function addGrime(group: THREE.Group, map: GrayboxMap, floors: MapFloor[], textu
   group.add(decals);
 }
 
-function addRoadDetail(group: THREE.Group, floor: MapFloor, textures: TextureLibrary) {
+function addRoadDetail(group: THREE.Group, floor: MapFloor, textures: TextureLibrary, lane: boolean) {
   const alongX = floor.width >= floor.depth;
   const length = alongX ? floor.width : floor.depth;
   // Nobody paints a line down a yard.
@@ -519,6 +557,7 @@ function addRoadDetail(group: THREE.Group, floor: MapFloor, textures: TextureLib
     matrix.makeTranslation(alongX ? floor.x + t : floor.x, 0.03, alongX ? floor.z : floor.z + t);
     dashes.setMatrixAt(i, matrix);
   }
+  if (lane) laneSurface(dashMaterial, 'plain');
   dashes.instanceMatrix.needsUpdate = true;
   if (dashCount) group.add(dashes);
 
@@ -526,6 +565,7 @@ function addRoadDetail(group: THREE.Group, floor: MapFloor, textures: TextureLib
   const rand = seeded(Math.floor(hash01(floor.id) * 1e9));
   const puddleCount = Math.max(2, Math.min(8, Math.round((floor.width * floor.depth) / 90)));
   const puddleMaterial = new THREE.MeshStandardMaterial({ map: textures.stain(), color: 0x0c1014, roughness: 0.04, metalness: 0.35, transparent: true, opacity: 0.85, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 });
+  if (lane) laneSurface(puddleMaterial, 'plain');
   const puddles = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), puddleMaterial, puddleCount);
   const q = new THREE.Quaternion();
   const s = new THREE.Vector3();
@@ -558,8 +598,9 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
   sky.renderOrder = -10;
   group.add(sky);
   const moonDir = new THREE.Vector3(mood.moonDirection.x, mood.moonDirection.y * 0.55, mood.moonDirection.z).normalize();
-  for (const [scale, opacity] of [[34, 0.25], [7, 0.9]] as const) {
-    const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: textures.glow(), color: 0xc8d4ff, transparent: true, opacity, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
+  const low = isHollowLane(map);
+  for (const [scale, opacity] of low ? [[46, 0.3], [11, 1]] as const : [[34, 0.25], [7, 0.9]] as const) {
+    const moon = new THREE.Sprite(new THREE.SpriteMaterial({ map: low && scale < 20 ? textures.moon() : textures.glow(), color: 0xc8d4ff, transparent: true, opacity, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
     moon.position.copy(moonDir).multiplyScalar(115).add(new THREE.Vector3(cx, 0, cz));
     moon.scale.setScalar(scale);
     moon.renderOrder = -9;
@@ -581,6 +622,7 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
   // The deck mist belongs to the deck, not to the sea far below it (see installGroundMist).
   if (ship) ground.material.onBeforeCompile = () => {};
   ground.receiveShadow = true;
+  if (isHollowLane(map)) laneSurface(ground.material, 'plain');
   if (grass) {
     // Shared texture: scale via UVs instead of mutating its repeat.
     const uv = ground.geometry.getAttribute('uv') as THREE.BufferAttribute;
@@ -600,6 +642,9 @@ function addOutdoor(group: THREE.Group, map: GrayboxMap, mood: MapMood, textures
     group.add(shore);
     return;
   }
+
+  // Hollow Lane plants its own woods.
+  if (isHollowLane(map)) return;
 
   // A dark treeline ring just outside the bounds: silhouettes against the fog.
   const rand = seeded(Math.floor(hash01(`${map.id}:trees`) * 1e9));

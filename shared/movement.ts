@@ -8,6 +8,8 @@ import type { PlayerState } from './protocol.js';
 import { canStandAt, groundAt, STEP_UP } from './maps/mapRules.js';
 import { ECHO_SPEED, entitySpeedMultiplier, LANTERN_SPEED } from './features.js';
 import type { VerticalState } from './physics.js';
+import { spaceOf } from './maps/space.js';
+import { restingMotion, stepUnseen, type UnseenRules } from './unseenMove.js';
 
 /** The longest command the server runs in one go (ms). */
 export const MAX_COMMAND_MS = 100;
@@ -25,6 +27,11 @@ export function speedFactor(p: SpeedState, now: number): number {
   if (p.echo) return ECHO_SPEED;
   if (p.role !== 'entity') return p.lantern ? LANTERN_SPEED : 1;
   return now < (p.staggerUntil ?? 0) ? 0 : entitySpeedMultiplier(now, p.exposedUntil ?? 0, p.burstUntil ?? 0, p.unveiledUntil ?? 0);
+}
+
+/** The Unseen cannot leap or hold on while it is unveiled or staggered. */
+export function unseenRules(p: SpeedState, now: number): UnseenRules {
+  return { speed: speedFactor(p, now), able: now >= (p.unveiledUntil ?? 0) && now >= (p.staggerUntil ?? 0) };
 }
 
 /** Both hands on a lantern: no sprint. An Echo drifts: no crouch. */
@@ -98,6 +105,15 @@ export function runMoveCommand(map: GrayboxMap, player: Pick<PlayerState, 'role'
   if (frozen) return;
   const wish = wishVector(intent), length = baseSpeed(player.role, intent) * speedFactor(speed, now) * seconds;
   Object.assign(player.position, walk(map, player.position, wish.x * length, wish.z * length));
+}
+
+/** The same for the Unseen: one command of running, leaping or crawling. */
+export function runUnseenCommand(map: GrayboxMap, player: Pick<PlayerState, 'position' | 'lastInputAt' | 'ack' | 'motion'>, clock: MoveClock,
+  msg: { seq?: unknown; dt?: unknown }, intent: MovementIntent & { pitch: number }, speed: SpeedState, now: number): ReturnType<typeof stepUnseen> {
+  const seconds = spendMoveTime(clock, now, msg.dt);
+  player.lastInputAt = now;
+  if (typeof msg.seq === 'number' && Number.isSafeInteger(msg.seq)) player.ack = msg.seq;
+  return stepUnseen(spaceOf(map), player.position, player.motion ??= restingMotion(), intent, unseenRules(speed, now), seconds);
 }
 
 /** Feet stay on a slope or stair they walk down; without this they hang in the air until the next physics tick. */

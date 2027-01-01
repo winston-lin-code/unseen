@@ -5,6 +5,7 @@
  * synthesised version simply stays.
  */
 import type { SoundPlace } from '../../shared/maps/registry';
+import { DERIVED, distinct } from './derive';
 import { RECORDINGS } from './recordings';
 import { runJob, type RenderJob, type RenderResult } from './renderWorker';
 import { SAMPLE_NAMES, SAMPLE_RATE_MAX, sampleVariants, type SampleName } from './samples';
@@ -17,7 +18,7 @@ const rank = (name: SampleName): number => { const i = FIRST.indexOf(name); retu
 
 export class SoundBank {
   private readonly buffers = new Map<string, AudioBuffer>();
-  private readonly lastVariant = new Map<SampleName, number>();
+  private readonly lastVariants = new Map<SampleName, number[]>();
   private readonly rate: number;
   private readonly recorded = new Map<SampleName, AudioBuffer[]>();
   private worker?: Worker;
@@ -64,20 +65,30 @@ export class SoundBank {
             if (!response.ok) throw new Error(String(response.status));
             return this.context.decodeAudioData(await response.arrayBuffer());
           }));
-          if (!this.disposed) this.recorded.set(name, takes);
+          if (!this.disposed) this.keep(name, takes);
         } catch { /* keep the synthesised takes */ }
       }
     };
     await Promise.all([next(), next(), next()]);
   }
 
-  /** A clip of this sound, never the same take twice in a row. */
+  private keep(name: SampleName, takes: readonly AudioBuffer[]): void {
+    this.recorded.set(name, distinct(takes));
+    for (const made of DERIVED) if (made.from === name) this.recorded.set(made.name, distinct(takes).map((take, i) => {
+      const data = made.make(take.getChannelData(0), take.sampleRate, i), buffer = this.context.createBuffer(1, data.length, take.sampleRate);
+      buffer.getChannelData(0).set(data);
+      return buffer;
+    }));
+  }
+
+  /** A clip of this sound, never the same take twice in a row, nor one of the last two where there are enough. */
   sample(name: SampleName): AudioBuffer | undefined {
     const recorded = this.recorded.get(name);
     const count = recorded?.length ?? sampleVariants(name);
-    let variant = Math.floor(Math.random() * count) % count;
-    if (count > 1 && variant === this.lastVariant.get(name)) variant = (variant + 1) % count;
-    this.lastVariant.set(name, variant);
+    const heard = (this.lastVariants.get(name) ?? []).slice(0, count > 3 ? 2 : count > 1 ? 1 : 0);
+    const fresh = Array.from({ length: count }, (_, i) => i).filter((i) => !heard.includes(i));
+    const variant = fresh[Math.floor(Math.random() * fresh.length) % fresh.length];
+    this.lastVariants.set(name, [variant, ...heard].slice(0, 2));
     return recorded?.[variant] ?? this.get(this.sampleJob(name, variant));
   }
 

@@ -1,5 +1,42 @@
 # Progress
 
+## Polish pass: hands, Hollow Lane, sound, HUD (2026-12-31)
+
+- **First-person Unseen** (`src/visual/clawHands.ts`): jointed hands that breathe, plant on the real wall or ceiling, crawl hand over hand, reach for the surface a leap will hit, catch on a slash and tremble before a stab. Input is not delayed. Leap, grip and landing shake became a small brace and dip. New setting: Camera motion (Full / Reduced).
+- **Hollow Lane** (`src/visual/hollowLane/`): houses, vehicles, trees, street and horizon redrawn on the same collision boxes, with baked moon shadows and lamp pools. In the Unseen's eyes the street's surfaces are grey, so lamplit walls never look like people.
+- **Sound**: 13 walking surfaces (was 5), landings, steeper distance and wall filtering, ambience at fixed places, lulls on a random clock. Blast, trip alarm and stab wind-up are much louder; a blast carries across the map.
+- **HUD and rules**: main keys stand out, refusals share one line by the prompt, repeated feed lines merge. `shared/outcomes.ts` decides every won round on the server and writes the lobby, timer and how-to text; `tests/outcomes.test.ts` fails if they diverge. **Purge: when time runs out, the Unseen wins.** No released text said otherwise, but the README omitted the clock and the lobby and replay named the winners differently.
+- **Merging**: reactive windows sit in the redrawn frames, a wrecked van also kills the baked light around it, a trip beam fades near your eye.
+
+Measured on Hollow Lane at 1080p, AMD integrated graphics, before → after:
+
+| Quality | GPU ms | CPU ms | fps | Draw calls | Triangles |
+|---|---|---|---|---|---|
+| low | 3.1 → 5.1 | | 58 → 57 | 113 → 95 | |
+| medium | 4.6 → 7.1 | 1.8 → 2.2 | 57 → 57 | 114 → 96 | 92k → 357k |
+| high | 9.2 → 11.8 | | 44 → 33–42 | | |
+
+- **Checked**: 830 unit tests, all seven live-server files, a real browser fight (slash 100 → 70, stab kills), a trip alarm placed in the browser, fixed views of all eight maps, 2,900 random views of Hollow Lane without a white frame.
+- **Unverified**: nobody has listened to the sounds; no human playtest; wrecking the van and most reactions were staged on the client for screenshots; other graphics cards.
+- **Known limits**: Hollow Lane alone got the new look and reactive things. It costs about 2.4 ms more GPU time per frame and 0.9 s more on first load. Switching to high quality stalls for about half a second. Some thin things can be walked through (ajar car door, swings, sign posts). A hand can plant just past the edge of a low crate. The third-person climbing pose has its back to the wall. Other players' landings are silent. The walking test bot gets stuck beside the kitchen steps of Sterling House.
+
+## The street answers back (2026-12-31)
+
+- **21 reactive things on Hollow Lane** (`shared/reactive.ts`): car alarms, bus horn, the removal truck's roller door, televisions, doorbells, mailboxes, windows, the streetlight and pumpkins. The server decides; each snapshot carries only what is happening now, so late joiners see the same street, and a new round clears it. Other maps need only a list.
+- **No new keys.** E when a hand has nothing better to do (props, wards, lantern, revive and machine come first); bullets, blasts and thrown props; and the Unseen's own abilities: Disturb wakes what it looks at (its key names it), Blackout cuts the power around it until it ends, a Decoy beside a front door rings the bell, a stolen voice thrown within 3 m of a working television comes out of it. Consent, privacy and retention of voices are unchanged.
+- **Only information and mood**: no damage, no resources, no changed cooldowns. Each thing rests after it ran; glass stays broken for the round.
+- **The great machine** stutters while it is being wrecked, dies in sparks, then stays dark and red with a loose wire until repaired.
+- Checked: unit tests, real WebSocket clients (alarm seen alike by three players and a late joiner, abilities, television voice, gunfire, restart), and screenshots of each effect, most of them staged on the client.
+- **Known limits**: Hollow Lane only. It has no garage, so the truck's door stands in. Doors and windows move for the eye only, never for collision. Sounds were not heard. Not played by real people.
+
+## Climb anything, higher rooms, Purge closer to The Hidden (2026-12-31)
+
+- **White screen fixed**: the flashlight's brightness became NaN beside ledges (`beamDim` in `src/visual/quality.ts`).
+- **Climbing** (`shared/unseenMove.ts`, run alike by server and client): Space leaps where you look and sticks to walls and ceilings, WASD crawls, Space leaps off, C lets go. Stamina holds five leaps.
+- **Higher walls and ceilings** on every map (`shared/maps/space.ts`).
+- **Purge** is the opening mode: 4-minute rounds, no revives, a fragile Unseen (160 health + 50 per soldier) that slashes, winds up a killing stab, throws three pipe bombs, senses soldiers through walls while still, and heals on bodies. Soldiers place trip alarms. Whoever kills the Unseen plays it next; the next round starts by itself after 15 s.
+- **Known limits**: balance is untested with real groups. `tools/balance/purge-sim.ts` still models the older rules. Not taken from The Hidden: ammo resupply, night vision, pinning bodies.
+
 ## Smooth movement, a visible mic, louder lies and three borrowed floor plans (2026-12-30)
 
 - **Movement**: server and client now run the same rules (`shared/movement.ts`). Commands carry a number and a duration, the client replays what the server has not confirmed, and a client can only spend server time that has really passed (at most 300 ms saved up). Lantern, beam, burst and stagger speeds are predicted correctly, starts and stops ease over less than 0.1 s, stairs glide, head bob is weaker, and other players are drawn with a delay that adapts to the connection. `tests/movement.test.ts` simulates delay, jitter and loss.

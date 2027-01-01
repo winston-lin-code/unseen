@@ -9,6 +9,7 @@ import type { DecorKind, GrayboxMap, MapDecor, MapSign, ShipDecorKind } from '..
 import { groundAt } from '../../shared/maps/mapRules';
 import { hash01 } from './mapMood';
 import { shipKinds } from './shipDressing';
+import { decorHere, isHollowLane } from './hollowLane';
 
 const TAU = Math.PI * 2;
 const BULBS = [0xff5a4a, 0xffc24a, 0x5aff8a, 0x5ab4ff, 0xff6ad8];
@@ -262,6 +263,8 @@ const DRAW: Record<DecorKind | ShipDecorKind, Draw> = {
     for (let i = 0; i < 8; i++) k.box(0.21, 2.3, 0.03, i % 2 ? 0xe8e0cc : c, -0.84 + i * 0.24, 1.2, 0.87); for (const s of [-1, 1]) { k.box(1.35, 0.09, 2.1, 0x4a3a30, s * 0.54, 2.72, 0, 0, 0, -s * 0.62); for (let i = 0; i < 7; i++) k.box(0.03, 2.3, 0.21, i % 2 ? 0xe8e0cc : c, s * 0.965, 1.2, -0.72 + i * 0.24); }
     k.add(new THREE.CylinderGeometry(1.06, 1.06, 1.6, 3).rotateX(Math.PI / 2).rotateZ(Math.PI).scale(1, 0.5, 1), c, 0, 2.55, 0); k.box(0.8, 1.8, 0.04, 0x2a2420, 0, 0.95, 0.9); k.ball(0.05, 0xd8b24a, 0.28, 0.95, 0.95); k.box(1.2, 0.12, 0.5, 0x5a4632, 0, 0.06, 1.1);
   },
+  /** Drawn by hollowLane/houses.ts. */
+  window() {},
   schoolBus(k) {
     const L = 9.28, Y = 0xd89a1e;
     for (const s of [-1, 1]) { for (let i = 0; i < 9; i++) k.box(0.05, 0.7, 0.78, i === 6 ? 0xffd9a0 : 0x10161c, s * 1.27, 2.15, -L / 2 + 1.1 + i * 0.9, 0, 0, 0, i === 6 ? 0.35 : 0); for (const y of [0.95, 1.3, 1.62]) k.box(0.04, 0.05, L, 0x151515, s * 1.27, y, 0); for (const z of [-3.1, 2.9]) { k.tube(0.52, 0.52, 0.34, 0x101214, s * 1.14, 0.52, z, 16, 0, Math.PI / 2); k.tube(0.24, 0.24, 0.36, 0x8a8e90, s * 1.15, 0.52, z, 10, 0, Math.PI / 2); } }
@@ -577,6 +580,7 @@ function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undef
 export function dressPlace(group: THREE.Group, map: GrayboxMap) {
   const kit = new Kit();
   for (const [index, item] of (map.decor ?? []).entries()) {
+    if (isHollowLane(map) && decorHere(item.kind)) continue;
     const y = (item.y ?? 0) + (item.onWall || item.kind === 'lights' || item.kind === 'streamer' ? 0 : groundAt(map, item.x, item.z)), scale = item.scale ?? 1;
     const frame = new THREE.Matrix4().compose(new THREE.Vector3(item.x, y, item.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), item.turn ?? 0), new THREE.Vector3(scale, scale, scale));
     const moving = new THREE.Group();

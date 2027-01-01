@@ -87,8 +87,8 @@ export class Flesh {
     out.multiplyScalar(1 - 0.5 * Math.max(0, 1 - (second - first) / 0.0032) * (first < 0.002 ? 1 : 0));
   }
 
-  /** Meshes the hand a little at a time (0.1 to 0.4 s in all): whoever steps it decides when to pause. */
-  *steps(cell = 0.0034): Generator<void, THREE.BufferGeometry> {
+  /** Meshes the hand a little at a time (0.1 to 0.4 s in all): whoever steps it decides when to pause. `indexed` keeps shared points shared (a sixth of the vertices), for a mesh that is not merged with others. */
+  *steps(cell = 0.0034, indexed = false): Generator<void, THREE.BufferGeometry> {
     const all = [...this.palm, ...this.fingers.flat(), ...this.ridges, ...this.hard];
     const lo = [1, 1, 1], hi = [-1, -1, -1];
     for (const b of all) for (const [p, r] of [[[b.ax, b.ay, b.az], b.ra], [[b.bx, b.by, b.bz], b.rb]] as [number[], number][]) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i] - r); hi[i] = Math.max(hi[i], p[i] + r); }
@@ -157,6 +157,7 @@ export class Flesh {
     geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(color, 3));
     geometry.setIndex(index);
+    if (indexed) return geometry;
     // Non-indexed with the flat fields three's own shapes carry, so it merges with them.
     const flat = geometry.toNonIndexed();
     flat.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(flat.getAttribute('position').count * 2), 2));

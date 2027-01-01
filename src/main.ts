@@ -8,14 +8,13 @@ import { createVoiceHud, type VoiceHudFrame } from './voice/voiceHud';
 import { installFullscreen } from './ui/fullscreen';
 import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
-import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, resolveSpaceAction, shouldBlockBrowserKey } from './clientInput';
+import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, shouldBlockBrowserKey } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
 import type { Mode } from '../shared/protocol';
 import { type WeaponKind } from '../shared/wave3';
-import { clingFace } from '../shared/wave3Rules';
 import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
-import { clingReady, entityStateText, isFeedWorthy, photoCaption, resolveKeycaps, secondsText, type InteractionPrompt } from './ui/hudState';
+import { addFeedEntry, channelOutcome, entityStateText, type FeedEntry, photoCaption, placeEvent, resolveKeycaps, secondsText, type InteractionPrompt } from './ui/hudState';
 import { PING_COOLDOWN_MS } from '../shared/features';
 import { showReel } from './reel';
 import { createMinimap, MINIMAP_SIZES, MINIMAP_TURNS, nextMinimapSize, type MinimapFrame } from './minimap';
@@ -23,11 +22,11 @@ import { icon, keycapIcon } from './ui/icons';
 import { buildWebSocketUrl } from '../shared/network';
 import { getMap } from '../shared/maps/registry';
 import { escapeHtml, getDownMessage, getObjectiveShortText, getObjectiveText, renderContainmentMarkup, renderLightMarkup, renderHudMarkup, renderInteractionPrompt, renderIntroMarkup, renderRoomLobbyMarkup, renderStatusMarkup, renderWardListMarkup } from './ui/markup';
-import { bindLoadout, copyText, getControlsCollapsed, installHudHotkeys, isTypingTarget, loadChoice, loadDisplayName, loadNumber, noteRoundStarted, pulseClass, saveChoice, saveDisplayName, saveNumber, setControlsCollapsed } from './ui/dom';
+import { bindLoadout, copyText, flashState, getControlsCollapsed, installHudHotkeys, isTypingTarget, loadChoice, loadDisplayName, loadNumber, noteRoundStarted, pulseClass, saveChoice, saveDisplayName, saveNumber, setControlsCollapsed } from './ui/dom';
 import { hasLantern, bearingArrow, directionToPoint, isEcho, resolveLightView, resolvePhaseBanner, activeWardChannels, batteryLevel, channelLabel, channelProgress, cooldownFraction, type CooldownTrack, findReviver, formatCooldown, hungerState, isRevivable, MIN_VISIBLE_COOLDOWN_MS, resolveContainment, resolveInteractionPrompt, resolveMotionToast, resolveVeilView, trackCooldown, wardDisplayState, type MotionToast } from './ui/hudState';
 
 const app=document.querySelector<HTMLDivElement>('#app')!;
-app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"><label for="mapTurn">Map</label><select id="mapTurn"><option value="player">Turns with you</option><option value="north">North up</option></select><button class="fs-button" type="button" data-fullscreen></button></div><button class="fs-button fs-lobby" type="button" data-fullscreen></button>`;
+app.innerHTML=`<div id="game"></div><div id="lobby" class="overlay"></div><div id="hud" class="hud hidden"></div><div class="volume hidden" id="volume"><label for="volumeInput">Volume</label><input id="volumeInput" type="range" min="0" max="1" step="0.01" value="${loadNumber('volume',0.65,0,1)}"><label for="lookInput">Mouse</label><input id="lookInput" type="range" min="${LOOK_SENSITIVITY.min}" max="${LOOK_SENSITIVITY.max}" step="${LOOK_SENSITIVITY.step}" value="${loadNumber('look',LOOK_SENSITIVITY.default,LOOK_SENSITIVITY.min,LOOK_SENSITIVITY.max)}" aria-label="Mouse sensitivity"><label for="mapTurn">Map</label><select id="mapTurn"><option value="player">Turns with you</option><option value="north">North up</option></select><label for="cameraMotion">Camera motion</label><select id="cameraMotion"><option value="full">Full</option><option value="reduced">Reduced</option></select><button class="fs-button" type="button" data-fullscreen></button></div><button class="fs-button fs-lobby" type="button" data-fullscreen></button>`;
 
 const gameEl=document.querySelector<HTMLDivElement>('#game')!;
 const lobbyEl=document.querySelector<HTMLDivElement>('#lobby')!;
@@ -59,10 +58,15 @@ const wave3=createWave3Hud(hudEl);
 const voiceHud=createVoiceHud(hudEl,voice,{world,audio});
 let reelView:{destroy():void}|undefined;
 const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Camera motion: as the player set it, else as their system asks. The attribute is all that hud.css and style.css read. */
+const CAMERA_MOTIONS=['full','reduced'] as const;
+const cameraMotion=loadChoice('motion',CAMERA_MOTIONS,reducedMotion?'reduced':'full');
+function applyMotion(reduced:boolean){document.documentElement.dataset.motion=reduced?'reduced':'full';world.setCalmMotion(reduced);}
+applyMotion(cameraMotion==='reduced');
 const minimap=createMinimap({size:loadChoice('map',MINIMAP_SIZES,'small'),turn:loadChoice('map-turn',MINIMAP_TURNS,'player'),reducedMotion});
 /** Reused every frame. */
 let mapFrame:MinimapFrame|undefined;
-const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion,onCommand:command=>send({type:'input',...command,pitch,focus:focusHeld})});
+const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion:cameraMotion==='reduced',onCommand:command=>send({type:'input',...command,pitch,focus:focusHeld})});
 const LOCAL_FEEL_ABILITIES=new Set<string>(LOCAL_ABILITIES);
 function useAbility(ability:AbilityName){send({type:'ability',ability});if(LOCAL_FEEL_ABILITIES.has(ability))feel.onLocalAbility(ability as LocalAbility);}
 
@@ -86,7 +90,7 @@ let lastRoundStatus='';
 /** When the last round ended: the reset event right behind it must not wipe the result. */
 let roundEndedAt=-Infinity;
 let lastRattled:{name:string;peak:number}|undefined;
-const eventHistory: Array<{text:string;important:boolean;at:number}>=[];
+const eventHistory:FeedEntry[]=[];
 // UI-only state (presentation; never sent to the server).
 let lastJoinCode='';
 let hudLastHealth:number|undefined;
@@ -270,7 +274,7 @@ function handleServerMessage(msg:ServerMessage) {
   }
   if(msg.type==='fear'){ownFear=msg.self??0;prey=msg.prey??[];feel.setFear(ownFear,prey);}
   if(msg.type==='phantom')feel.onPhantom(msg.phantom);
-  if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,true);audio.ui();}
+  if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,'chat');audio.ui();}
   if(msg.type==='photo'){
     feel.onPhoto(msg.photo);
     try{showPolaroid(hudEl,world.renderPolaroid(msg.photo),photoCaption(msg.photo,snapshot?.players??[],localId),{caught:msg.photo.caught});}catch{/* the photo is a bonus; never break the round */}
@@ -284,7 +288,7 @@ function handleServerMessage(msg:ServerMessage) {
     if(msg.kind==='roundStart')fedOn.clear();
     if(msg.kind==='roundStart'||msg.kind==='roundEnd')clearFear();
     if(msg.kind==='feed'&&msg.targetId)fedOn.add(msg.targetId);
-    if(msg.text)addEvent(msg.text,false,msg);
+    if(msg.text)addEvent(msg.text,'',msg);
     feel.onEvent(msg);
     wave3.onEvent(msg,localId,localRole());
     if(msg.kind==='roundStart'){if(performance.now()-roundEndedAt>1000){lastRoundStatus='';lastRattled=undefined;}lobbySignature='';}
@@ -292,7 +296,7 @@ function handleServerMessage(msg:ServerMessage) {
   }
   if(msg.type==='error'){
     if(!snapshot||snapshot.phase==='lobby')showConnectionFailure(msg.text);
-    else addEvent(msg.text,true);
+    else addEvent(msg.text,'alert');
   }
 }
 
@@ -303,11 +307,11 @@ function syncInviteUrl(code:string){
 }
 
 // ---- UI-only state for the ward / revive / cooldown HUD (presentation; never sent to the server).
-interface EventMeta { kind?:string; winner?:RoundWinner; bearing?:MotionBearing; playerId?:string; position?:Vec3 }
+interface EventMeta { kind?:string; winner?:RoundWinner; bearing?:MotionBearing; playerId?:string; targetId?:string; position?:Vec3 }
 let lastRoundWinner:RoundWinner|undefined;
+let lastRoundMode:Mode|undefined;
 let controlsRoundKey='';
 const cooldownTracks=new Map<string,CooldownTrack>();
-const seenWardChannels=new Set<string>();
 let motionToastTimer:ReturnType<typeof setTimeout>|undefined;
 let lastEntityVeil:number|undefined;
 let pingTarget:{x:number;z:number;until:number}|undefined;
@@ -325,7 +329,9 @@ function renderLobbyState() {
   if(snapshot.phase==='lobby'){
     lobbyEl.classList.remove('hidden');
     hudRoleSignature='';controlsRoundKey='';
-    const signature=JSON.stringify({phase:snapshot.phase,mode:snapshot.mode,mapId:snapshot.mapId,hostId:snapshot.hostId,localId,players:snapshot.players.map(p=>[p.id,p.name,p.role,p.tool,p.primary]),settings:snapshot.settings,result:lastRoundStatus,winner:lastRoundWinner});
+    const countdown=document.querySelector('#nextRoundTime');
+    if(countdown&&snapshot.nextRoundAt){const text=`Next round in ${Math.max(0,Math.ceil((snapshot.nextRoundAt-snapshot.serverTime)/1000))} s.`;if(countdown.textContent!==text)countdown.textContent=text;}
+    const signature=JSON.stringify({phase:snapshot.phase,mode:snapshot.mode,mapId:snapshot.mapId,hostId:snapshot.hostId,localId,players:snapshot.players.map(p=>[p.id,p.name,p.role,p.tool,p.primary]),settings:snapshot.settings,next:[snapshot.nextRoundAt,snapshot.nextEntityId],result:lastRoundStatus,winner:lastRoundWinner});
     if(signature!==lobbySignature){
       lobbySignature=signature;
       const active=document.activeElement;
@@ -333,7 +339,7 @@ function renderLobbyState() {
       const previousPanel=lobbyEl.querySelector<HTMLElement>('.room-panel');
       const scrollTop=previousPanel?.scrollTop??0;
       const howtoOpen=lobbyEl.querySelector<HTMLDetailsElement>('.room-panel .howto')?.open??false;
-      lobbyEl.innerHTML=renderRoomLobbyMarkup({snapshot,localId,startReason:getRoundStartUnavailableReason(snapshot.phase,snapshot.hostId,localId),result:lastRoundStatus||undefined,winner:lastRoundStatus?lastRoundWinner:undefined});
+      lobbyEl.innerHTML=renderRoomLobbyMarkup({snapshot,localId,startReason:getRoundStartUnavailableReason(snapshot.phase,snapshot.hostId,localId),result:lastRoundStatus||undefined,winner:lastRoundStatus?lastRoundWinner:undefined,resultMode:lastRoundMode});
       voiceControls?.destroy();{const slot=document.createElement('div');slot.id='voiceSlot';const actions=lobbyEl.querySelector('.lobby-actions');if(actions?.parentElement)actions.parentElement.insertBefore(slot,actions);else lobbyEl.querySelector('.panel')?.append(slot);voiceControls=renderVoiceNote(slot,voice);}
       document.querySelector('#mode')?.addEventListener('change',(e)=>send({type:'setMode',mode:(e.target as HTMLSelectElement).value as Mode}));
       bindLoadout(lobbyEl,choice=>send({type:'setLoadout',...choice}));
@@ -408,8 +414,9 @@ function ensureHud(local?:PlayerState){
     if(feed){
       feed.replaceChildren();
       const now=Date.now();
-      for(const entry of eventHistory.slice(-8)){const left=EVENT_LIFETIME_MS-(now-entry.at);if(left>300)appendEventElement(feed,entry.text,entry.important,left);}
+      for(const entry of eventHistory.slice(-8)){const left=EVENT_LIFETIME_MS-(now-entry.at);if(left>300)appendEventElement(feed,entry,left);}
     }
+    lastChannel=undefined;
     minimap.mount(hudEl.querySelector<HTMLElement>('#minimap'));
     if(chatWasFocused){const replacement=hudEl.querySelector<HTMLInputElement>('#chatInput');if(replacement){replacement.value=chatDraft;replacement.focus();replacement.setSelectionRange(chatSelection,chatSelection);}}
     hudEl.querySelector('#leaveRoom')?.addEventListener('click',leaveCurrentRoom);
@@ -438,7 +445,7 @@ function ensureHud(local?:PlayerState){
   const value=document.querySelector<HTMLElement>('#healthValue');
   const fill=document.querySelector<HTMLElement>('#healthFill');
   const hunger=entity?hungerState(local.hunger):undefined;
-  const calmState=hunger?.empowered?'Next slash hits harder':hunger&&hunger.fraction<.01?'Nearly invisible · stalk to grow hungry':'Nearly invisible';
+  const calmState=hunger?.empowered?'Next slash hits harder':snapshot.mode!=='purge'&&hunger&&hunger.fraction<.01?'Nearly invisible · stalk to grow hungry':'Nearly invisible';
   const stateText=entity?entityStateText(local,now):'';
   const exposed=entity&&stateText!=='Nearly invisible';
   const labelText=entity?(exposed?stateText:calmState):healthState==='critical'?'Critical':'Health';
@@ -530,8 +537,6 @@ function updateGameInfo(local:PlayerState) {
   if(local.role==='entity'){
     // Its own visibility is the line above the hunger bar (entityStateText); chips are for the map.
     const lighting=activeWardChannels(snapshot,'human');
-    for(const channel of lighting)if(!seenWardChannels.has(channel.key)){seenWardChannels.add(channel.key);addEvent(`Ward being lit at ${channel.label}!`,true);}
-    if(seenWardChannels.size>lighting.length*2+8)for(const key of [...seenWardChannels])if(!lighting.some(c=>c.key===key))seenWardChannels.delete(key);
     const target=prey[0]&&prey[0].level>=FEAR_TERRIFIED?snapshot.players.find(p=>p.id===prey[0].id):undefined;
     if(target)chips.push(['good',`Most afraid: ${target.name} ${bearingArrow(directionToPoint(local.position,yaw,target.position).bearing)}${terrifiedPrey()?' · 2: only they hear you':''}`]);
     if(lighting.length)chips.push(['danger',`Ward being lit: ${[...new Set(lighting.map(c=>c.label))].join(', ')}`]);
@@ -541,7 +546,6 @@ function updateGameInfo(local:PlayerState) {
   }
   if(local.role==='human'){
     const snuffing=activeWardChannels(snapshot,'entity');
-    for(const channel of snuffing)if(!seenWardChannels.has(channel.key)){seenWardChannels.add(channel.key);addEvent(`Ward being snuffed at ${channel.label}!`,true);}
     if(snuffing.length)chips.push(['danger',`Snuffing: ${[...new Set(snuffing.map(c=>c.label))].join(', ')}`]);
   }
   if(local.role==='human'&&local.alive&&snapshot.blackouts?.some(b=>b.until>now&&Math.hypot(b.position.x-local.position.x,b.position.z-local.position.z)<b.radius))chips.push(['danger','Blackout: lights are dead here']);
@@ -569,13 +573,12 @@ function updateGameInfo(local:PlayerState) {
   updateKeycaps(local,now);
 }
 
-function wallInReach(me:PlayerState){return !!snapshot&&!!clingFace(getMap(snapshot.mapId),me.position.x,me.position.z);}
 
 /** Labels and dims the keycaps by what each key would do right now. */
 function updateKeycaps(local:PlayerState,now:number){
   if(!snapshot)return;
   currentPrompt=resolvePrompt(local,snapshot);
-  const caps=resolveKeycaps(local,snapshot.mode,currentPrompt,now,local.role==='entity'&&wallInReach(local));
+  const caps=resolveKeycaps(local,snapshot.mode,currentPrompt,now,snapshot);
   hudEl.querySelectorAll<HTMLElement>('.ability[data-slot]').forEach(el=>{
     const cap=caps[el.dataset.slot as keyof typeof caps];
     if(!cap)return;
@@ -625,7 +628,7 @@ function updateVeil(local:PlayerState,entityPlayer:PlayerState|undefined,now:num
   const meter=hudEl.querySelector<HTMLElement>('#veilMeter');
   if(meter){
     const show=!!view?.show;
-    const cls=`meter veil-meter ${local.role==='entity'?'primary-meter':'enemy-veil'}${show?'':' hidden'}${view?.burning?' burning':''}${view?.unveiled?' unveiled':''}`;
+    const cls=`meter veil-meter ${local.role==='entity'?'primary-meter':'enemy-veil'}${show?'':' hidden'}${view?.burning?' burning':''}${view?.unveiled?' unveiled':''}${local.role==='entity'&&view&&view.fraction>=1?' quiet':''}`;
     if(meter.className!==cls)meter.className=cls;
     if(view&&show){
       const fill=meter.querySelector<HTMLElement>('#veilFill');
@@ -679,13 +682,29 @@ function updatePingArrow(local:PlayerState){
   el.innerHTML=`<span class="ping-glyph" style="transform:rotate(${dir.angle.toFixed(3)}rad)" aria-hidden="true">↑</span><span>Echo ping: the Unseen, ${Math.round(dir.distance)} m ${bearingArrow(dir.bearing)}</span>`;
 }
 
+let lastChannel:PlayerState['channel'];
+let channelEndTimer:ReturnType<typeof setTimeout>|undefined;
+const CHANNEL_END_MS=420;
 function updateChannelBar(local:PlayerState,now:number){
   if(!snapshot)return;
   const bar=hudEl.querySelector<HTMLElement>('#channelBar');
   if(!bar)return;
   const active=!!local.channel&&local.alive;
-  bar.classList.toggle('hidden',!active);
-  if(!active)return;
+  const ended=active?undefined:lastChannel;
+  lastChannel=active?local.channel:undefined;
+  if(!active){
+    // It stays a moment: full and bright when it worked, red where it stopped when it did not.
+    if(ended&&local.alive){
+      const outcome=channelOutcome(ended,now);
+      if(outcome==='done')bar.querySelector<HTMLElement>('#channelFill')!.style.width='100%';
+      bar.classList.add(outcome);
+      if(channelEndTimer)clearTimeout(channelEndTimer);
+      channelEndTimer=setTimeout(()=>{channelEndTimer=undefined;bar.classList.add('hidden');bar.classList.remove('done','broken');},CHANNEL_END_MS);
+    }else if(!channelEndTimer||!local.alive)bar.classList.add('hidden');
+    return;
+  }
+  if(channelEndTimer){clearTimeout(channelEndTimer);channelEndTimer=undefined;}
+  bar.classList.remove('hidden','done','broken');
   bar.classList.toggle('kind-revive',local.channel!.kind==='revive');
   bar.classList.toggle('kind-bind',(local.channel!.kind as string)==='bind');
   const label=bar.querySelector<HTMLElement>('#channelLabel');
@@ -725,6 +744,7 @@ function updateGear(local:PlayerState){
     hungerEl.classList.toggle('hidden',!hunger);
     if(hunger){
       hungerEl.classList.toggle('empowered',hunger.empowered);
+      hungerEl.classList.toggle('quiet',hunger.fraction<.01);
       const fill=hungerEl.querySelector<HTMLElement>('#hungerFill');
       const width=`${Math.round(hunger.fraction*100)}%`;
       if(fill&&fill.style.width!==width)fill.style.width=width;
@@ -770,19 +790,42 @@ function showMotionToast(toast:MotionToast){
   motionToastTimer=setTimeout(()=>el.classList.add('hidden'),2800);
 }
 
-function appendEventElement(feed:Element,text:string,important:boolean,lifetime:number){
+let noteTimer:ReturnType<typeof setTimeout>|undefined;
+/** The answer to a key press, where you are looking. One line: asking again nudges it instead of adding another. */
+function showNote(text:string){
+  const el=hudEl.querySelector<HTMLElement>('#actionNote');
+  if(!el)return;
+  el.textContent=text;
+  el.classList.remove('hidden');pulseClass(el,'show');
+  if(noteTimer)clearTimeout(noteTimer);
+  noteTimer=setTimeout(()=>el.classList.add('hidden'),2200);
+}
+
+const KEY_STATES=['pressed','refused'] as const;
+/** The keycap (and for E the prompt) moves the moment the key goes down; a key that can do nothing now shakes its head. */
+function keyFeedback(key:string){
+  const cap=[...hudEl.querySelectorAll<HTMLElement>('.ability')].find(el=>el.querySelector('kbd')?.textContent===key);
+  const refused=!!cap&&['standby','empty','depleted','cooling'].some(c=>cap.classList.contains(c));
+  flashState(cap??null,refused?'refused':'pressed',KEY_STATES,refused?280:160);
+  if(key==='E')flashState(hudEl.querySelector<HTMLElement>('#interaction'),refused?'refused':'pressed',KEY_STATES,refused?280:160);
+}
+
+function appendEventElement(feed:Element,{text,tone,count}:FeedEntry,lifetime:number){
   const el=document.createElement('div');
-  el.className=`event${important?' important':''}`;
+  el.className=`event${tone?` ${tone}`:''}`;
   if(lifetime<EVENT_LIFETIME_MS)el.style.animationDelay=`-${EVENT_LIFETIME_MS-lifetime}ms`;
+  el.dataset.text=text;
+  for(const old of [...feed.children])if((old as HTMLElement).dataset.text===text)old.remove();
   el.appendChild(document.createTextNode(text));
+  if(count>1){const times=document.createElement('span');times.className='event-count';times.textContent=` ×${count}`;el.append(times);}
   feed.prepend(el);
   while(feed.children.length>4)feed.lastElementChild?.remove();
   setTimeout(()=>el.remove(),lifetime);
 }
 
 /** `meta` is the raw server event (kind, winner, bearing, playerId); optional for chat/local lines. */
-function addEvent(text:string,important=false,meta?:EventMeta){
-  if(meta?.kind==='roundEnd')lastRoundWinner=meta.winner;
+function addEvent(text:string,tone:FeedEntry['tone']='',meta?:EventMeta){
+  if(meta?.kind==='roundEnd'){lastRoundWinner=meta.winner;lastRoundMode=snapshot?.mode;}
   if(meta?.kind==='ping'&&meta.position){
     pingTarget={x:meta.position.x,z:meta.position.z,until:Date.now()+4000};
     world.showPing(meta.position);
@@ -791,10 +834,12 @@ function addEvent(text:string,important=false,meta?:EventMeta){
     const toast=resolveMotionToast(meta?.kind,text,meta?.bearing);
     if(toast)showMotionToast(toast);
   }
-  if(!isFeedWorthy(meta?.kind,text))return;
-  eventHistory.push({text,important,at:Date.now()});if(eventHistory.length>30)eventHistory.shift();
+  const place=meta?placeEvent({...meta,text},{localId,playing:snapshot?.phase==='playing',actorRole:snapshot?.players.find(p=>p.id===meta.playerId)?.role}):'feed';
+  if(place==='none')return;
+  if(place==='note'){showNote(text);return;}
+  const entry=addFeedEntry(eventHistory,text,place==='alert'?'alert':tone,Date.now(),EVENT_LIFETIME_MS);
   const feed=document.querySelector('#eventFeed');if(!feed)return;
-  appendEventElement(feed,text,important,EVENT_LIFETIME_MS);
+  appendEventElement(feed,entry,EVENT_LIFETIME_MS);
 }
 
 /** Browsers refuse a re-lock for about a second after Esc; "Click to play" stays up, so the next click works. */
@@ -829,19 +874,20 @@ addEventListener('keydown',(e)=>{
   if(shouldBlockBrowserKey(e.code,document.pointerLockElement===world.renderer.domElement))e.preventDefault();
   if(snapshot?.phase!=='playing')return;
   keys.add(e.code);
-  if(e.code==='Space')pressSpace(e.repeat);
+  if(e.code==='Space')jumpQueued=true;
   if(e.repeat)return;
   if(e.code==='KeyM'){cycleMinimap();return;}
   const entity=localRole()==='entity';
-  if(localPlayer()?.echo){if(e.code==='KeyQ')useAbility('ping');return;}
+  if(localPlayer()?.echo){if(e.code==='KeyQ'){keyFeedback('Q');useAbility('ping');}return;}
   if(!localPlayer()?.alive)return;
-  if(entity&&localPlayer()?.cling&&(e.code==='KeyC'||e.code==='ControlLeft')){useAbility('cling');return;}
+  keyFeedback(e.code.replace(/^(Key|Digit)/,''));
   if(isSoldier()){
     // Purge soldier: Click fires, R reloads, Q swaps; flashlight, use and radio stay as for humans.
     if(e.code==='KeyR'){feel.onLocalWeaponAction('reload');useAbility('reload');}
     if(e.code==='KeyQ'){feel.onLocalWeaponAction('swap');useAbility('swap');}
     if(e.code==='KeyE')send({type:'interact',action:'use'});
     if(e.code==='KeyF'){flashOn=!flashOn;world.setFlashlight(flashOn);useAbility('flashlight');}
+    if(e.code==='KeyG')useAbility('alarm');
     if(e.code==='KeyV')voice.setPushToTalkRadio(true);
     return;
   }
@@ -849,7 +895,8 @@ addEventListener('keydown',(e)=>{
   if(e.code==='KeyE')send({type:'interact',action:localCarrying()?'drop':'use'});
   if(e.code==='KeyF'){if(entity)useAbility('blackout');else{flashOn=!flashOn;world.setFlashlight(flashOn);useAbility('flashlight');}}
   if(e.code==='KeyQ')useAbility(entity?'decoy':'motion');
-  if(e.code==='KeyR')useAbility(entity?'reveal':'flare');
+  if(entity&&snapshot?.mode==='purge'&&e.code==='KeyG')useAbility('bomb');
+  if(e.code==='KeyR')useAbility(!entity?'flare':snapshot?.mode==='purge'?'sense':'reveal');
   if(e.code==='Digit1')useAbility(entity?'attack':'flare');
   if(e.code==='Digit2'){if(entity){if(!tryMimic())useAbility('whisper');}else useAbility('motion');}
   if(e.code==='KeyV'&&!entity)voice.setPushToTalkRadio(true);
@@ -873,8 +920,9 @@ world.renderer.domElement.addEventListener('click',()=>{
 });
 // A click on the game always takes the keyboard back from chat, sliders and buttons.
 world.renderer.domElement.addEventListener('mousedown',()=>{if(document.activeElement instanceof HTMLElement&&document.activeElement!==document.body)document.activeElement.blur();},{capture:true});
+world.renderer.domElement.addEventListener('mousedown',e=>{if(document.pointerLockElement===world.renderer.domElement&&localPlayer()?.alive&&e.button!==1)keyFeedback(e.button===0?'Click':'RMB');});
 world.renderer.domElement.addEventListener('contextmenu',(e)=>e.preventDefault());
-world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===2&&document.pointerLockElement===world.renderer.domElement&&localRole()==='human'){focusHeld=true;world.setFocusBeam(true);}});
+world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===2&&document.pointerLockElement===world.renderer.domElement){if(localRole()==='human'){focusHeld=true;world.setFocusBeam(true);}else if(snapshot?.mode==='purge'&&localPlayer()?.alive)useAbility('stab');}});
 addEventListener('mouseup',(e:MouseEvent)=>{if(e.button===2&&focusHeld){focusHeld=false;world.setFocusBeam(false);}});
 world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.button===0&&document.pointerLockElement===world.renderer.domElement&&isSoldier()&&!localCarrying()){fireHeld=true;tryFire();}});
 addEventListener('mouseup',(e:MouseEvent)=>{if(e.button===0)fireHeld=false;});
@@ -882,14 +930,6 @@ world.renderer.domElement.addEventListener('mousedown',(e:MouseEvent)=>{if(e.but
 
 function localRole(){return snapshot?.players.find(p=>p.id===localId)?.role;}
 function isSoldier(){const me=localPlayer();return snapshot?.mode==='purge'&&me?.role==='human'&&me.alive&&!!me.weapon;}
-/** Space: the Unseen grabs a wall in reach (or lets go); otherwise everyone jumps. */
-function pressSpace(repeat:boolean){
-  const me=localPlayer();
-  if(!me)return;
-  const action=resolveSpaceAction({clinging:!!me.cling,clingReady:clingReady(me,Date.now()+serverTimeOffset),wallInReach:me.role==='entity'&&wallInReach(me),repeat});
-  if(action==='jump')jumpQueued=true;
-  else if(action)useAbility('cling');
-}
 let fireHeld=false;
 /** One trigger pull. The rifle is automatic while held; shotgun and pistol fire once per click. */
 function tryFire(){
@@ -926,7 +966,7 @@ function updateMinimap(time:number){
 function resolvePrompt(local:PlayerState,current:RoomSnapshot):InteractionPrompt{
   const now=Date.now()+serverTimeOffset;
   const players=fedOn.size?current.players.filter(p=>p.alive||!fedOn.has(p.id)):current.players;
-  return resolveInteractionPrompt(local,{...current,players},localId,now,clingReady(local,now)&&wallInReach(local));
+  return resolveInteractionPrompt(local,{...current,players},localId,now);
 }
 
 function updateInteraction(){
@@ -954,7 +994,7 @@ function animate(time=performance.now()){
     if(wantLight!==flashOn){flashOn=wantLight;world.setFlashlight(flashOn);}
     const typing=isTypingTarget(document.activeElement);
     if(local&&localId)updateVoice();
-    feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),jump:jumpQueued,yaw,pitch},time);jumpQueued=false;
+    feel.frame(now,{forward:typing?0:(keys.has('KeyW')?1:0)-(keys.has('KeyS')?1:0),strafe:typing?0:(keys.has('KeyD')?1:0)-(keys.has('KeyA')?1:0),sprint:keys.has('ShiftLeft')||keys.has('ShiftRight'),crouch:keys.has('KeyC')||keys.has('ControlLeft'),jump:jumpQueued||(localRole()==='entity'&&keys.has('Space')&&!typing),yaw,pitch},time);jumpQueued=false;
   }else{renderedSnapshot=undefined;feel.frame(now,{forward:0,strafe:0,sprint:false,crouch:false,yaw,pitch},time);}
   world.render();
   updateMinimap(time);
@@ -967,6 +1007,9 @@ document.querySelector<HTMLInputElement>('#lookInput')!.addEventListener('input'
 const mapTurn=document.querySelector<HTMLSelectElement>('#mapTurn')!;
 mapTurn.value=loadChoice('map-turn',MINIMAP_TURNS,'player');
 mapTurn.addEventListener('change',()=>{const turn=mapTurn.value==='north'?'north':'player';minimap.setTurn(turn);saveChoice('map-turn',turn);});
+const motionSelect=document.querySelector<HTMLSelectElement>('#cameraMotion')!;
+motionSelect.value=cameraMotion;
+motionSelect.addEventListener('change',()=>{const reduced=motionSelect.value==='reduced';feel.setReducedMotion(reduced);applyMotion(reduced);saveChoice('motion',reduced?'reduced':'full');});
 // Browsers only start audio from a real gesture; retry on every click/key until it runs.
 for(const type of ['pointerdown','keydown'] as const)addEventListener(type,()=>{if(joined)void audio.unlock();},{capture:true});
 installFullscreen(()=>{if(document.pointerLockElement)document.exitPointerLock();});
