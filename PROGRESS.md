@@ -1,5 +1,11 @@
 # Progress
 
+## Codex setup (2027-01-01)
+
+- Updated `AGENTS.md` for the current modes and test projects. [Gunfire handoff](docs/codex-handoff.md) records an unverified visual report for a future playtest.
+- Added `npm run dev:codex` for hosts that deny the IPC pipe used by `tsx watch`. Server edits require a restart. The regular dev, build and deployment commands are unchanged.
+- Node 24 on Linux: clean dependency install, production build, compiled server health and index, fallback dev client and server health, and WebSocket connection checked. All 859 tests passed across 51 files, including the live WebSocket suite. Vite reports a large bundle. No graphical playtest in this setup pass.
+
 ## Polish pass: hands, Hollow Lane, sound, HUD (2026-12-31)
 
 - **First-person Unseen** (`src/visual/clawHands.ts`): jointed hands that breathe, plant on the real wall or ceiling, crawl hand over hand, reach for the surface a leap will hit, catch on a slash and tremble before a stab. Input is not delayed. Leap, grip and landing shake became a small brace and dip. New setting: Camera motion (Full / Reduced).

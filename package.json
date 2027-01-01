@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "concurrently -k -n server,client -c magenta,cyan \"tsx watch server/index.ts\" \"vite --host 0.0.0.0\"",
+    "dev:codex": "concurrently -k -n server,client \"node --import tsx server/index.ts\" \"vite --host 127.0.0.1 --port 5173 --strictPort\"",
     "build": "tsc --noEmit -p tsconfig.json && tsc -p tsconfig.server.json && vite build",
     "start": "node dist-server/server/index.js",
     "test": "vitest run"
