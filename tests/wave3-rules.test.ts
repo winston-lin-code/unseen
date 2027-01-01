@@ -188,29 +188,45 @@ describe('ammo, reload and fire interval', () => {
     expect(startReload(w, 0)).toBe(false); // full
     let t = 0;
     for (let i = 0; i < WEAPONS.shotgun.magazine; i++) { expect(tryFire(w, 'shotgun', t, t - 1000)).toBeUndefined(); t += 1000; }
-    expect(tryFire(w, 'shotgun', t, 0)).toBe('empty');
-    expect(startReload(w, t)).toBe(true);
+    t -= 1000; // The final round starts the reload.
+    expect(w.reloadUntil).toBe(t + WEAPONS.shotgun.reloadMs);
+    expect(startReload(w, t)).toBe(false);
     expect(tryFire(w, 'shotgun', t + 100, 0)).toBe('reloading');
     expect(finishReload(w, t + WEAPONS.shotgun.reloadMs - 1)).toBe(false);
     expect(finishReload(w, t + WEAPONS.shotgun.reloadMs)).toBe(true);
     expect(w.ammo.shotgun).toEqual({ mag: 8, reserve: 24 });
     tryFire(w, 'shotgun', t + 5000, 0);
     expect(startReload(w, t + 5000)).toBe(true);
-    expect(swapWeapon(w)).toBe('pistol');
+    expect(swapWeapon(w, t + 5100)).toBe('pistol');
     expect(w.reloadUntil).toBeUndefined();
     expect(w.ammo.shotgun!.mag).toBe(7);
-    expect(swapWeapon(w)).toBe('shotgun');
+    expect(swapWeapon(w, t + 5100)).toBe('shotgun');
   });
   it('pistol reloads from its own clips and an empty primary reserve cannot reload', () => {
     const w = createWeaponState('rifle');
-    swapWeapon(w);
+    swapWeapon(w, 0);
     w.ammo.pistol!.mag = 0;
     expect(startReload(w, 0)).toBe(true);
     finishReload(w, WEAPONS.pistol.reloadMs);
     expect(w.ammo.pistol).toEqual({ mag: 18, reserve: 54 });
-    swapWeapon(w);
+    swapWeapon(w, 10000);
     w.ammo.rifle = { mag: 0, reserve: 0 };
     expect(startReload(w, 10_000)).toBe(false);
+  });
+  it('restarts a cancelled empty reload on re-equip and respects the final reserve round', () => {
+    const w = createWeaponState('rifle');
+    w.ammo.rifle = { mag: 1, reserve: 1 };
+    expect(tryFire(w, 'rifle', 1000, 0)).toBeUndefined();
+    expect(w.reloadUntil).toBe(1000 + WEAPONS.rifle.reloadMs);
+    swapWeapon(w, 1200);
+    expect(w.reloadUntil).toBeUndefined();
+    swapWeapon(w, 1600);
+    const ready = 1600 + WEAPONS.rifle.reloadMs;
+    expect(w.reloadUntil).toBe(ready);
+    expect(tryFire(w, 'rifle', ready, 1000)).toBeUndefined();
+    expect(w.ammo.rifle).toEqual({ mag: 0, reserve: 0 });
+    expect(w.reloadUntil).toBeUndefined();
+    expect(tryFire(w, 'rifle', ready + 500, ready)).toBe('empty');
   });
   it('validates loadouts', () => {
     expect(parseLoadout({ type: 'setLoadout', tool: 'scanner' })).toEqual({ tool: 'scanner' });

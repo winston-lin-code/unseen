@@ -886,8 +886,8 @@ addEventListener('keydown',(e)=>{
   if(shouldBlockBrowserKey(e.code,document.pointerLockElement===world.renderer.domElement))e.preventDefault();
   if(snapshot?.phase!=='playing')return;
   keys.add(e.code);
-  if(e.code==='Space')jumpQueued=true;
   if(e.repeat)return;
+  if(e.code==='Space')jumpQueued=true;
   if(e.code==='KeyM'){cycleMinimap();return;}
   const entity=localRole()==='entity';
   if(localPlayer()?.echo){if(e.code==='KeyQ'){keyFeedback('Q');useAbility('ping');}return;}

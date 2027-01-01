@@ -137,6 +137,11 @@ export function createWave3Hud(root: ParentNode | (() => ParentNode | null | und
     const stamina = q('#staminaMeter');
     if (stamina) {
       setHidden(stamina, !playing || local?.role !== 'entity' || !local.alive);
+      const chain = local?.motion?.chain;
+      setText(q('#staminaLabel'), chain ? `Chain ×${chain}` : 'Stamina');
+      const track = q('#staminaFill')?.parentElement;
+      const notch = `${cling.cost * 100}%`;
+      if (track && track.style.getPropertyValue('--notch') !== notch) track.style.setProperty('--notch', notch);
       setWidth(q('#staminaFill'), cling.stamina);
       setText(q('#staminaValue'), `${Math.round(cling.stamina * 100)}%`);
       setClass(stamina, 'low', cling.low);

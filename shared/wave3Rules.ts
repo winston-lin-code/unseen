@@ -392,6 +392,7 @@ export function tryFire(state: WeaponState, weapon: WeaponKind, now: number, las
   if (!ammo || ammo.mag <= 0) return 'empty';
   if (now - lastShotAt < WEAPONS[weapon].interval - jitter) return 'tooSoon';
   ammo.mag -= 1;
+  if (ammo.mag === 0) startReload(state, now);
   return undefined;
 }
 
@@ -407,9 +408,10 @@ export function startReload(state: WeaponState, now: number): boolean {
 }
 
 /** Toggle primary ↔ pistol; cancels any reload. */
-export function swapWeapon(state: WeaponState): WeaponKind {
+export function swapWeapon(state: WeaponState, now: number): WeaponKind {
   state.reloadUntil = undefined;
   state.equipped = state.equipped === 'pistol' ? state.primary : 'pistol';
+  if (state.ammo[state.equipped]?.mag === 0) startReload(state, now);
   return state.equipped;
 }
 

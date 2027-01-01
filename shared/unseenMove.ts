@@ -10,8 +10,15 @@ import type { Vec3 } from './protocol.js';
 /** A leap: speed along the view, plus a push off the floor. */
 export const LEAP_SPEED = 13;
 export const LEAP_LIFT = 3.5;
-/** Five leaps empty the stamina bar (0..1). */
+/** A quick launch from a fresh grip saves a fifth of the normal leap cost. */
 export const LEAP_COST = 0.2;
+const CHAIN_COST = 0.16;
+const CHAIN_SECONDS = 0.6;
+const BUFFER_SECONDS = 0.14;
+const LEDGE_SECONDS = 0.1;
+export function leapCost(m?: UnseenMotion): number {
+  return m?.grip && m.chainWindow ? CHAIN_COST : LEAP_COST;
+}
 export const CLIMB_SPEED = 3.8;
 /** Stamina per second: hanging still, crawling, and resting on the floor. */
 export const HANG_DRAIN = 0.05;
@@ -42,6 +49,12 @@ export interface UnseenMotion {
   leaping: boolean;
   /** Jump was down in the last step. */
   held: boolean;
+  /** Remaining seconds, advanced by the same movement commands on both peers. */
+  jumpBuffer?: number;
+  ledgeGrace?: number;
+  chainWindow?: number;
+  /** Consecutive discounted launches without touching down. */
+  chain?: number;
   /** 0..1 */
   stamina: number;
   /** Just came over an edge onto the ceiling: forward keeps meaning this way until the keys are let go. */
@@ -102,13 +115,29 @@ export function stepUnseen(space: MapSpace, p: Vec3, m: UnseenMotion, input: Uns
   m.held = input.jump;
   if (!(dt > 0)) return undefined;
   const able = rules.able && rules.speed > 0;
+  const countdown = (left?: number) => left && left > dt ? left - dt : undefined;
+  const canLink = able && !input.crouch;
+  if (!canLink) m.jumpBuffer = m.ledgeGrace = m.chainWindow = m.chain = undefined;
+  const late = m.air && pressed && !!m.ledgeGrace;
+  const launch = able && (pressed || !!m.jumpBuffer);
+  // A tap in flight buys one launch at contact. Holding Space never repeats.
+  m.jumpBuffer = canLink && m.air && !late ? (pressed ? BUFFER_SECONDS : countdown(m.jumpBuffer)) : undefined;
+  m.ledgeGrace = late ? undefined : countdown(m.ledgeGrace);
   if (m.grip) {
-    if (!able || input.crouch || m.stamina <= 0) letGo(m);
-    else if (pressed) { leap(m, input, m.grip); if (!m.grip) { fly(space, p, m, input, able, dt); return 'leap'; } }
-    else { crawl(space, p, m, input, rules.speed, dt); return undefined; }
+    if (!canLink || m.stamina <= 0) letGo(m);
+    else if (launch) {
+      leap(m, input, m.grip);
+      fly(space, p, m, input, able, dt);
+      return m.leaping ? 'leap' : m.grip ? 'grip' : undefined;
+    } else {
+      crawl(space, p, m, input, rules.speed, dt);
+      m.chainWindow = m.grip ? countdown(m.chainWindow) : undefined;
+      if (!m.chainWindow) m.chain = undefined;
+      return undefined;
+    }
   }
-  if (!m.air) {
-    if (pressed && able) {
+  if (!m.air || late) {
+    if (launch) {
       const cheap = m.stamina < LEAP_COST;
       leap(m, input);
       const event = fly(space, p, m, input, able, dt);
@@ -127,6 +156,7 @@ export function viewVector(yaw: number, pitch: number): Vec3 {
 }
 
 function letGo(m: UnseenMotion): void {
+  m.chain = m.chainWindow = undefined;
   const n = m.grip ?? { x: 0, y: 0, z: 0 };
   m.velocity = { x: n.x * 1.5, y: 0, z: n.z * 1.5 };
   m.grip = undefined; m.onward = undefined; m.air = true; m.leaping = false;
@@ -135,14 +165,17 @@ function letGo(m: UnseenMotion): void {
 function leap(m: UnseenMotion, input: UnseenIntent, from?: Vec3): void {
   const look = viewVector(input.yaw, input.pitch);
   m.onward = undefined;
-  if (m.stamina < LEAP_COST) {
+  const cost = leapCost(m);
+  if (m.stamina < cost) {
     if (from) { letGo(m); return; }
     const wish = wishVector(input), speed = baseSpeed('entity', input);
     m.velocity = { x: wish.x * speed, y: HOP_SPEED, z: wish.z * speed };
     m.air = true; m.leaping = false;
     return;
   }
-  m.stamina -= LEAP_COST;
+  m.stamina -= cost;
+  m.chain = cost === CHAIN_COST ? (m.chain ?? 0) + 1 : undefined;
+  m.chainWindow = undefined;
   if (!from) m.velocity = { x: look.x * LEAP_SPEED, y: Math.max(4, look.y * LEAP_SPEED + LEAP_LIFT), z: look.z * LEAP_SPEED };
   else {
     // Into the surface is no way to go: off a wall that means up and away, off a ceiling level or down.
@@ -170,7 +203,7 @@ function run(space: MapSpace, p: Vec3, m: UnseenMotion, input: UnseenIntent, fac
     }
     const floor = floorUnder(space, p);
     if (p.y - floor <= STEP_UP) p.y = floor;
-    else { m.air = true; m.leaping = false; m.velocity = { x: wish.x * speed, y: 0, z: wish.z * speed }; return; }
+    else { m.ledgeGrace = LEDGE_SECONDS; m.air = true; m.leaping = false; m.velocity = { x: wish.x * speed, y: 0, z: wish.z * speed }; return; }
   }
   m.velocity = { x: 0, y: 0, z: 0 };
 }
@@ -197,9 +230,12 @@ function fly(space: MapSpace, p: Vec3, m: UnseenMotion, input: UnseenIntent, abl
       closeIn(space, p, axis, step);
       if (axis === 'y' && step < 0) {
         p.y = floorUnder(space, p); m.air = false; m.leaping = false; m.velocity = { x: 0, y: 0, z: 0 };
+        m.ledgeGrace = m.chain = undefined;
         return 'land';
       }
       if (sticky && !block.edge) {
+        m.ledgeGrace = undefined;
+        m.chainWindow = m.leaping ? CHAIN_SECONDS : undefined;
         m.grip = facing(axis, -Math.sign(step)); m.air = false; m.leaping = false; m.onward = undefined; m.velocity = { x: 0, y: 0, z: 0 };
         return 'grip';
       }

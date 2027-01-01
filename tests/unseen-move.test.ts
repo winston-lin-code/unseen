@@ -61,6 +61,57 @@ describe('the Unseen climbs', () => {
     stepUnseen(space, b.p, b.m, idle, { speed: 1, able: false }, 0.02);
     expect(b.m.grip).toBeUndefined();
   });
+  it('banks a quick second tap for the ceiling and links once, even after releasing Space', () => {
+    const b = body(16, 14.6);
+    run(b, { pitch: 1.4, jump: true }, 0.02);
+    const lid = overheadAt(space, b.p.x, b.p.z, 1)!;
+    expect(run(b, {}, 1, () => b.p.y + UNSEEN_HEIGHT > lid - 0.55)).toBe(true);
+    run(b, { jump: true }, 0.02);
+    run(b, { pitch: -1 }, 0.08);
+    expect(b.m.chain).toBe(1);
+    expect(b.m.velocity.y).toBeLessThan(0);
+    expect(b.m.stamina).toBeCloseTo(0.64);
+    run(b, {}, 1);
+    expect(b.m.chain).toBeUndefined();
+    expect(b.m.air).toBe(false);
+  });
+  it('lets a timed grip save stamina but keeps an ordinary leap after waiting', () => {
+    const b = atWall();
+    run(b, {}, 0.3);
+    const start = b.m.stamina;
+    run(b, { jump: true }, 0.02);
+    expect(start - b.m.stamina).toBeCloseTo(0.16);
+    const c = atWall();
+    run(c, {}, 0.7);
+    const afterWait = c.m.stamina;
+    run(c, { jump: true }, 0.02);
+    expect(afterWait - c.m.stamina).toBeCloseTo(LEAP_COST);
+    expect(c.m.chain).toBeUndefined();
+  });
+  it('saves a slightly early landing tap but never jumps again from holding or a stale tap', () => {
+    for (const action of ['tap', 'hold', 'stale', 'cancel']) {
+      const b = body(16, 14.6);
+      b.p.y = action === 'stale' ? 1.2 : 0.25;
+      b.m.air = true; b.m.velocity.y = -3; b.m.held = action === 'hold';
+      run(b, { jump: true }, 0.02);
+      run(b, { crouch: action === 'cancel', jump: action === 'hold' }, 0.32);
+      expect(b.m.leaping).toBe(action === 'tap');
+    }
+  });
+  it('permits one late launch after walking off a ledge, never a midair double leap', () => {
+    for (const wait of [0.04, 0.14]) {
+      const b = body(16, 14.6);
+      b.p.y = 1;
+      run(b, { forward: 1 }, 0.02);
+      expect(b.m.ledgeGrace).toBeDefined();
+      run(b, {}, wait);
+      run(b, { jump: true }, 0.02);
+      expect(b.m.leaping).toBe(wait < 0.1);
+      run(b, {}, 0.02);
+      run(b, { jump: true }, 0.02);
+      expect(b.m.stamina).toBeCloseTo(wait < 0.1 ? 1 - LEAP_COST : 1);
+    }
+  });
   it('never ends up inside anything, on any map, whatever keys are mashed', () => {
     for (const id of MAP_IDS) {
       const map = getMap(id), s = spaceOf(map), rng = mulberry32(id.length * 977);

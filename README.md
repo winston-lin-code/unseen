@@ -60,6 +60,10 @@ One player is **the Unseen**, nearly invisible; everyone else works together aga
 | M / P | map size / full screen | same |
 | Enter / H / Esc | chat / hide controls / free cursor | same |
 
+**Chain leaps** — As the Unseen, tap **Space** again just before touching a wall or ceiling, or within 0.6 seconds after grabbing it. Aim where you want to go. Each quick launch costs 16% stamina instead of 20%. The stamina meter counts your chain until you touch down, drop, or hang too long.
+
+**Purge reloads** — Fire the last round to start reloading from your reserves. Hold the rifle trigger to resume fire when ready. **R** still reloads early and **Q** interrupts a reload to switch weapons.
+
 **Solo Sandbox** — Start Sandbox alone and face an open space. Press **4** to see an apparition, then look away and back. Press **5** to preview the jump scare. Both previews include a racing heartbeat and heavy breathing that settle over eight seconds. Repeat immediately. Reduced camera motion substitutes a stationary apparition for the lunge. When a friend joins, the keys resume targeting other players with the usual shared cooldown.
 
 Your flashlight flickers when the Unseen is close. Voice is required: the microphone opens on entering a room and stays open (see the notice on the first screen about Mimic). Browsers only allow microphones on `https://` or `localhost`, so a plain `http://` LAN address can no longer be used to play.

@@ -1,5 +1,12 @@
 # Progress
 
+## Chain leaps and automatic reloads (2027-01-01)
+
+- The Unseen remembers a tap up to 140 ms before contact and can leap for 100 ms after stepping off a ledge. Launch within 600 ms of a catch to spend 16% stamina. A normal leap still costs 20%. The existing grip hint and stamina meter show the opportunity and chain count.
+- The last round in a Purge magazine starts a normal reload from reserve. Swapping cancels it. Returning to an empty gun starts a fresh reload. Damage, fire rates and ammo totals are unchanged.
+- Production build, 846 unit tests and 30 live-server tests passed across runs. The first run exposed an intermittent audio test. Counting breaths in two short intervals sometimes tied. Checking the time between breaths passed 24 randomized runs.
+- Chromium checked solo previews, guest join and a room restart. The headless renderer was too slow to time a second jump from rendered frames. With rendering skipped and plain snapshots, two Space taps 169 ms apart showed Chain ×1 at 64% stamina. A separate WebSocket check confirmed the linked launch and stamina cost on the compiled game. A group playtest should check how the extra mobility feels against soldiers.
+
 ## Solo scares and fear audio (2027-01-01)
 
 - A lone Sandbox player can use 4 and 5 immediately. Each key runs the same private effect and sound as a targeted scare. The HUD switches back to targeting when another player arrives. No new server messages or changes to combat cooldowns.

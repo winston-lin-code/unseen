@@ -304,19 +304,28 @@ describe('GameAudio module', () => {
     function hear(level:number) {
       clips.mockClear();
       audio.setHeartbeat(level);
-      for(let i=0;i<300;i++) { context.currentTime += 1/60; audio.update(); }
+      // The random rest can put the same number of breaths in both five-second windows.
+      // Measure onset spacing directly, excluding the rest inherited from the previous level.
+      const onsets: number[] = [];
+      for (let i = 0; i < 300; i++) {
+        const before = clips.mock.calls.length;
+        context.currentTime += 1 / 60;
+        audio.update();
+        if (clips.mock.calls.slice(before).some(([name]) => name === 'pant')) onsets.push(context.currentTime);
+      }
       const calls = (name:string) => clips.mock.calls.filter(c=>c[0]===name);
-      return {beats:calls('heart'), breaths:calls('pant')};
+      return { beats: calls('heart'), breaths: calls('pant'), interval: onsets.length >= 2 ? onsets[1] - onsets[0] : undefined };
     }
     const low = hear(0.12);
     expect(low.beats.length).toBeGreaterThan(0);
     expect(low.breaths).toHaveLength(0);
     const rising = hear(0.35);
-    expect(rising.breaths.length).toBeGreaterThan(0);
+    expect(rising.breaths.length).toBeGreaterThanOrEqual(2);
     const racing = hear(1);
     expect(racing.beats.length).toBeGreaterThan(rising.beats.length);
     expect(racing.beats.length % 2).toBe(0);
-    expect(racing.breaths.length).toBeGreaterThan(rising.breaths.length);
+    expect(racing.breaths.length).toBeGreaterThanOrEqual(2);
+    expect(racing.interval!).toBeLessThan(rising.interval!);
     expect(racing.breaths[0][1].gain).toBeGreaterThan(rising.breaths[0][1].gain);
     expect(racing.breaths[0][1].rate).toBeGreaterThan(rising.breaths[0][1].rate);
     const lastPant = clips.mock.calls.map(c=>c[0]).lastIndexOf('pant');

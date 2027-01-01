@@ -239,16 +239,16 @@ function manageWeapon(s: Soldier, t: number, contact: number | undefined) {
   const primary = w.ammo[w.primary]!, inHand = w.ammo[w.equipped]!;
   const primaryDry = primary.mag === 0 && primary.reserve === 0;
   if (w.equipped === 'pistol') {
-    if (!primaryDry && (contact === undefined || (w.primary === 'shotgun' ? contact < 9 && primary.mag > 0 : primary.mag > 0))) { swapWeapon(w); s.nextShot = t + 350; return; }
+    if (!primaryDry && (contact === undefined || (w.primary === 'shotgun' ? contact < 9 && primary.mag > 0 : primary.mag > 0))) { swapWeapon(w, t); s.nextShot = t + 350; return; }
     if (inHand.mag === 0 || (contact === undefined && inHand.mag < 8)) startReload(w, t);
     return;
   }
-  if (primaryDry) { swapWeapon(w); s.nextShot = t + 350; return; }
+  if (primaryDry) { swapWeapon(w, t); s.nextShot = t + 350; return; }
   // Shotgun out of its reach: use the sidearm.
-  if (w.primary === 'shotgun' && contact !== undefined && contact > 14) { swapWeapon(w); s.nextShot = t + 350; return; }
+  if (w.primary === 'shotgun' && contact !== undefined && contact > 14) { swapWeapon(w, t); s.nextShot = t + 350; return; }
   if (primary.mag === 0) {
     // Unseen on top of you with an empty gun: draw the pistol instead of reloading.
-    if (contact !== undefined && contact < 7 && w.ammo.pistol!.mag > 0) { swapWeapon(w); s.nextShot = t + 350; } else startReload(w, t);
+    if (contact !== undefined && contact < 7 && w.ammo.pistol!.mag > 0) { swapWeapon(w, t); s.nextShot = t + 350; } else startReload(w, t);
   } else if (contact === undefined && primary.mag <= WEAPONS[w.primary].magazine * 0.6) startReload(w, t);
 }
 

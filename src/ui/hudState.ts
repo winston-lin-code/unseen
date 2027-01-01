@@ -1,6 +1,6 @@
 // Pure HUD decisions for the ward / revive / battery / hunger / cooldown features.
 // No DOM here: everything is unit-testable and safe when the server has not shipped a field yet.
-import { LEAP_COST } from '../../shared/unseenMove';
+import { leapCost } from '../../shared/unseenMove';
 import type { Role, AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
 import { BIND_RANGE, MACHINE_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
@@ -532,14 +532,16 @@ export function resolveScanToast(bearing: MotionBearing | undefined, band: ScanB
   return { arrow: bearing ? bearingArrow(bearing) : '•', text: parts.join(' · '), clear: false, band };
 }
 
-export interface GripView { clinging: boolean; stamina: number; /** Too little left for another leap. */ low: boolean; text: string }
+export interface GripView { cost: number; clinging: boolean; stamina: number; /** Too little left for another leap. */ low: boolean; text: string }
 
 /** The Unseen's grip: how much it has left, and what the two keys do while it hangs. */
 export function resolveGripView(local: PlayerState | undefined): GripView {
   const motion = local?.role === 'entity' && local.alive ? local.motion : undefined;
   const stamina = motion ? Math.max(0, Math.min(1, motion.stamina)) : 1;
   const clinging = !!motion?.grip;
-  return { clinging, stamina, low: stamina < LEAP_COST, text: clinging ? 'Space leap · C let go' : '' };
+  const cost = leapCost(motion);
+  const action = motion?.chainWindow && stamina >= cost ? 'Space chain' : 'Space leap';
+  return { clinging, cost, stamina, low: stamina < cost, text: clinging ? `${action} · C let go` : '' };
 }
 
 /** Keycaps by HUD slot (`data-slot`): what the key does this moment, and whether it would do anything. */

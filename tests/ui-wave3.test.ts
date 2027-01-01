@@ -199,6 +199,7 @@ describe('Omens, tools, cling, knockdown, photos, hits', () => {
   it('shows the grip, its stamina and knockdown time', () => {
     const motion = { velocity: { x: 0, y: 0, z: 0 }, grip: { x: 1, y: 0, z: 0 }, air: false, leaping: false, held: false, stamina: 0.1 };
     expect(resolveGripView(mk('u', 'entity', { motion }))).toMatchObject({ clinging: true, stamina: 0.1, low: true, text: 'Space leap · C let go' });
+    expect(resolveGripView(mk('u', 'entity', { motion: { ...motion, chainWindow: 0.3, stamina: 0.17 } }))).toMatchObject({ low: false, cost: 0.16, text: 'Space chain · C let go' });
     expect(resolveGripView(mk('u', 'entity'))).toMatchObject({ clinging: false, stamina: 1, low: false });
     expect(knockedRemaining(mk('me', 'human', { knockedUntil: 2000 }), 1500)).toBe(500);
     expect(knockedRemaining(mk('me', 'human', { knockedUntil: 2000, alive: false }), 1500)).toBe(0);

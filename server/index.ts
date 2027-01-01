@@ -1457,7 +1457,7 @@ wss.on('connection', (ws, req) => {
       if (player.role==='human') {
         if (msg.ability==='tool') useTool(room,player,now);
         if (msg.ability==='reload' && player.weapon && room.mode==='purge') startReload(player.weapon,now);
-        if (msg.ability==='swap' && player.weapon && room.mode==='purge' && checkCooldown(player.id,'swap',250,now)) swapWeapon(player.weapon);
+        if (msg.ability==='swap' && player.weapon && room.mode==='purge' && checkCooldown(player.id,'swap',250,now)) swapWeapon(player.weapon,now);
       }
       const unveiled=player.role==='entity' && ((player.unveiledUntil??0)>now || isStaggered(player,now));
       if (player.role==='human' && msg.ability==='alarm') placeAlarm(room,player,now);
