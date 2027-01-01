@@ -491,3 +491,16 @@
 @keyframes banner-still{0%,85%{opacity:1}100%{opacity:0}}
 @keyframes toast-still{0%,85%{opacity:1}100%{opacity:0}}
 @keyframes hitmark-still{0%,80%{opacity:1}100%{opacity:0}}
+
+/* A private second exposure after the photograph has finished developing. */
+.polaroid-photo{position:relative}
+.polaroid-photo .haunted-ink{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;animation:haunted-ink 1.45s ease-in-out 2s both}
+@keyframes haunted-ink{from{opacity:0}to{opacity:.94}}
+@media (prefers-reduced-motion:reduce){.polaroid-photo .haunted-ink{animation-timing-function:linear}}
+
+.stalk-readout{position:absolute;left:50%;top:calc(50% + 38px);transform:translateX(-50%);max-width:90vw;text-align:center;font-size:12px;line-height:1.4;color:#ffe4cb;text-shadow:0 1px 3px #000,0 0 7px #000;pointer-events:none}
+.stalk-readout span{display:block;background:#100c13bc;padding:3px 9px;border-radius:3px}
+.stalk-readout i{display:block;width:168px;max-width:100%;height:4px;margin:5px auto;background:linear-gradient(to right,#e7ab93 var(--charge),#161319c9 var(--charge));position:relative;box-shadow:0 1px 4px #000}
+.stalk-readout i:after{content:"";position:absolute;inset:-1px 0;background:linear-gradient(to right,transparent 19.6%,#fff 20%,transparent 20.7%,transparent 39.6%,#fff 40%,transparent 40.7%,transparent 66%,#fff 66.6%,transparent 67.3%)}
+.stalk-readout.ready{color:#ffe197;font-weight:700}
+.disguise-hint{align-self:flex-end;color:#f2dcc6;font-size:12px;font-weight:600;letter-spacing:.02em;text-shadow:0 1px 4px #000;background:rgba(14,11,16,.76);padding:3px 8px;border-radius:4px}

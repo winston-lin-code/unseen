@@ -79,8 +79,8 @@ export abstract class Avatar {
     this.seed = hash01(player.id);
   }
 
-  matches(player: PlayerState) {
-    return player.role === this.role && player.alive === this.alive && player.name === this.name;
+  matches(player: PlayerState, source?: PlayerState) {
+    return !source && player.role === this.role && player.alive === this.alive && player.name === this.name;
   }
 
   protected own<T extends { dispose(): void }>(resource: T) {

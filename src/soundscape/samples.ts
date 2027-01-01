@@ -441,6 +441,36 @@ const RECIPES = {
       level: [[0,0],[0.085,1],[0.26,0.73],[0.39,0.48],[0.5,0.52],[0.8,0.14],[1,0]] });
     c.drive(1.45);
   } },
+  /** Three spins of air around a rotating prop. The broad rush peaks before the thin whistle. */
+  airCut: {seconds:.68,variants:4,build:(c,v)=>{
+    const f=580+v*76;
+    for(let i=0;i<3;i++){
+      const at=.025+i*.16, gain=[1,.64,.27][i];
+      c.noise({at,dur:.31,gain,kind:'low',freq:[[0,190],[.32,f],[1,145]],attack:.066,tau:.068});
+      c.noise({at:at+.03,dur:.24,gain:.34*gain,q:2.7,freq:[[0,f*1.85],[.35,f*2.7],[1,f*.7]],attack:.049,tau:.052});
+    }
+  }},
+  // The old PA cuts out mid-syllable. Narrow horn resonances and tape flutter.
+  intercom: {seconds:3.8,variants:2,build:(c,v)=>{
+    c.noise({dur:3.75,gain:.04,freq:1750,q:.7,attack:.02,tau:4});
+    for (const [at,dur,f,a,b] of [[.1,.16,201,540,1510],[.27,.26,224,590,1850],[.54,.2,186,450,1200],
+      [1,.33,210,490,980],[1.36,.15,179,460,1740],[1.59,.37,178,790,1150],[2.16,.49,155,440,895],
+      [2.78,.24,149,440,895],[3.12,.5,132,430,860]]){
+      c.voice({at,dur,gain:1.4,pitch:[[0,f+8*v],[.55,f*1.02],[1,f*.82]],rough:.13,breath:.38,
+        formants:[[a,5,1],[b,6,.85],[2570,4,.28]],level:[[0,0],[.09,.9],[.75,.75],[1,0]]});
+      c.noise({at,dur:.06,gain:.22,freq:2900,q:1.5,attack:.009,tau:.019});
+    }
+    c.filter('high',370,.8); c.filter('low',2600,1); c.drive(3.2);
+  }},
+  cackle: {seconds:2.5,variants:3,build:(c,v)=>{
+    let at=.11;
+    for (const f of [392,455,414,328,283,361,240]){
+      const dur=c.between(.15,.27);
+      c.voice({at,dur,gain:1.25,pitch:[[0,f*.81],[.22,f+15*v],[1,f*.64]],breath:.42,rough:.19,
+        formants:[[760,5,1],[1420,5,.64],[2720,7,.4]],level:[[0,0],[.12,1],[.42,.84],[1,0]]});
+      at+=dur+c.between(.025,.085);
+    }
+  }},
 } satisfies Record<string, Recipe>;
 
 export type SampleName = keyof typeof RECIPES;

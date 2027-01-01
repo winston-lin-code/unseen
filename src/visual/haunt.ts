@@ -8,7 +8,7 @@ const soot = new THREE.Color(0x100e13);
 
 /** A pinched, weathered mask. Carve the eye sockets and open mouth into the mesh.
  * Baked colour keeps the face readable in a blackout without adding a light. */
-function maskGeometry() {
+export function maskGeometry() {
   const geo = new THREE.SphereGeometry(1, 96, 72);
   const vertices = geo.getAttribute('position');
   const colours = new Float32Array(vertices.count * 3);

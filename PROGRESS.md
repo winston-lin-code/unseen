@@ -1,5 +1,14 @@
 # Progress
 
+## Stalk, disguises and private scares (2027-01-01)
+
+- Stalk tracks a living human within 30 m with server aim and visibility checks. Keep watching to build private cues at 3 and 6 seconds, then use T after 10 seconds for a hallucination or wait for the 15-second reveal. A cast costs the charge and starts a 20-second cooldown. Frozen bots can be used for practice. A failed bot escape test uncovered a pathfinding issue near furniture. Bots now pick an open escape lane.
+- X borrows a living survivor's look, nameplate and footsteps for up to 12 seconds with a 30-second cooldown. The slight tilt and mirrors give it away. Attacking drops it with a 450 ms warning. Roles, voice identity, hit detection and objectives stay the same.
+- Private encounters include a false friend, ceiling crawler, late reflection, silhouettes in missed photos, locker breathing, extra steps after stopping, silence, moving furniture, staggered light loss and all nine map scenes including the facility. The theatre uses live anonymous stand-ins, never a recording. The mall intercom is intentionally garbled synthesis with a readable feed line. Solo Sandbox cycles eleven previews on Y and plays one on U. Distant scenery can be staged nearby for practice.
+- Throw release comes from a server event, including fast throws and Disturb. The rush follows the prop's position, and contact layers differ by material and speed. Tests cover dropping, stale inputs, quick release, follow and recovery.
+- Chromium WebGL checks in separate scenes covered the visions, all map previews, copied avatar, hands and haunted photo. A Vite reload interrupted the first UI pass. Rechecked in a live room with a synthetic mic, rendering and audio stubbed for the HUD run. Checked all preview labels, the photo layer, disguise, a 15-second Stalk cast, bot pause/resume and restart. Server tests also exercised multiple clients, privacy, combat and role changes. Stalk acquired a practice bot on all eight lobby maps. Dark-match visibility, sound mix and ability balance still need human playtesting.
+- Fixed map ID indexing after a TypeScript failure. Production build passed with the existing bundle-size warning. Full run passed 919 tests in 65 files. After the last UI and predicted slash adjustments, 94 focused tests passed, including the additional disguise footstep and attack regression.
+
 ## Camera, scenery, Hunt groups and Purge weapons (2027-01-01)
 
 - Gave the instant camera a dedicated grip and shutter pose. Added frames, rails, posts, mounted wall decorations, doorway trim and soft floor shadows. Lifted Galleria light strands away from the lettering and opened the clown mouth at the Pier entrance. Routes and collision stay the same.

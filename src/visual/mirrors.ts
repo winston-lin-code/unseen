@@ -1,5 +1,5 @@
 /**
- * Wall mirrors: dark, aged glass in a frame. A mirror reveals ONLY the Unseen: while it stands in
+ * Wall mirrors: dark, aged glass in a frame. In ordinary play a mirror reveals the Unseen: while it stands in
  * front of the glass, a solid dark silhouette is drawn "behind" the glass at its reflected pose.
  *
  * Cheap by construction (no Reflector render pass, no stencil): the reflected figure's vertices are
@@ -39,37 +39,55 @@ export function unseenSilhouetteGeometry(): { body: THREE.BufferGeometry; eyes: 
   return { body: silhouetteBody, eyes: silhouetteEyes };
 }
 
-const reflectVertex = /* glsl */ `
+export const reflectVertex = /* glsl */ `
+#include <skinning_pars_vertex>
 uniform vec3 uCenter;
 uniform vec3 uNormal;
 uniform vec3 uTangent;
 varying vec2 vLocal;
 varying float vRim;
+#ifdef USE_COLOR
+varying vec3 vTint;
+#endif
 void main() {
-  vec4 wp = modelMatrix * vec4(position, 1.0);
+  #include <skinbase_vertex>
+  #include <beginnormal_vertex>
+  #include <skinnormal_vertex>
+  #include <begin_vertex>
+  #include <skinning_vertex>
+  #ifdef USE_COLOR
+    vTint = color.rgb;
+  #endif
+  vec4 wp = modelMatrix * vec4(transformed, 1.0);
   vec3 dir = wp.xyz - cameraPosition;
   float denom = dot(dir, uNormal);
   denom = abs(denom) < 1e-4 ? -1e-4 : denom;
   float t = clamp(dot(uCenter - cameraPosition, uNormal) / denom, 0.0, 1.0);
   vec3 q = cameraPosition + dir * t + uNormal * 0.006;
   vLocal = vec2(dot(q - uCenter, uTangent), q.y - uCenter.y);
-  vec3 n = normalize(mat3(modelMatrix) * normal);
+  vec3 n = normalize(mat3(modelMatrix) * objectNormal);
   vRim = 1.0 - abs(dot(n, normalize(-dir)));
   gl_Position = projectionMatrix * viewMatrix * vec4(q, 1.0);
 }`;
 
-const reflectFragment = /* glsl */ `
+export const reflectFragment = /* glsl */ `
 uniform vec2 uHalf;
 uniform vec3 uColor;
 uniform vec3 uRimColor;
 uniform float uOpacity;
 varying vec2 vLocal;
 varying float vRim;
+#ifdef USE_COLOR
+varying vec3 vTint;
+#endif
 void main() {
   if (abs(vLocal.x) > uHalf.x || abs(vLocal.y) > uHalf.y) discard;
   float edge = smoothstep(0.0, 0.05, min(uHalf.x - abs(vLocal.x), uHalf.y - abs(vLocal.y)));
-  vec3 color = uColor + uRimColor * pow(vRim, 2.5);
-  gl_FragColor = vec4(color, uOpacity * edge);
+  vec3 tint = uColor;
+  #ifdef USE_COLOR
+    tint *= vTint;
+  #endif
+  gl_FragColor = vec4(tint + uRimColor * pow(vRim, 2.5), uOpacity * edge);
 }`;
 
 interface MirrorEntry {

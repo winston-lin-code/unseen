@@ -82,7 +82,7 @@ function turning(group: THREE.Group, axis: 'y' | 'z', radiansPerSecond: number) 
   let last = performance.now();
   for (const child of group.children) child.onBeforeRender = () => {
     const now = performance.now(), dt = Math.min(0.1, (now - last) / 1000); last = now;
-    group.rotation[axis] = (group.rotation[axis] + dt * radiansPerSecond * (1 + rides.power * 7)) % TAU;
+    group.rotation[axis] = (group.rotation[axis] + dt * radiansPerSecond * (1 + rides.power * 7 + (group.userData.hauntedSpin ?? 0))) % TAU;
   };
   return group;
 }
@@ -346,7 +346,7 @@ const DRAW: Record<DecorKind | ShipDecorKind, Draw> = {
   fortuneTeller(k) { k.box(1.56, 0.5, 1.56, 0xc09a34, 0, 2.55, 0); k.box(1.2, 1.1, 0.04, 0x2a1838, 0, 1.55, 0.77); figureBust(k); k.ball(0.17, 0xa0d8ff, 0, 1.18, 0.86, 1.2); k.box(1.5, 0.1, 0.4, 0x7a5a2a, 0, 1, 0.9); },
   prizes(k, _d, seed) { for (let i = 0; i < 6; i++) { const c = [0xc4679a, 0x7aa0c4, 0xc4a04a, 0x6a9a6a][Math.floor((seed * 5 + i * 0.7) % 4)], x = -1.2 + i * 0.48; k.ball(0.14, c, x, 0.14, 0.06); k.ball(0.1, c, x, 0.34, 0.08); for (const s of [-1, 1]) k.ball(0.04, c, x + s * 0.08, 0.44, 0.07); } k.box(3.1, 0.08, 0.36, 0x5a4030, 0, -0.04, 0.08); },
   // --- Offices. Everything faces +z: the side a person would sit or stand on.
-  officeDesk(k, d, seed) {
+  officeDesk(k, d, seed, group) {
     const wood = d.color ?? 0xa89c84, on = seed < 0.16, t = (n: number) => (seed * n) % 1;
     k.box(1.56, 0.05, 0.8, wood, 0, 0.785, 0); k.box(0.42, 0.5, 0.03, 0x6c6a62, 0.5, 0.46, 0.38); for (const y of [0.34, 0.58]) k.box(0.16, 0.025, 0.03, 0x24282a, 0.5, y, 0.4);
     const x = -0.12 + t(5) * 0.24;
@@ -356,7 +356,21 @@ const DRAW: Record<DecorKind | ShipDecorKind, Draw> = {
     k.box(0.2, 0.07, 0.22, 0x33383c, -0.56, 0.85, 0.22); k.box(0.24, 0.05, 0.07, 0x3e4448, -0.56, 0.91, 0.2); k.tube(0.04, 0.035, 0.09, [0xb03a34, 0x34589a, 0xd8d0b8][Math.floor(t(17) * 3)], 0.36, 0.86, 0.24, 8);
     // The chair, pushed back however its owner left it.
     const a = (t(19) - 0.5) * 2.2, cx = (t(23) - 0.5) * 0.5, cz = 0.8 + t(29) * 0.2, c = [0x34465a, 0x5a3438, 0x3a4a40][Math.floor(t(31) * 3)];
-    k.tube(0.03, 0.03, 0.4, 0x2a2e30, cx, 0.26, cz, 6); for (let i = 0; i < 4; i++) k.box(0.05, 0.05, 0.52, 0x2a2e30, cx, 0.06, cz, 0, a + i * Math.PI / 4); k.box(0.46, 0.09, 0.46, c, cx, 0.49, cz, 0, a); k.box(0.42, 0.46, 0.07, c, cx + Math.sin(a) * 0.23, 0.84, cz + Math.cos(a) * 0.23, 0, a);
+    // Keep just a few swivel chairs articulated. Other seats still batch with the desk.
+    const chair = seed < 0.33 ? new Kit() : k;
+    const xSeat = chair === k ? cx : 0, zSeat = chair === k ? cz : 0;
+    chair.tube(0.03, 0.03, 0.4, 0x2a2e30, xSeat, 0.26, zSeat, 6);
+    for (let i = 0; i < 4; i++) chair.box(0.05, 0.05, 0.52, 0x2a2e30, xSeat, 0.06, zSeat, 0, a + i * Math.PI / 4);
+    chair.box(0.46, 0.09, 0.46, c, xSeat, 0.49, zSeat, 0, a);
+    chair.box(0.42, 0.46, 0.07, c, xSeat + Math.sin(a) * 0.23, 0.84, zSeat + Math.cos(a) * 0.23, 0, a);
+    if (chair !== k) {
+      const pivot = chair.build('legend:chair');
+      const turn = d.turn ?? 0;
+      pivot.position.set(cx, 0, cz).applyAxisAngle(new THREE.Vector3(0,1,0), turn);
+      pivot.rotation.y = turn;
+      pivot.userData.back = a;
+      group.add(pivot);
+    }
     if (t(37) > 0.66) k.add(new THREE.ConeGeometry(0.09, 0.2, 10), [0xc03a3a, 0xd0a83a, 0x3a8a5a][Math.floor(t(41) * 3)], x, 1.32, -0.12, 0, 0, 0.12);
   },
   copier(k, _d, seed) {
@@ -627,6 +641,15 @@ function signAtlas(kit: Kit, signs: SignMount[], neon: boolean): THREE.Mesh | un
   return mesh;
 }
 
+/** One pivot per movable furnishing. The bulk of the set stays merged. */
+export function movableProp(kind: 'door' | 'mannequin' | 'tricycle' | 'carousel', seed = 0.5, color?: number) {
+  const kit = new Kit(), moving = new THREE.Group();
+  DRAW[kind](kit, { kind, x: 0, z: 0, color }, seed, moving);
+  const prop = kit.build('legend:' + kind);
+  if (moving.children.length) prop.add(...moving.children.slice());
+  return prop;
+}
+
 export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox[]) {
   const kit = new Kit();
   const surfaces = mountingSurfaces(map,headers);
@@ -649,6 +672,12 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox
     }
     const y = (item.y ?? 0) + (item.onWall || item.kind === 'lights' || item.kind === 'streamer' ? 0 : groundAt(map, item.x, item.z)), scale = item.scale ?? 1;
     const frame = new THREE.Matrix4().compose(new THREE.Vector3(item.x, y, item.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), item.turn ?? 0), new THREE.Vector3(scale, scale, scale));
+    if (item.kind === 'mannequin' || item.kind === 'door' || item.kind === 'tricycle') {
+      const prop = movableProp(item.kind, hash01(`${map.id}:${item.kind}:${index}`), item.color);
+      prop.applyMatrix4(frame);
+      group.add(prop);
+      continue;
+    }
     const moving = new THREE.Group();
     kit.frame.copy(frame);
     DRAW[item.kind](kit, item, hash01(`${map.id}:${item.kind}:${index}`), moving);

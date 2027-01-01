@@ -161,7 +161,7 @@ export class HumanAvatar extends Avatar {
   private headingX = 0;
   private headingZ = -1;
 
-  constructor(player: PlayerState, private readonly ctx: AvatarContext) {
+  constructor(player: PlayerState, private readonly ctx: AvatarContext, private readonly disguiseId?: string) {
     super(player);
     const accent = JACKETS[Math.floor(this.seed * JACKETS.length) % JACKETS.length];
     const down = !player.alive;
@@ -252,8 +252,9 @@ export class HumanAvatar extends Avatar {
   }
 
   /** Soldiers are dressed differently, so gaining or losing a loadout rebuilds the figure. */
-  matches(player: PlayerState) {
-    return super.matches(player) && !!player.weapon === this.soldier;
+  matches(player: PlayerState, source?: PlayerState) {
+    if (source) return this.disguiseId === source.id && this.name === source.name && this.soldier === !!source.weapon;
+    return !this.disguiseId && super.matches(player) && !!player.weapon === this.soldier;
   }
 
   /** World position of the end of the barrel of the gun they are holding; false when unarmed. */
@@ -298,7 +299,7 @@ export class HumanAvatar extends Avatar {
     if (this.alive) {
       const serverNow = this.ctx.serverNow ?? _now;
       const knockedDown = (player.knockedUntil ?? 0) > serverNow;
-      const on = player.flashlightOn ?? true;
+      const on = this.disguiseId !== undefined || (player.flashlightOn ?? true);
       this.knocked += ((knockedDown ? 1 : 0) - this.knocked) * Math.min(1, dt * (knockedDown ? 14 : 4));
       this.aim += ((this.weapon ? 1 : 0) - this.aim) * Math.min(1, dt * 8);
       this.crouch += ((player.crouching ? 1 : 0) - this.crouch) * Math.min(1, dt * 10);
@@ -452,6 +453,8 @@ export class HumanAvatar extends Avatar {
     // The face keeps looking ahead, with small living movements.
     turnOf(qObject, (0.02 * breath - 0.03 * sprint + 0.03 * glance * still - 0.05 * aim) * up + down * 1.05, (glance * 0.16 * still + 0.03 * Math.sin(turnPhase) * go) * (1 - aim * 0.8), drift * 0.02 - aim * 0.09 * (this.hold.blade > 0.3 ? 1 : 0));
     this.face(qObject);
+    // At close range the borrowed face always rests just a little crooked.
+    if (this.disguiseId) this.bones[B.head].rotateZ(.21);
 
     this.stepLeg(0, stance, cycle, step, run, down);
     this.stepLeg(1, stance, cycle, step, run, down);

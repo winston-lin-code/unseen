@@ -1,3 +1,4 @@
+import type { DreadKind } from './stalk.js';
 import type { HauntKind, PhantomEvent } from './fear.js';
 import type { ClientVoiceMessage, ServerVoiceMessage, VoiceSnapshotFields } from './voiceProtocol.js';
 import type { UnseenMotion } from './unseenMove.js';
@@ -21,6 +22,9 @@ export interface PlayerState {
   alive: boolean;
   crouching: boolean;
   carrying?: string;
+  /** Cosmetic copy for the Unseen. Times use the server clock. */
+  disguise?: { sourceId: string; until: number };
+  disguiseReadyAt?: number;
   revealUntil: number;
   markedUntil: number;
   stunHits: number;
@@ -199,6 +203,8 @@ export type ClientMessage =
   | InputIntent
   | { type: 'interact'; action: 'grab'|'drop'|'throw'|'use'; propId?: string }
   | { type: 'ability'; ability: AbilityName }
+  | { type: 'disguise' }
+  | { type: 'stalk' }
   | { type: 'haunt'; kind: HauntKind; targetId: string }
   | { type: 'chat'; text: string }
   /** Lobby loadout (any player, own choice only). */
@@ -216,6 +222,7 @@ export interface ShotVisual {
 export type ServerMessage =
   | { type: 'welcome'; id: string }
   | { type: 'snapshot'; snapshot: RoomSnapshot }
+  | { type: 'propThrow'; propId: string; byId: string; kind: PropState['kind']; position: Vec3; velocity: Vec3 }
   | { type: 'chat'; id: string; name: string; text: string }
   | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'|'shatter'|'stab'|'blast'|'alarm'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
       /** 'shot': shooter, muzzle and impact points, whether the Unseen was hit (and damage). */
@@ -231,6 +238,9 @@ export type ServerMessage =
       rattled?: { id: string; name: string; peak: number } }
   /** Private, twice a second while it changes. Humans get their own fear, the Unseen every frightened human. */
   | { type: 'fear'; self?: number; prey?: Array<{ id: string; level: number }> }
+  /** Private Stalk progress for the Unseen, and a private cue for the prey. */
+  | { type: 'stalk'; targetId?: string; seconds: number; readyAt: number }
+  | { type: 'dread'; kind: DreadKind; sourceId?: string }
   /** Cast confirmation and shared cooldown, private to the Unseen. */
   | { type: 'haunted'; targetId: string; readyAt: number }
   /** Private: something only this player hears or sees. */

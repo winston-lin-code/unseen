@@ -809,6 +809,39 @@ describe('GameAudio world sounds and landings', () => {
     return { audio, context: MockAudioContext.instances.at(-1)! };
   }
 
+  it('plays one air rush per real throw and stops following props on landing or removal',async()=>{
+    const {audio}=await ready();
+    const playing=vi.spyOn(audio as unknown as {playClip:(name:string,options:unknown)=>unknown},'playClip');
+    const velocity={x:0,y:5,z:-7};
+    for(const kind of ['chair','bottle','crate','case','barrier'] as const){
+      playing.mockClear();
+      audio.launchProp({type:'propThrow',byId:'me',propId:'prop',kind,velocity,position:near},true);
+      expect(playing.mock.calls.filter(([name])=>name==='airCut')).toHaveLength(1);
+      const flights=(audio as unknown as {flights:Map<string,{position:typeof near}>}).flights;
+      const prop={id:'prop',kind,velocity,position:{...near,x:8},rotation:0};
+      audio.trackThrows([prop]);
+      expect(flights.get('prop')?.position.x).toBe(8);
+      audio.trackThrows([{...prop,velocity:{x:0,y:0,z:0}}]);
+      expect(flights.size).toBe(0);
+      playing.mockClear();
+      audio.impact(kind,7,near);
+      expect(playing.mock.calls.length).toBeGreaterThan(1);
+    }
+    audio.dispose();
+  });
+  it('a private silence only ducks the room and clears on timeout or restart',async()=>{
+    const {audio,context}=await ready();
+    const bus=(audio as unknown as {ambienceBus:MockGainNode}).ambienceBus;
+    audio.dread('silence',near,'grand-aspen');
+    expect(bus.gain.value).toBe(0);
+    context.currentTime+=5;audio.update();
+    expect(bus.gain.value).toBeGreaterThan(0);
+    audio.dread('silence',near,'grand-aspen');
+    audio.clearDread();
+    expect(bus.gain.value).toBeGreaterThan(0);
+    audio.dispose();
+  });
+
   it('gives every kind a voice for start and sabotage, and ignores what it does not know', async () => {
     const { audio, context } = await ready();
     for (const kind of KINDS) {

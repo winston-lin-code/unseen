@@ -25,7 +25,8 @@
 import { RELOAD_MARKS } from './visual/wave3Math';
 import { TUNES } from './soundscape/tunes';
 import { isMapId, type SoundPlace } from '../shared/maps/registry';
-import type { MapId, MotionBearing, Role, RoundWinner } from '../shared/protocol';
+import type { DreadKind } from "../shared/stalk";
+import type { MapId, ServerMessage, PropState, MotionBearing, Role, RoundWinner } from '../shared/protocol';
 import type { OmenKind, ScanBand, ToolKind, WeaponKind } from '../shared/wave3';
 import type { PhantomKind } from '../shared/fear';
 import { SoundBank } from './soundscape/bank';
@@ -779,6 +780,7 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const context = this.context!;
     const now = context.currentTime;
+    if(this.silenceUntil && now>=this.silenceUntil){this.silenceUntil=0; this.applyAmbienceLevel(.47);}
     if (this.dirtyLayers.size) this.syncLayers();
     const step = this.flickerStepLevel;
     if (step > 0) {
@@ -814,7 +816,7 @@ export class GameAudio {
     if (now >= this.nextFollowAt) { this.nextFollowAt = now + 0.08; this.follow(now); }
     this.updateReactions(now);
 
-    if (this.ambient && !this.ambient.stopping) {
+    if (this.ambient && !this.ambient.stopping && !this.silenceUntil) {
       if (this.nextLullAt === 0) this.nextLullAt = now + this.randomBetween(...AUDIO_TUNING.lullEvery);
       else if (now >= this.nextLullAt) {
         this.lull = this.lull ? 0 : 1;
@@ -1095,6 +1097,38 @@ export class GameAudio {
     if (hard > 0.5) this.playClip('hit', { gain: 0.3 * hard, rate: 0.8, bus: 'dry' });
   }
 
+  private flights=new Map<string,{position:AudioPosition; sound:ActiveGraph}>();
+
+  /** Sound follows server positions, including a throw that reverses against a nearby wall. */
+  launchProp(prop:Extract<ServerMessage,{type:'propThrow'}>, local:boolean) {
+    if(!this.canPlay())return;
+    const position={...prop.position};
+    const spatial=this.spatialFor(position);
+    const speed=Math.min(1,Math.hypot(prop.velocity.x,prop.velocity.z)/10);
+    const [rate,weight,texture]:[number,number,SampleName]=({
+      bottle:[1.22,.19,'tink'], chair:[.87,.34,'creakFloor'], crate:[.74,.37,'thudWood'],
+      barrier:[.63,.42,'groanMetal'], case:[.96,.3,'bolt'],
+    } satisfies Record<ImpactKind,[number,number,SampleName]>)[prop.kind];
+    this.playClip('cloth',{gain:local?.24:.13,rate:1.02+speed*.19,length:.29,spatial:local?undefined:spatial});
+    this.playClip(texture,{gain:weight*.47,rate:rate*this.vary(.08),delay:.046,length:.28,spatial});
+    this.endFlight(prop.propId);
+    const sound=this.playClip('airCut',{gain:weight*(.72+speed*.42),rate:rate+.1*speed,
+      rateTo:rate*.67,glide:.42,spatial,length:.62});
+    if(sound)this.flights.set(prop.propId,{position,sound});
+  }
+  private endFlight(id:string) {
+    const flight=this.flights.get(id);
+    if(flight && this.activeGraphs.has(flight.sound))this.release(flight.sound,.045);
+    this.flights.delete(id);
+  }
+  trackThrows(props:readonly PropState[]) {
+    for(const [id,flight] of this.flights){
+      const prop=props.find(p=>p.id===id);
+      if(!this.activeGraphs.has(flight.sound)||!prop||prop.carrierId||(!prop.velocity.x&&!prop.velocity.z&&!prop.velocity.y))this.endFlight(id);
+      else Object.assign(flight.position,prop.position);
+    }
+  }
+
   /** Prop thrown. */
   throwProp(position?: AudioPosition): void { this.playCue('throw', position); }
 
@@ -1108,7 +1142,15 @@ export class GameAudio {
     // Harder landings are brighter as well as louder, with the weight of the thing under them.
     const far = this.carrying(spatial);
     this.playClip(clip, { gain: 0.72 * s, rate: (0.86 + 0.2 * s) * this.vary(0.06), spatial: far });
-    if (kind !== 'bottle' && s > 0.45) this.playClip('thudWood', { gain: 0.4 * s, rate: 0.68 * this.vary(0.05), spatial: far });
+    if(s <= .38)return;
+    // A short second contact suggests weight and shape. Only the shatter event breaks glass.
+    const settle = (name:SampleName,gain:number,rate:number,delay:number,length:number)=>
+      this.playClip(name,{gain:gain*s,rate:rate*this.vary(.065),delay:delay*this.vary(.14),length,spatial:far});
+    if(kind==='chair'){settle('thudWood',.32,.78,.021,.34);settle('clatter',.17,1.17,.16,.34);}
+    if(kind==='crate'){settle('creakFloor',.24,.73,.04,.45);settle('thudWood',.16,1.18,.13,.23);}
+    if(kind==='barrier'){settle('thudWood',.37,.57,.01,.46);settle('groanMetal',.17,.81,.09,.68);}
+    if(kind==='case'){settle('thudWood',.31,.88,.01,.28);settle('bolt',.16,1.3,.14,.25);}
+    if(kind==='bottle')settle('tink',.12,1.22,.14,.36);
   }
 
   /** A thrown bottle bursting: heard clearly across a hall. */
@@ -1116,7 +1158,9 @@ export class GameAudio {
     if (!this.canPlay()) return;
     const spatial = this.spatialFor(position);
     if (spatial?.attenuation === 0) return;
-    this.playClip('shatter', { gain: 0.9, rate: this.vary(0.07), spatial: this.carrying(spatial) });
+    this.playClip('shatter', { gain: 0.78, rate: this.vary(0.07), spatial: this.carrying(spatial) });
+    this.playClip('tink',{gain:.18,rate:1.28,delay:.24,spatial});
+    this.playClip('glass',{gain:.085,rate:.89,delay:.48,length:.42,spatial});
   }
 
   /** A crash is heard further off than a footstep. */
@@ -1234,7 +1278,7 @@ export class GameAudio {
     const context = this.context;
     const bus = this.ambienceBus;
     if (!context || !bus || context.state === 'closed') return;
-    const level = AUDIO_TUNING.ambienceLevel * (1 + AUDIO_TUNING.darkAmbienceBoost * (1 - this.lightBalance) - AUDIO_TUNING.darkAmbienceBoost * 0.5)
+    const level = (this.silenceUntil ? 0 : 1) * AUDIO_TUNING.ambienceLevel * (1 + AUDIO_TUNING.darkAmbienceBoost * (1 - this.lightBalance) - AUDIO_TUNING.darkAmbienceBoost * 0.5)
       * (1 - AUDIO_TUNING.voiceDuck * this.voiceActivity) * (1 - AUDIO_TUNING.hushDuck * this.hushLevel) * (1 - AUDIO_TUNING.lullDuck * this.lull);
     try { bus.gain.setTargetAtTime(Math.max(0, level), context.currentTime, Math.max(0.01, seconds)); } catch { /* closing */ }
   }
@@ -2167,6 +2211,60 @@ export class GameAudio {
     this.playClip('heart', { gain: gain * 0.7, rate: 1.2, delay: 0.17, spatial });
   }
 
+  private silenceUntil = 0;
+  private readonly dreadVoices = new Set<ActiveGraph>();
+  clearDread() {
+    for(const g of this.dreadVoices) if(this.activeGraphs.has(g)) this.release(g,.055);
+    this.dreadVoices.clear();
+    if(this.silenceUntil){ this.silenceUntil=0; this.applyAmbienceLevel(.25); }
+  }
+
+  /** Private, positional cues. Duck only the room bed, preserving proximity chat and gameplay. */
+  dread(kind: DreadKind, at: AudioPosition, map: MapId) {
+    if (!this.canPlay()) return;
+    const spatial=this.spatialFor(at);
+    for(const g of this.dreadVoices) if(!this.activeGraphs.has(g))this.dreadVoices.delete(g);
+    const cue=(clip:SampleName,gain:number,rate=1,delay=0,extra:Partial<ClipVoice>={})=>{
+      const g=this.playClip(clip,{spatial,gain,rate,delay,...extra});
+      if(g)this.dreadVoices.add(g);
+    };
+    switch(kind){
+      case 'trail':
+        for (const delay of [.16,.57]) this.footstep('human',{position:at,delay:delay*this.vary(.04)});
+        break;
+      case 'silence':
+        this.silenceUntil=this.context!.currentTime+4.4;
+        this.applyAmbienceLevel(.07);
+        cue('pant',.18,.81,.56,{spatial:undefined,bus:'dry'});
+        cue('breath',.11,.86,2.48,{spatial:undefined,bus:'dry'});
+        break;
+      case 'environment': cue('creakDoor',.29,.82);cue('thudWood',.16,.68,1.55);break;
+      case 'locker':
+        cue('tink',.12,.71);
+        for(const delay of [.24,2.5])cue('pant',.47,.81,delay,{filters:[['lowpass',1150,.8],['peaking',730,1.3,5]],room:1});
+        cue('clatter',.14,.69,3.9,{length:.53});break;
+      case 'mirror': cue('glass',.085,.58);cue('breath',.24,.7,1.2);break;
+      case 'ceiling':
+        cue('stepCrunch',.21,.6);cue('clawPlant',.26,.77,.52);cue('clawPlant',.19,.99,.87);
+        cue('creakFloor',.24,.58,1.3);break;
+      case 'double': cue('stepWood',.18,.93,.45);cue('stepWood',.19,.82,1);cue('branch',.18,.76,2);break;
+      case 'reveal': cue('riser',.21,1.48);cue('roar',.31,.85,.92);cue('breath',.19,.78,2.42);break;
+      case 'darkness': cue('powerDown',.22,.8);break;
+      case 'map':
+        switch(map){
+          case 'starfall-galleria': cue('paChime',.14,.94);cue('intercom',.28,.96,1.34,{drive:2});break;
+          case 'grand-aspen': for(const d of [.18,.61,1.8])cue('knock',.36,.75,d,{length:.43});break;
+          case 'merriweather-pier': cue('groanMetal',.25,.85);cue('cackle',.26,.89,.74);cue('cackle',.1,.68,1.16);break;
+          case 'hollow-lane': cue('tink',.22,.65);cue('knock',.24,1.12,1);break;
+          case 'halcyon-ferry': cue('wave',.4,1.06);cue('groanMetal',.35,.56,.32);cue('boom',.16,.61,1.85);break;
+          case 'orpheum-theatre': cue('chug',.17,1.52);cue('shutter',.18,1.16,1.5);break;
+          case 'sterling-house': cue('creakFloor',.27,.66);cue('clatter',.2,.8,1.1);break;
+          case 'ashgrove-manor': for(const d of [0,.66,1.35,2.1])cue('creakDoor',.14,1.68,d,{length:.47});break;
+          case 'research-facility': cue('clang',.29,.69);cue('groanMetal',.17,.9,.69);break;
+        }
+    }
+  }
+
   /** A sound only this player hears (shared/fear.ts). It must pass for the real thing, so it uses the same clips. */
   phantom(kind: PhantomKind, position: AudioPosition): void {
     const pose = this.listener;
@@ -2269,6 +2367,7 @@ export class GameAudio {
   }
 
   private clearPlace(): void {
+    this.clearDread(); this.trackThrows([]);
     for (const hum of this.hums.values()) this.release(hum, 0.3);
     this.hums.clear(); this.deadLamps.clear();
     for (const reaction of this.reactions.values()) for (const voice of reaction.voices) this.release(voice, 0.2);

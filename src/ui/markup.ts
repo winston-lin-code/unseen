@@ -120,6 +120,8 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       {keys:['5'],action:ctx.mode==='sandbox'?'Jump scare. Playing solo? Preview 4 or 5 on yourself. Hold Shift for previews when bots are present.':`Jump scare the same way. Both powers share a ${HAUNT_COOLDOWN_MS/1000}s cooldown`},
       {keys:['3'],action:'Disturb: set off what you face (alarms, bells, windows), or fling the nearest prop'},
       {keys:['F'],action:`Blackout: lights die within ${BLACKOUT_RADIUS} m`},
+      {keys:['X'],action:'Disguise · Copy a survivor for 12s. X drops it. Attack once to unmask, again to strike'},
+      {keys:['T'],action:'Stalk · Watch a survivor without attacking. Spend at 10s for a hallucination or 15s for a reveal'},
       {keys:['Q'],action:'Decoy footsteps ahead. At a front door they ring the bell'},
       purge?{keys:['R'],action:'Sense: see soldiers through walls (keep still)'}:{keys:['R'],action:'Reveal: a scare that shows you'},
       purge
@@ -147,6 +149,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       ];
   return [
     {keys:['W','A','S','D'],action:'Move'},
+    ...(ctx.mode==='sandbox'?[{keys:['Y','U'],action:'Solo scares · Y selects, U previews on yourself'}]:[]),
     {keys:['Mouse'],action:'Look (click game to capture)'},
     {keys:['P'],action:'Full screen'},
     {keys:['Shift'],action:'Sprint'},
@@ -203,6 +206,7 @@ const HOW_TO_PLAY=`<ol class="howto-steps">
 <li><strong>Hunt: tools.</strong> Pick one in the lobby, use it with <kbd>G</kbd>. The fallen become <strong>Echoes</strong> who can ping the Unseen with <kbd>Q</kbd> until a friend revives them with <kbd>E</kbd>.</li>
 <li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>G</kbd> trip alarm. Empty magazines reload automatically if you have spare ammo. ${winSentence('purge','humans')} ${winSentence('purge','entity')} Nobody is revived. Whoever kills the Unseen plays it next, and the next round starts by itself after ${secondsText(NEXT_ROUND_MS)}.</li>
 <li><strong>Playing the Unseen:</strong> <kbd>Space</kbd> leaps where you look and you stick to the wall or ceiling you hit: <kbd>WASD</kbd> crawls, <kbd>Space</kbd> leaps off, <kbd>C</kbd> lets go. Tap <kbd>Space</kbd> just as you stick to chain leaps for less stamina. <kbd>Click</kbd> slashes. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a body feeds and heals you, <kbd>Right-click</kbd> winds up a killing stab, <kbd>G</kbd> throws a pipe bomb and <kbd>R</kbd> senses soldiers through walls while you keep still.</li>
+<li><strong>Stalk a survivor.</strong> Keep them in sight without attacking. At 10 seconds <kbd>T</kbd> sends a hallucination. Wait until 15 for a reveal. Use <kbd>X</kbd> to borrow a face for 12 seconds. Mirrors show the truth.</li>
 <li><strong>Every place has one great machine</strong> (the cross-shaped mark on your map). Humans start it with <kbd>E</kbd>: while it runs, its light burns the Unseen. The Unseen can wreck it.</li>
 <li><strong>Fear is a signal.</strong> Whipping around, a shaking voice, and being hurt, alone or in the dark all raise it. When the Unseen stands still it hears frightened hearts, and it can whisper to the most scared player alone, and they start to see and hear things nobody else does. Ask your friends. Stay together in the light to calm down.</li>
 <li><strong>Omens</strong> bend one rule for a short while. Read the banner at the top.</li>
@@ -337,7 +341,7 @@ ${currentMap?.blurb?`<p class="setting-hint">${escapeHtml(currentMap.blurb)}</p>
 <label class="setting setting-mode"><span>Mode</span><select id="mode"${dis}>${(['purge','hunt','sandbox'] as Mode[]).map(m=>`<option value="${m}"${snapshot.mode===m?' selected':''}>${escapeHtml(MODE_COPY[m].option)}</option>`).join('')}</select></label>
 <p class="setting-hint" id="modeHint">${escapeHtml(modeCopy.hint)}</p>
 ${snapshot.mode==='sandbox'?`<label class="setting"><span>Practice bots</span><select id="botCount"${dis}>${Array.from({length:botSlots+1},(_,n)=>`<option value="${n}"${botCount===n?' selected':''}>${n===0?'Off':n===1?'1 bot':n+' bots'}</option>`).join('')}</select></label>
-<p class="setting-hint">${botCount?'B freezes or resumes bots for the host. As the Unseen playing solo, hold Shift and press 4 or 5 to scare yourself.':'Without bots, play solo to try 4 (Apparition) and 5 (Jump scare) on yourself.'}</p>`:`<label class="setting"><span>Round length</span><select id="roundLength"${dis}>${roundOptions.map(v=>`<option value="${v}"${s.roundLength===v?' selected':''}>${Math.round(v/60000)} min</option>`).join('')}</select></label>`}
+<p class="setting-hint">${botCount?'B freezes or resumes bots for the host. As the Unseen playing solo, hold Shift and press 4 or 5 to scare yourself.':'Without bots, play solo to try 4 (Apparition) and 5 (Jump scare) on yourself.'} Solo · Y cycles scares and U previews one.</p>`:`<label class="setting"><span>Round length</span><select id="roundLength"${dis}>${roundOptions.map(v=>`<option value="${v}"${s.roundLength===v?' selected':''}>${Math.round(v/60000)} min</option>`).join('')}</select></label>`}
 <label class="setting"><span>${snapshot.mode==='purge'?'Soldier health':'Human health'}</span><input id="health" type="number" min="25" max="200" step="5" value="${s.humanHealth}" inputmode="numeric"${dis}></label>
 ${snapshot.mode==='hunt'?`<label class="setting setting-check"><span>Respawn downed humans</span><input id="respawn" class="checkbox" type="checkbox"${s.respawn?' checked':''}${dis}></label>`:''}
 </section>
@@ -372,6 +376,7 @@ export function renderHudMarkup(m:HudModel):string {
   return `<div class="vignette" id="hudVignette" aria-hidden="true"></div>
 <div class="damage-flash" id="damageFlash" aria-hidden="true"></div>
 <div class="crosshair${entity?' entity':''}${soldier?' soldier':''}" aria-hidden="true"></div>
+${entity?'<div id="stalk" class="stalk-readout hidden"><span></span><i></i></div>':''}
 <div id="hitMarker" class="hit-marker" aria-hidden="true"></div>
 <div id="clingChip" class="cling-chip hidden" role="status"></div>
 <div id="radioChip" class="radio-chip hidden"><span class="radio-lamp" aria-hidden="true"></span><span class="radio-text"><strong id="radioTitle" role="status"></strong><small id="radioDetail"></small></span><span class="radio-bars" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></span><span class="radio-charge" aria-hidden="true"><i id="radioCharge"></i></span></div>
@@ -399,7 +404,7 @@ ${renderPauseCardMarkup(m)}
 <div class="hud-area hud-bl"><div class="chatbox"><label for="chatInput">Chat</label><input id="chatInput" maxlength="120" placeholder="Enter to chat" autocomplete="off" enterkeyhint="send"></div><div class="vitals"><div id="micMeter" class="mic" aria-label="Your microphone">${micMarkup(true)}</div>${entity
   ?`<div id="healthRow" class="state-line"><span id="healthLabel"></span></div>${purge?'':meter('hunger','Hunger','hunger-meter')}${meter('stamina','Stamina','stamina-meter',LEAP_COST)}${purge?OWN_HEALTH:meter('veil','Veil','veil-meter primary-meter')}`
   :`<div class="gear">${meter('battery','Battery','battery-meter')}</div><div id="healthRow" class="meter primary-meter health-meter"><span class="meter-label" id="healthLabel"></span><div class="meter-track"><div id="healthFill" class="meter-fill"></div></div><span class="meter-value" id="healthValue"></span></div>`}</div></div>
-<div class="hud-area hud-br">${hunt&&!entity?'<div id="huntTool" class="hunt-tool hidden"><kbd>G</kbd><span></span></div>':''}${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
+<div class="hud-area hud-br">${entity?'<div class="disguise-hint" id="disguiseHint"></div>':''}${hunt&&!entity?'<div id="huntTool" class="hunt-tool hidden"><kbd>G</kbd><span></span></div>':''}${soldier?renderWeaponPanelMarkup():''}${renderAbilitiesMarkup(getAbilityKeys(m.role,m.echo,{mode:m.mode,tool:m.tool}))}</div>
 <div id="downOverlay" class="down-overlay hidden" role="alert"></div>`;
 }
 

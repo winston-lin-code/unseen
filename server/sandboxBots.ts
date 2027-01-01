@@ -144,15 +144,31 @@ export function botIntent(map: GrayboxMap, routes: PracticeRoutes, bot: PlayerSt
   const yawTo = (at: Vec3) => Math.atan2(p.x - at.x, p.z - at.z);
   const point = routes.waypoint(p, goal);
   const input: MovementIntent = { forward: Math.min(1, distance(p, point) / 0.35), strafe: 0, yaw: yawTo(point), sprint: range > 9, crouch: false, jump: false };
+  if (panic) {
+    // A low counter may block the direct walk *toward* the Unseen, even when
+    // the bot sees it clearly. Pick an open escape lane instead of following it.
+    const threat = target.role === 'entity' ? target : group.find(other => other.role === 'entity' && other.alive);
+    if (threat) {
+      input.forward = 0;
+      const away = yawTo(threat.position) + Math.PI;
+      for (const offset of [0, 0.65, -0.65, 1.35, -1.35]) {
+        const yaw = away + offset;
+        const next = { x: p.x - Math.sin(yaw), y: p.y, z: p.z - Math.cos(yaw) };
+        if (!pointInBounds(map, next.x, next.z) || !clearWalk(map, p, next)) continue;
+        input.yaw = yaw;
+        input.forward = 1;
+        input.sprint = true;
+        break;
+      }
+      return { input, visible, range };
+    }
+  }
   if (visible && (range < 2.5 || clearWalk(map, p, goal))) {
     input.forward = 1;
     input.yaw = yawTo(goal);
     if (hunter) {
       // Telegraph the approach and leave time between slashes to escape.
       if (range < 1.65) input.forward = 0;
-    } else if (panic) {
-      input.yaw += Math.PI;
-      input.sprint = true;
     } else if (range < 8) {
       const phase = now / 900 + index * 2.4;
       input.forward = Math.max(-0.62, Math.min(0.65, (range - 4.5 - Math.sin(phase)) * 0.45));

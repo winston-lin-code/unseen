@@ -4,7 +4,7 @@ import { GlassShards } from './visual/shatter';
 import { getMap } from '../shared/maps/registry';
 import { isSoloSandbox } from './clientInput';
 import { shouldReplaceCachedKind } from './clientVisuals';
-import { type Avatar, createAvatar, type AvatarContext } from './visual/avatars';
+import { type Avatar, createAvatar, disguiseSource, type AvatarContext } from './visual/avatars';
 import { BeamDust, EffectsSystem, type EffectKind, type NoiseVisual, NoiseVisuals } from './visual/effects';
 import { Atmosphere, installGroundMist, type PlaceEvent } from './visual/atmosphere';
 import { applyLightStutter, type BuiltLight, type BuiltMap, buildMapVisuals, disposeMapVisuals, updateMapLights } from './visual/mapBuilder';
@@ -16,6 +16,7 @@ import { PolaroidRenderer } from './visual/polaroid';
 import { SoundSight } from './visual/soundSight';
 import { PurgeGear } from './visual/purgeGear';
 import { MimicMarker } from './visual/mimicMarker';
+import { DreadScene } from './visual/dreadScene';
 import { HauntVisual } from './visual/haunt';
 import type { HauntKind } from '../shared/fear';
 import { Viewmodel } from './visual/viewmodel';
@@ -228,6 +229,7 @@ export class FacilityWorld {
 
   // ---- Wave 3 ----
   private readonly combat: CombatEffects;
+  dread?: DreadScene;
   private haunt?: HauntVisual;
   private readonly viewmodel: Viewmodel;
   private calmMotion = this.reducedMotion;
@@ -478,11 +480,13 @@ export class FacilityWorld {
   }
 
   private loadMap(mapId: MapId) {
+    this.dread?.dispose();
     if (this.built) { this.rig.release(this.built.group); this.built.group.removeFromParent(); this.retired.push(this.built.group); }
     this.warmDue = true;
     const map = getMap(mapId);
     const built = buildMapVisuals(map, this.textures, MAP_POINT_LIGHTS);
     this.built = built;
+    this.dread = new DreadScene(this.scene,map,built,this.renderer);
     this.scene.add(built.group);
     this.rig.adopt(built.group);
     this.atmosphere.setTheme(built.theme, built.mood.fogColor);
@@ -713,6 +717,7 @@ export class FacilityWorld {
         const hidden: THREE.Object3D[] = [];
         const hide = (o: THREE.Object3D) => { if (o.visible) { o.visible = false; hidden.push(o); } };
         if (this.haunt) hide(this.haunt.root);
+        if (this.dread) hide(this.dread.visions.root);
         hide(this.viewmodel.root);
         hide(this.hands.root);
         hide(this.heldLantern.group);
@@ -836,6 +841,7 @@ export class FacilityWorld {
 
   /** Clear transient combat and haunting effects on a round restart. */
   resetWave3() {
+    this.dread?.clear();
     this.clearHaunt();
     this.drips.clear();
     this.combat.clear(); this.shards.clear();
@@ -865,9 +871,10 @@ export class FacilityWorld {
   private updateHands(dt: number, time: number, serverNow: number) {
     const p = this.localPlayer, s = this.handsState;
     const gun = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
-    s.mode = !p || !p.alive ? 'none' : p.role === 'entity' ? 'claws' : p.carrying ? 'carry' : gun ? 'none' : veilOf(p).lantern ? 'lantern' : 'torch';
-    s.tool = p?.tool && (p.toolCharges ?? 1) > 0 ? p.tool : undefined;
-    s.light = this.flashlightPower * (1 - 0.9 * this.flashBlackout);
+    const disguised = !!p && !!disguiseSource(p,this.worldPlayers,serverNow);
+    s.mode = !p || !p.alive ? 'none' : disguised ? 'torch' : p.role === 'entity' ? 'claws' : p.carrying ? 'carry' : gun ? 'none' : veilOf(p).lantern ? 'lantern' : 'torch';
+    s.tool = !disguised && p?.tool && (p.toolCharges ?? 1) > 0 ? p.tool : undefined;
+    s.light = (disguised ? 1 : this.flashlightPower) * (1 - 0.9 * this.flashBlackout);
     s.focus = this.focus;
     // Its own hands show it how well it can be seen: solid in any light, or when it has shown itself.
     s.solid = p?.role !== 'entity' ? 0 : unseenManifestTarget(p, serverNow) > 0 ? 1 : (p.exposedUntil ?? 0) > serverNow ? 0.8 : 0;
@@ -944,6 +951,7 @@ export class FacilityWorld {
     this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.calmMotion);
 
     this.haunt?.update(this.camera, now, this.calmMotion);
+    this.dread?.update(this.camera,now,this.calmMotion,this.worldPlayers);
     this.updateHands(dt, time, serverNow);
     this.combat.update(dt, performance.now());
     this.shards.update(dt);
@@ -954,7 +962,7 @@ export class FacilityWorld {
     this.gear.sense([...this.latestPlayers.values()], this.senseLevel, scene?.settings.humanHealth ?? 100, time);
     this.mimicMarker.update(dt);
 
-    // Mirrors show only the Unseen.
+    // Even a borrowed human face casts the true silhouette in mirrors.
     let entityShown = false;
     if (this.mirrors.count) {
       for (const [id, p] of this.latestPlayers) {
@@ -1127,13 +1135,14 @@ export class FacilityWorld {
     this.localPlayer = undefined;
     const stamp = ++this.playerStamp;
     for (const player of players) {
+      const source = player.id === localId ? undefined : disguiseSource(player,players,now + this.serverTimeOffset);
       let avatar = this.avatars.get(player.id);
-      if (avatar && !avatar.matches(player)) {
+      if (avatar && !avatar.matches(player,source)) {
         this.removeAvatar(player.id);
         avatar = undefined;
       }
       if (!avatar) {
-        avatar = createAvatar(player, this.avatarContext);
+        avatar = createAvatar(player, this.avatarContext, source);
         this.scene.add(avatar.group);
         this.avatars.set(player.id, avatar);
         this.playerMeshes.set(player.id, avatar.group);
@@ -1180,7 +1189,8 @@ export class FacilityWorld {
       this.avatars.delete(id);
       this.playerMeshes.delete(id);
       if (!player) continue;
-      const avatar = createAvatar(player, this.avatarContext);
+      const source = id === this.latestLocalId ? undefined : disguiseSource(player,this.worldPlayers,Date.now()+this.serverTimeOffset);
+      const avatar = createAvatar(player, this.avatarContext, source);
       this.scene.add(avatar.group);
       this.avatars.set(id, avatar);
       this.playerMeshes.set(id, avatar.group);
@@ -1403,7 +1413,7 @@ export class FacilityWorld {
       const lights = this.built.lights;
       for (let i = 0; i < lights.length; i++) {
         const p = lights[i].planned.position;
-        const target = Math.max(blackoutStrengthAt(this.worldBlackouts, p.x, p.z, serverNow), this.reactive.lightDim(p));
+        const target = Math.max(blackoutStrengthAt(this.worldBlackouts, p.x, p.z, serverNow), this.reactive.lightDim(p), this.dread?.dim(i,now,this.calmMotion) ?? 0);
         const current = this.lightDim[i] ?? 0;
         this.lightDim[i] = current + (target - current) * Math.min(1, dt * (target > current ? 6 : 1.5));
         lights[i].dim = this.lightDim[i];

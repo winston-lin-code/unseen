@@ -103,6 +103,23 @@ describe('FeelController', () => {
     expect(remote.length).toBeGreaterThanOrEqual(4);
   });
 
+  it('uses human footsteps while disguised and never predicts a slash when breaking cover', () => {
+    const { world, audio } = fakes();
+    const feel = createFeelController(world, audio);
+    const copy = player('copy',{role:'entity',disguise:{sourceId:'me',until:14000}});
+    for(let i=0;i<=35;i++){
+      feel.onSnapshot(snapshot(1000+i*50,[player('me'),{...copy,position:{x:2,y:0,z:-i*.19}}]),'me',i*50);
+      feel.frame(i*50+10,idle);
+    }
+    const calls=(audio.footstep as ReturnType<typeof vi.fn>).mock.calls.filter(([,opts])=>opts?.position);
+    expect(calls.length).toBeGreaterThan(1);
+    expect(calls.every(([role])=>role==='human')).toBe(true);
+    feel.reset();
+    feel.onSnapshot(snapshot(4000,[copy,player('me')]),'copy',3000);
+    feel.onLocalAbility('attack',3100);
+    expect(audio.playCue).not.toHaveBeenCalledWith('attack');
+  });
+
   it('reset clears dread audio and state', () => {
     const { world, audio } = fakes();
     const feel = createFeelController(world, audio);

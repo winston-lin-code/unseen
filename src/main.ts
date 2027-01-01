@@ -1,3 +1,7 @@
+import { ScareDirector, locations, previews, previewNames, stalkHint, type StalkProgress, type Scare } from './dread';
+import { STALK_CAST_SECONDS, STALK_REVEAL_SECONDS } from '../shared/stalk';
+import type { PhotoEvent } from '../shared/wave3';
+import { hauntNegative } from './ui/hauntedPhoto';
 import './style.css';
 import './hud.css';
 import { FacilityWorld } from './world';
@@ -53,7 +57,50 @@ function voiceFrame():VoiceHudFrame|undefined{
 }
 /** False when there is no stolen voice to use: the key whispers instead. */
 function tryMimic():boolean{const f=voiceFrame();return !!f&&voiceHud.speak(f,yaw);}
-function clearFear(){hauntReadyAt=0;ownFear=0;prey=[];feel.setFear(0,[]);}
+const director=new ScareDirector();
+let stalk:StalkProgress={seconds:0,readyAt:0}, previewIndex=0;
+function clearScares(){
+  director.reset();
+  stalk={seconds:0,readyAt:0};
+  world.dread?.clear();audio.clearDread();audio.trackThrows([]);
+  hudEl.querySelector('#polaroidStack')?.replaceChildren();
+}
+function showPhoto(photo:PhotoEvent,preview=false) {
+  if(!snapshot)return;
+  const image=world.renderPolaroid(photo);
+  const card=showPolaroid(hudEl,image,photoCaption(photo,snapshot.players,localId),{caught:photo.caught});
+  if(preview || director.hauntPhoto(Date.now(),photo.caught,photo.byId===localId && !!localPlayer()?.alive)){
+    hauntNegative(card,image,photo,snapshot.players,getMap(snapshot.mapId));
+  }
+}
+function scare(kind:Scare,sourceId?:string,preview=false){
+  const local=localPlayer(), now=Date.now();
+  if(!snapshot || !local?.alive || snapshot.phase!=='playing'|| !world.dread)return;
+  if(preview){world.dread.clear();world.clearHaunt();audio.clearDread();hudEl.querySelector('#polaroidStack')?.replaceChildren();}
+  director.reserve(now,kind);
+  if(kind==='photo'){
+    const {x,y,z}=world.camera.position;
+    showPhoto({at:now,id:'preview',position:{x,y,z},yaw,pitch,caught:false,byId:localId},true);
+    return;
+  }
+  const source=kind==='mirror'?local:snapshot.players.find(p=>p.role==='human'&&p.alive&&p.id!==localId&&(!sourceId||p.id===sourceId));
+  const at=world.dread.show(kind,world.camera,now,source,preview);
+  audio.dread(kind,at,snapshot.mapId);
+  if(kind==='map' && snapshot.mapId==='starfall-galleria')addEvent('Mall PA · Attention, shoppers… the exits are now closed.');
+}
+function updateStalk(local:PlayerState,now:number){
+  const bar=hudEl.querySelector<HTMLElement>('#stalk');
+  if(!bar)return;
+  const name=snapshot?.players.find(p=>p.id===stalk.targetId)?.name;
+  const text=local.alive?stalkHint(stalk,name,now):'';
+  bar.classList.toggle('hidden',!text);
+  if(!text)return;
+  bar.querySelector('span')!.textContent=text;
+  bar.style.setProperty('--charge',100*stalk.seconds/STALK_REVEAL_SECONDS+'%');
+  bar.classList.toggle('ready',stalk.seconds>=STALK_CAST_SECONDS);
+  bar.querySelector('i')!.style.display=name?'':'none';
+}
+function clearFear(){clearScares();hauntReadyAt=0;ownFear=0;prey=[];feel.setFear(0,[]);}
 if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,voice,get feel(){return feel;},get snapshot(){return snapshot;}};
 const wave3=createWave3Hud(hudEl);
 const voiceHud=createVoiceHud(hudEl,voice,{world,audio});
@@ -197,7 +244,7 @@ function connect(name:string,action:'create'|'join',code='') {
     if(socket!==connection)return;
     joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();minimap.reset();reelView?.destroy();reelView=undefined;
     if(connectionFailed)return;
-    lobbySignature='';snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();
+    lobbySignature='';snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();clearScares();
     if(leavingRoom){
       leavingRoom=false;hudRoleSignature='';hudEl.classList.add('hidden');settingsEl.classList.add('hidden');
       lobbyEl.classList.remove('hidden');renderLobby();
@@ -210,7 +257,7 @@ function connect(name:string,action:'create'|'join',code='') {
 function showConnectionFailure(message:string) {
   connectionFailed=true;joined=false;audio.stopAmbience();voice.leaveRoom();wave3.reset();minimap.reset();reelView?.destroy();reelView=undefined;
   if(snapshot?.roomCode&&!lastJoinCode)lastJoinCode=snapshot.roomCode;
-  socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();releaseInputs();
+  socket?.close();snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();clearScares();releaseInputs();
   if(document.pointerLockElement===world.renderer.domElement)document.exitPointerLock();
   hudEl.classList.add('hidden');settingsEl.classList.add('hidden');
   lobbyEl.classList.remove('hidden');
@@ -234,7 +281,7 @@ function send(msg:ClientMessage){socket?.readyState===WebSocket.OPEN&&socket.sen
 
 function leaveCurrentRoom() {
   if(leavingRoom)return;
-  leavingRoom=true;joined=false;snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();
+  leavingRoom=true;joined=false;snapshot=undefined;localId='';hasPreviousSnapshot=false;previousCarriers.clear();feel.reset();clearScares();
   lobbyEl.classList.remove('hidden');lobbyEl.innerHTML=renderStatusMarkup({kicker:'Leaving room',message:'Closing the room connection…',busy:true});
   lastJoinCode='';
   if(location.search.includes('room='))history.replaceState(null,'',`${location.pathname}${removeRoomParam(location.search)}${location.hash}`);
@@ -264,6 +311,8 @@ function handleServerMessage(msg:ServerMessage) {
     hasPreviousSnapshot=true;
     const wasPlaying=snapshot?.phase==='playing',wasAlive=!!localPlayer()?.alive;
     snapshot=msg.snapshot;
+    if(wasAlive&&!me?.alive)clearScares();
+    audio.trackThrows(snapshot.props);
     // Death and round end drop every held input: no phantom sprint, beam or trigger afterwards.
     if((wasPlaying&&snapshot.phase!=='playing')||(wasAlive&&!me?.alive))releaseInputs();
     // Whoever just clicked in the lobby (the host on Start) goes straight in; everyone else gets "Click to play".
@@ -280,11 +329,24 @@ function handleServerMessage(msg:ServerMessage) {
     world.playGesture('whisper');
     addEvent(`Haunting ${snapshot?.players.find(p=>p.id===msg.targetId)?.name??'a survivor'}`);
   }
-  if(msg.type==='phantom')feel.onPhantom(msg.phantom);
+  if(msg.type==='stalk'){
+    if(stalk.targetId && msg.readyAt>stalk.readyAt){
+      world.playGesture('whisper');
+      addEvent(stalk.seconds>=STALK_REVEAL_SECONDS?'Reveal unleashed':'Hallucination sent');
+    }
+    stalk=msg;
+  }
+  if(msg.type==='propThrow')audio.launchProp(msg,msg.byId===localId);
+  if(msg.type==='dread')scare(msg.kind,msg.sourceId);
+  if(msg.type==='phantom'){
+    director.reserve(Date.now());
+    if(msg.phantom.kind==='friend')scare('double',msg.phantom.sourceId);
+    else feel.onPhantom(msg.phantom);
+  }
   if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,'chat');audio.ui();}
   if(msg.type==='photo'){
     feel.onPhoto(msg.photo);
-    try{showPolaroid(hudEl,world.renderPolaroid(msg.photo),photoCaption(msg.photo,snapshot?.players??[],localId),{caught:msg.photo.caught});}catch{/* the photo is a bonus; never break the round */}
+    try{showPhoto(msg.photo);}catch{/* the photo is a bonus; never break the round */}
   }
   if(msg.type==='reel'){
     reelView?.destroy();
@@ -456,7 +518,13 @@ function ensureHud(local?:PlayerState){
   const calmState=hunger?.empowered?'Next slash hits harder':snapshot.mode!=='purge'&&hunger&&hunger.fraction<.01?'Nearly invisible · stalk to grow hungry':'Nearly invisible';
   const stateText=entity?entityStateText(local,now):'';
   const exposed=entity&&stateText!=='Nearly invisible';
-  const labelText=entity?(exposed?stateText:calmState):healthState==='critical'?'Critical':'Health';
+  const wearing=local.disguise;
+  const copied=wearing?snapshot.players.find(p=>p.role==='human' && p.id===wearing.sourceId)?.name:undefined;
+  const wait=Math.ceil(((local.disguiseReadyAt??0)-now)/1000);
+  const mask=wearing?'As '+(copied??'Survivor')+' · '+Math.max(0,Math.ceil((wearing.until-now)/1000))+'s · X Drop':'';
+  const labelText=entity?(mask || (exposed?stateText:calmState)):healthState==='critical'?'Critical':'Health';
+  const cover=hudEl.querySelector<HTMLElement>('#disguiseHint');
+  if(cover)cover.textContent=wearing?'Attacking drops disguise · Click again to strike':wait>0?'X Disguise · '+wait+'s':'X Disguise';
   if(label&&label.textContent!==labelText)label.textContent=labelText;
   const valueText=entity?'':String(Math.max(0,Math.round(local.health)));
   if(value&&value.textContent!==valueText)value.textContent=valueText;
@@ -564,6 +632,11 @@ function updateGameInfo(local:PlayerState) {
   updateWardList(local);
 
   const chips:Array<[string,string]>=[];
+  updateStalk(local,now);
+  if(local.alive && isSoloSandbox(snapshot)){
+    const k=previews[previewIndex];
+    chips.push(['good','Y Next · U Try '+(k==='map'?locations[snapshot.mapId]:previewNames[k])]);
+  }
   if(local.role==='entity'){
     // Its own visibility is the line above the hunger bar (entityStateText); chips are for the map.
     if(local.alive && !bots && isSoloSandbox(snapshot)){
@@ -933,6 +1006,24 @@ addEventListener('keydown',(e)=>{
   if(localPlayer()?.echo){if(e.code==='KeyQ'){keyFeedback('Q');useAbility('ping');}return;}
   if(!localPlayer()?.alive)return;
   keyFeedback(e.code.replace(/^(Key|Digit)/,''));
+  if(isSoloSandbox(snapshot) && (e.code==='KeyY'||e.code==='KeyU')){
+    if(e.code==='KeyY')previewIndex=(previewIndex+(e.shiftKey?-1:1)+previews.length)%previews.length;
+    else scare(previews[previewIndex],undefined,true);
+    return;
+  }
+  if(entity && e.code==='KeyX'){
+    const me=localPlayer()!, now=Date.now()+serverTimeOffset;
+    if(!me.disguise && (me.disguiseReadyAt??0)>now) addEvent('Disguise ready in '+Math.ceil((me.disguiseReadyAt!-now)/1000)+'s');
+    else if(!me.disguise && (me.motion?.air || me.cling)) addEvent('Land before disguising yourself');
+    else send({type:'disguise'});
+    return;
+  }
+  if(entity && e.code==='KeyT'){
+    if(stalk.readyAt>Date.now()+serverTimeOffset)addEvent(stalkHint(stalk,undefined,Date.now()+serverTimeOffset));
+    else if(stalk.seconds>=STALK_CAST_SECONDS)send({type:'stalk'});
+    else addEvent('Keep a survivor in sight without attacking for 10s or 15s');
+    return;
+  }
   if(isSoldier()){
     // Purge soldier: Click fires, R reloads, Q swaps; flashlight, use and radio stay as for humans.
     if(e.code==='KeyR'){feel.onLocalWeaponAction('reload');useAbility('reload');}
@@ -1062,6 +1153,11 @@ function animate(time=performance.now()){
       world.updateNoises(snapshot.noises);
       world.updateWorldState(snapshot,localId,Date.now());
       renderedSnapshot=snapshot;
+      const me=localPlayer(), dread=world.dread;
+      if(me && dread && document.pointerLockElement===world.renderer.domElement){
+        const kind=director.tick(snapshot,me,now,ownFear,()=>dread.nearby(world.camera));
+        if(kind)scare(kind);
+      }
       updateInteraction();
     }
     const local=localPlayer();

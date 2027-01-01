@@ -601,6 +601,8 @@ export class FeelController {
   onLocalAbility(ability: LocalAbility, localNow = Date.now()): void {
     const local = this.localPlayer();
     if (!local || this.snapshot?.phase !== 'playing') return;
+    // The first strike only tears away the disguise. Don't play a slash or predict a hit.
+    if (local.disguise && ability==='attack') return;
     const echo = !!lightFields(local).echo;
     if (ability === 'ping' ? !echo : !local.alive) return;
     const role = local.role;
@@ -817,7 +819,7 @@ export class FeelController {
       marked: role === 'entity' && local.markedUntil > serverNow, threat: 0, reducedMotion: this.reducedMotion,
       dread: insideBlackout ? 1 : 0, exposed: exposed || burning || unveiled, empowered, channeling: !!channel,
     });
-    if (feel.footstep && canMove && !clinging && !body?.air) this.audio.footstep(role, { sprint, crouch, feet: predicted.y });
+    if (feel.footstep && canMove && !clinging && !body?.air) this.audio.footstep(local.disguise?'human':role, { sprint, crouch, feet: predicted.y });
 
     [this.brace, this.braceSpeed] = springStep(this.brace, this.braceSpeed, FEEL_TUNING.braceRate, dt);
     const brace = this.reducedMotion ? 0 : Math.min(FEEL_TUNING.brace, this.brace);
@@ -1355,12 +1357,13 @@ export class FeelController {
       if (moved > 2 || !p.alive || !playing || p.position.y - groundAt(this.map, p.position.x, p.position.z) > 0.3) { state.travelled = 0; continue; }
       state.travelled += moved;
       // Matched to the steps the bodies visibly take (humanAvatar.ts).
-      const stride = p.role === 'entity' ? CAMERA_PROFILES.entity.stepLength : p.crouching ? 0.75 : moved / Math.max(0.001, dt) > 4 ? 1.7 : 1.3;
+      const soundRole = p.disguise ? 'human' : p.role;
+      const stride = soundRole === 'entity' ? CAMERA_PROFILES.entity.stepLength : p.crouching ? 0.75 : moved / Math.max(0.001, dt) > 4 ? 1.7 : 1.3;
       if (state.travelled >= stride) {
         state.travelled -= stride;
-        this.audio.footstep(p.role, {
+        this.audio.footstep(soundRole, {
           position: p.position, crouch: p.crouching,
-          gain: p.role === 'entity' ? FEEL_TUNING.remoteFootstepEntityGain : 1,
+          gain: soundRole === 'entity' ? FEEL_TUNING.remoteFootstepEntityGain : 1,
         });
       }
     }
@@ -1449,7 +1452,7 @@ export class FeelController {
         this.audio.pickup(event.propKind);
         break;
       case 'throw':
-        this.audio.playCue('throw', event.local ? undefined : event.position);
+        // Release audio comes from propThrow, including grabs thrown between snapshots.
         effect?.('throw', event.position);
         break;
       case 'impact':
