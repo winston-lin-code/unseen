@@ -2,6 +2,8 @@
 
 ## Swinging doors and survivor reactions (2027-01-01)
 
+- A browser check with a bot at 700 × 450 showed the remote door prompt overlapping the key bar. Moved interaction prompts above the crosshair on short narrow windows. A Chromium fixture checked separation at 640 × 400, 700 × 450, 760 × 620 and 1366 × 768. Production build passed with the same bundle warning.
+
 - Added 61 double doors across eight playable maps and two in the test facility. Aim and tap E within 2.6 m. The Unseen can swing one within sight up to 18 m or slash it up close to smash it until reset. Door motion, creaks and impacts follow room state. Closed panels block movement, sight and shots. Occupied thresholds stay open. Open leaves and falling debris are cosmetic.
 - Survivors grunt on regular hits and damage-free Purge pounces, and cry out on hits of at least 45 damage or when downed. The victim hears a local voice. Others hear it from the victim's position. Human voice chat is separate.
 - Tests found a blocked opening by a bed in Hollow Lane, a leap sticking to a moving door and a practice bot spawning out of sight. Removed that opening from the set, made doors non-grippable and checked practice placement against the current doors. Bots can route through and open them. All 40 live server tests passed including two-player swing, close, smash and restart. Two graphics tests timed out during a concurrent build and passed in isolation and in the final 901-test unit run. Production build passed with Vite's existing large chunk warning.
