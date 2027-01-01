@@ -9,6 +9,21 @@ const COLORS: Record<MapId, number> = {
   'halcyon-ferry':0x59757c,'hollow-lane':0x607052,'research-facility':0x577078,
 };
 
+// The paint texture is already dark. Keep the shapes readable without lighting up
+// the room or bypassing depth, fog, flashlight shading and the final colour grade.
+function doorMaterial(texture:THREE.Texture, steel:boolean) {
+  const material=new THREE.MeshStandardMaterial({map:texture,vertexColors:true,roughness:0.78,metalness:steel?0.28:0});
+  material.customProgramCacheKey=()=>'door-paint';
+  material.onBeforeCompile=function(shader,renderer){
+    THREE.Material.prototype.onBeforeCompile.call(this,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>', `
+      #include <emissivemap_fragment>
+      totalEmissiveRadiance += 0.105 * vColor.rgb + 0.08 * diffuseColor.rgb;
+    `);
+  };
+  return material;
+}
+
 // Raised panels, kick plates, brass pulls and hinges. Merge each leaf into one draw call.
 function leafGeometry(width:number, height:number, color:number, steel:boolean) {
   const pieces:THREE.BufferGeometry[]=[];
@@ -27,9 +42,11 @@ function leafGeometry(width:number, height:number, color:number, steel:boolean) 
       box(mid,y,s*0.068,width-0.32,height*0.39-0.07,0.022,color);
     }
     box(mid,0.14,s*0.06,width-0.08,0.19,0.026,steel?0x889092:0x574130);
-    box(pull,1.26,s*0.085,0.14,0.52,0.04,0x302924);
-    for (const y of [1.09,1.43]) box(pull,y,s*0.13,0.05,0.055,0.1,0xd6ad68);
-    box(pull,1.26,s*0.18,0.052,0.39,0.052,0xffd88b);
+    // Paired inlaid rails lead the eye to the handles on either approach.
+    box(mid,height*0.505,s*0.065,width-0.12,0.055,0.02,steel?0xe2cd97:0xc39759);
+    box(pull,1.26,s*0.092,0.18,0.64,0.04,0x241d19);
+    for (const y of [1.04,1.48]) box(pull,y,s*0.13,0.05,0.055,0.1,0xd6ad68);
+    box(pull,1.26,s*0.18,0.075,0.50,0.075,0xffdf92);
     for(const y of [0.4,height-0.4]) box(0.035,y,s*0.07,0.09,0.23,0.06,0x473a30);
   }
   return mergeGeometries(pieces);
@@ -89,7 +106,7 @@ class DoubleDoor {
 export class DoorVisuals {
   private readonly entries:DoubleDoor[];
   constructor(id:MapId, group:THREE.Group, texture:THREE.Texture, steel:boolean){
-    const material=new THREE.MeshStandardMaterial({map:texture,vertexColors:true,roughness:0.78,metalness:steel?0.28:0});
+    const material=doorMaterial(texture,steel);
     this.entries=doorsFor(id).map(d=>new DoubleDoor(d,id,material,steel));
     group.add(...this.entries.map(d=>d.root));
   }

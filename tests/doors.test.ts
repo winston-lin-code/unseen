@@ -9,7 +9,7 @@ import { walk } from '../shared/movement';
 import { rayWallDistance } from '../shared/wave3Rules';
 import { propLayout } from '../shared/maps/props';
 import { DoorVisuals } from '../src/visual/doors';
-import { Group, Texture } from 'three';
+import { Group, Raycaster, Texture, Vector3 } from 'three';
 
 const id='research-facility';
 const target=doorsFor(id)[1];
@@ -33,6 +33,25 @@ describe('Doors',()=>{
       const feet={...from,y:p.y-d.box.size.y/2};
       expect(walk(room.map,feet,dir.x*2,dir.z*2)[d.normal]).toBeGreaterThan(p[d.normal]);
       expect(walk(base,feet,dir.x*2,dir.z*2)[d.normal]).toBeLessThan(p[d.normal]);
+    }
+  });
+  it.each(Object.keys(MAPS) as MapId[])('shows both leaves from either approach to each closed door on %s',mapId=>{
+    const group=new Group(), room=new RoundDoors(mapId);
+    const visuals=new DoorVisuals(mapId,group,new Texture(),false);
+    visuals.sync(room.state,0,true);
+    group.updateMatrixWorld();
+    for(const {box,along,normal} of doorsFor(mapId)){
+      const door=group.getObjectByName(box.id)!;
+      expect(door.visible).toBe(true);
+      for(const side of [-1,1])for(const half of [-1,1]){
+        const eye=new Vector3().copy(box.position);
+        eye[along]+=half*box.size[along]/4;
+        eye[normal]+=side;
+        const direction=new Vector3();
+        direction[normal]=-side;
+        const [hit]=new Raycaster(eye,direction,0,1).intersectObject(door);
+        expect(hit?.object.visible,box.id).toBe(true);
+      }
     }
   });
   it('validates range, aim, obstructions, role, occupancy, cooldown and room isolation',()=>{

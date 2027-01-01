@@ -1,5 +1,11 @@
 # Progress
 
+## Door visibility in dark passages (2027-01-01)
+
+- In the Galleria, the remote E prompt appeared over panels that looked almost black at the Unseen spawn. Added a small amount of light to the door material based on the original paint and texture colours. Enlarged the pulls and added contrast rails on both faces. Kept depth, fog, flashlight response and one draw per leaf. Placements and collision rules are unchanged.
+- Added ray tests against both halves from each side of all 63 closed doors, including the test facility. The 910 unit tests passed. After binding the ground mist uniforms, the final 30 focused tests including the two-client WebSocket test passed. Production build passed with the existing large bundle warning.
+- Chromium WebGL checks with game lighting showed the Galleria metal and Ashgrove wood panels from both roles, with the survivor flashlight off and on, and the swinging and destroyed states. The first Sandbox pass loaded the earlier bundle while building. Repeated with the verified final bundle and a bot at 700 × 450. The door stands out against the adjacent wall and E changed Open to Close. The HUD still covers part of the lower door at that small size. Check contrast on real displays and in the other six maps during play.
+
 ## Swinging doors and survivor reactions (2027-01-01)
 
 - A browser check with a bot at 700 × 450 showed the remote door prompt overlapping the key bar. Moved interaction prompts above the crosshair on short narrow windows. A Chromium fixture checked separation at 640 × 400, 700 × 450, 760 × 620 and 1366 × 768. Production build passed with the same bundle warning.
