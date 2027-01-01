@@ -1,4 +1,4 @@
-import type { Role, RoomPhase } from '../shared/protocol';
+import type { Role, RoomPhase, RoomSnapshot } from '../shared/protocol';
 
 export type PrimaryClickAction = 'throw' | 'attack' | 'flare';
 
@@ -15,6 +15,10 @@ export function shouldBlockBrowserKey(code:string,locked:boolean):boolean {
 /** Radians of turn per pixel of mouse travel at the default sensitivity (1). */
 export const LOOK_RADIANS_PER_PIXEL=0.0022;
 export const LOOK_SENSITIVITY={min:0.25,max:3,step:0.05,default:1} as const;
+
+export function isSoloSandbox(room: Pick<RoomSnapshot, 'mode' | 'phase' | 'players'>): boolean {
+  return room.mode === 'sandbox' && room.phase === 'playing' && room.players.length === 1;
+}
 
 export function canHostStartRound(phase:RoomPhase,hostId:string,localId:string) {
   return phase==='lobby'&&hostId===localId;

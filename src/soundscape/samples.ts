@@ -428,6 +428,19 @@ const RECIPES = {
   carHorn: { seconds: 0.5, variants: 2, build: (c, v) => { for (const f of [415, 522]) for (const r of [1, 1.004]) c.tone({ dur: 0.44, gain: 0.3, freq: f * r * (v ? 0.995 : 1), shape: 'saw', attack: 0.012, tau: 1e6 }); c.filter('band', 1250, 0.7); c.drive(1.4); } },
   /** A bus: two big low trumpets that take a moment to speak. */
   busHorn: { seconds: 1.5, variants: 1, build: (c) => { for (const [f, g] of [[233, 0.4], [294, 0.34], [234.2, 0.2]] as const) c.tone({ dur: 1.42, gain: g, freq: [[0, f * 0.93], [0.06, f], [0.9, f], [1, f * 0.96]], shape: 'saw', attack: 0.06, tau: 1.6 }); c.filter('low', [[0, 700], [0.08, 1900], [0.85, 1700], [1, 600]], 0.9); c.drive(1.5); } },
+  /** Close, unsteady human breathing. A catching inhale, a short hold, then a voiced sigh.
+   * Keep this separate from spatial breaths, revive sounds and the monster's stinger. */
+  pant: { seconds: 1.36, variants: 6, build: (c, take) => {
+    const k = c.between(0.93, 1.06), inhale = c.between(0.39, 0.51);
+    const out = inhale + c.between(0.065, 0.14);
+    c.voice({ dur: inhale, gain: 1.05, pitch: [[0,118],[0.6,165],[1,147]], rough: 0.28, breath: 8,
+      formants: [[[[0,520*k],[0.55,810*k],[1,920*k]],3,1], [[[0,1550],[1,2110]],4,0.8], [3350,4,0.32]],
+      level: [[0,0],[0.14,0.7],[0.37,take%3===0?0.22:0.8],[0.61,1],[0.86,0.64],[1,0]] });
+    c.voice({ at: out, dur: 1.32-out, gain: 1.46, pitch: [[0,156*k],[0.35,122*k],[1,81*k]], rough: 0.38, breath: 4.5,
+      formants: [[[[0,740*k],[0.6,490*k],[1,380*k]],3,1], [[[0,1300],[1,890]],4,0.53], [2450,4,0.23]],
+      level: [[0,0],[0.085,1],[0.26,0.73],[0.39,0.48],[0.5,0.52],[0.8,0.14],[1,0]] });
+    c.drive(1.45);
+  } },
 } satisfies Record<string, Recipe>;
 
 export type SampleName = keyof typeof RECIPES;

@@ -65,7 +65,7 @@ export function getRoleCopy(role:Role,mode?:Mode):{name:string;line:string} {
 export const MODE_COPY:Record<Mode,{name:string;title:string;option:string;hint:string}>={
   hunt:{name:'Hunt',title:'THE HUNT',option:'Hunt — carry the flame, bind the Unseen',hint:`${winSentence('hunt','humans')} ${winSentence('hunt','entity')}`},
   purge:{name:'Purge',title:'THE PURGE',option:'Purge — guns against the Unseen',hint:`${winSentence('purge','humans')} ${winSentence('purge','entity')} No revives. Kill it and you play it next.`},
-  sandbox:{name:'Sandbox',title:'SANDBOX',option:'Sandbox — free play, no win condition',hint:'Free play. Downed humans get back up after a moment.'},
+  sandbox:{name:'Sandbox',title:'SANDBOX',option:'Sandbox — free play, no win condition',hint:'Play solo to try 4 (Apparition) and 5 (Jump scare) on yourself. Downed humans get back up after a moment.'},
 };
 
 export function getObjectiveText(mode:Mode,role:Role,respawn:boolean,goal=4):string {
@@ -107,7 +107,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       ...(purge?[{keys:['Right-click'],action:'Stab: a loud wind-up, then one blow kills'},{keys:['G'],action:'Throw a pipe bomb (it hurts you too)'}]:[]),
       {keys:['2'],action:'Speak ahead in a stolen voice (none yet: whisper). You steal one when a human talks near you'},
       {keys:['4'],action:`Aim at a human within ${PREY_RANGE} m. Only they see a figure that creeps closer when they look away`},
-      {keys:['5'],action:`Jump scare the same way. Both powers share a ${HAUNT_COOLDOWN_MS/1000}s cooldown`},
+      {keys:['5'],action:ctx.mode==='sandbox'?'Jump scare. Alone? Press 4 or 5 to preview either power on yourself with no cooldown.':`Jump scare the same way. Both powers share a ${HAUNT_COOLDOWN_MS/1000}s cooldown`},
       {keys:['3'],action:'Disturb: set off what you face (alarms, bells, windows), or fling the nearest prop'},
       {keys:['F'],action:`Blackout: lights die within ${BLACKOUT_RADIUS} m`},
       {keys:['Q'],action:'Decoy footsteps ahead. At a front door they ring the bell'},

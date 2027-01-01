@@ -209,12 +209,12 @@ export const AUDIO_TUNING = {
   /** Relative to the bed: at full dread it sits just above the air. */
   tensionMax: 1.1,
   heartbeatMin: 0.06,
-  heartbeatGain: 0.3,
+  heartbeatGain: 0.39,
   /** The Unseen hears a frightened heart at this level next to it. */
   remoteHeartGain: 0.5,
   /** Beat interval at intensity 0 and 1 (seconds). */
-  heartbeatSlow: 1.15,
-  heartbeatFast: 0.42,
+  heartbeatSlow: 0.98,
+  heartbeatFast: 0.4,
   /** Seconds between the place's own noises; drawn so that most gaps are short and some are long. */
   ambientEventMin: 5,
   ambientEventMax: 24,
@@ -300,8 +300,8 @@ export const AUDIO_TUNING = {
   wallGain: 0.82,
   wallLowpass: [2600, 1400, 850] as const,
   /** The player's own breath once the heart is racing. */
-  breathFrom: 0.5,
-  breathGain: 0.09,
+  breathFrom: 0.23,
+  breathGain: 0.26,
   /** Seconds between score notes when calm and at full tension. */
   scoreCalm: 24,
   scoreTense: 9,
@@ -524,6 +524,7 @@ export class GameAudio {
   private roomReturn?: GainNode;
   private roomSends: GainNode[] = [];
   private nextBreathAt = 0;
+  private pant?: ActiveGraph;
   private nextScoreAt = 0;
   /** The place's last few noises, so that it does not repeat itself. */
   private recentPlace: string[] = [];
@@ -701,7 +702,7 @@ export class GameAudio {
   /** Fade out and stop the persistent ambience graph and all in-flight one-shots. */
   stopAmbience(): void {
     this.ambienceRequested = false;
-    this.heartbeatLevel = 0;
+    this.setHeartbeat(0);
     this.tensionLevel = 0;
     if (this.ambient && !this.ambient.stopping) this.fadeAmbient(this.ambient, 1.1);
 
@@ -751,9 +752,15 @@ export class GameAudio {
     this.listener = { position: { ...pose.position }, yaw: pose.yaw };
   }
 
-  /** Heartbeat intensity 0–1 (0 stops). Caller derives it from entity proximity. */
+  /** Local pulse and breath intensity. Zero clears the cadence before the next scare. */
   setHeartbeat(intensity: number): void {
     this.heartbeatLevel = Number.isFinite(intensity) ? clampNumber(intensity, 0, 1) : 0;
+    if (this.heartbeatLevel < AUDIO_TUNING.heartbeatMin) this.nextBeatAt = 0;
+    if (this.heartbeatLevel < AUDIO_TUNING.breathFrom) {
+      this.nextBreathAt = 0;
+      if (this.pant && this.activeGraphs.has(this.pant)) this.release(this.pant, 0.18);
+      this.pant = undefined;
+    }
   }
 
   /** Ambient dread layer 0–1 (dissonant beating drone mixed into the bed). */
@@ -794,10 +801,13 @@ export class GameAudio {
 
     if (level >= AUDIO_TUNING.breathFrom) {
       const fear = (level - AUDIO_TUNING.breathFrom) / (1 - AUDIO_TUNING.breathFrom);
-      if (this.nextBreathAt === 0) this.nextBreathAt = now + 0.8;
+      // Leave the first beat clear, then shorten the rest between full breaths as panic rises.
+      if (this.nextBreathAt === 0) this.nextBreathAt = now + 0.44;
       else if (now >= this.nextBreathAt) {
-        this.playClip('breath', { gain: AUDIO_TUNING.breathGain * (0.45 + 0.55 * fear), rate: 0.95 + 0.2 * fear, bus: 'dry' });
-        this.nextBreathAt = now + 2.7 - 0.9 * fear;
+        const rate = (0.86 + 0.33 * fear) * this.vary(0.035);
+        const gain = AUDIO_TUNING.breathGain * (0.42 + 0.58 * fear);
+        this.pant = this.playClip('pant', { gain, rate, bus: 'dry' });
+        this.nextBreathAt = now + 1.36 / rate + (0.86 - 0.7 * fear) * this.vary(0.18);
       }
     } else this.nextBreathAt = 0;
 
@@ -2140,8 +2150,9 @@ export class GameAudio {
 
   private heartbeat(level: number, delay: number): void {
     const gain = AUDIO_TUNING.heartbeatGain * (0.35 + 0.65 * level);
-    this.playClip('heart', { gain: gain * 1.1, rate: 1, delay, bus: 'dry' });
-    this.playClip('heart', { gain: gain * 0.75, rate: 1.16, delay: delay + 0.13 + 0.08 * (1 - level), bus: 'dry' });
+    // A low chest thud and a shorter, higher answer. Keep the upper harmonics on small speakers.
+    this.playClip('heart', { gain, rate: this.vary(0.025), drive: 1.45, delay, bus: 'dry' });
+    this.playClip('heart', { gain: gain * 0.72, rate: 1.2 * this.vary(0.025), delay: delay + 0.13 + 0.08 * (1 - level), bus: 'dry' });
   }
 
   /** Another player's frightened heart, heard through walls by the Unseen. */

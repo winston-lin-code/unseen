@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { BlackoutState, ShotVisual, MapId, NoiseState, PlayerState, PropState, RoomSnapshot, WardState } from '../shared/protocol';
 import { GlassShards } from './visual/shatter';
 import { getMap } from '../shared/maps/registry';
+import { isSoloSandbox } from './clientInput';
 import { shouldReplaceCachedKind } from './clientVisuals';
 import { type Avatar, createAvatar, type AvatarContext } from './visual/avatars';
 import { BeamDust, EffectsSystem, type EffectKind, type NoiseVisual, NoiseVisuals } from './visual/effects';
@@ -571,7 +572,7 @@ export class FacilityWorld {
     this.serverTimeOffset = snapshot.serverTime - now;
     this.omen = snapshot.phase === 'playing' ? snapshot.omen : undefined;
     const local = snapshot.players.find((p) => p.id === localId);
-    if (snapshot.phase !== 'playing' || !local?.alive || local.role !== 'human') this.clearHaunt();
+    if (snapshot.phase !== 'playing' || !local?.alive || (local.role !== 'human' && !isSoloSandbox(snapshot))) this.clearHaunt();
     const soldier = !!local && local.alive && local.role === 'human' && snapshot.phase === 'playing' && !!local.weapon;
     this.snapshotWeapon = soldier ? local!.weapon!.equipped : null;
     this.reloadUntil = soldier ? local!.weapon!.reloadUntil : undefined;

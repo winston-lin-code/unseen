@@ -30,6 +30,81 @@ const idle = { forward: 0, strafe: 0, sprint: false, crouch: false, yaw: 0, pitc
 const soldier = (extra: Partial<PlayerState> = {}) => player('me', { weapon: { primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: Infinity } } }, ...extra });
 
 describe('FeelController wave 3', () => {
+  it('lets a solo Sandbox host preview both powers immediately with normal motion preferences', () => {
+    const {world,audio} = fakes();
+    const showHaunt = vi.fn(), phantom = vi.fn();
+    const feel = createFeelController({...world,showHaunt},{...audio,phantom});
+    const me = player('me',{role:'entity',position:{x:16,y:0,z:16}});
+    feel.onSnapshot(snapshot(1000,[me],{mode:'sandbox'}),'me',0);
+    feel.previewHaunt('apparition', Math.PI/2, 100);
+    feel.previewHaunt('jumpscare', Math.PI/2, 200);
+    expect(showHaunt.mock.calls.map(c=>c[0])).toEqual(['apparition','jumpscare']);
+    expect(showHaunt.mock.calls[0][1].x).toBeLessThan(me.position.x);
+    expect(phantom.mock.calls.map(c=>c[0])).toEqual(['apparition','jumpscare']);
+    feel.setReducedMotion(true);
+    expect(feel.previewHaunt('jumpscare', Math.PI/2, 300)).toContain('Camera motion');
+    expect(showHaunt).toHaveBeenLastCalledWith('apparition',expect.anything(),300);
+    expect(phantom).toHaveBeenLastCalledWith('apparition',expect.anything());
+    // Receiving a remote phantom as the Unseen is still disallowed.
+    feel.onPhantom({kind:'jumpscare',position:me.position},400);
+    expect(showHaunt).toHaveBeenCalledTimes(3);
+  });
+
+  it('disables local previews as soon as a friend joins and outside an active solo Sandbox', () => {
+    const {world,audio} = fakes();
+    const showHaunt = vi.fn(), phantom = vi.fn();
+    const feel = createFeelController({...world,showHaunt},{...audio,phantom});
+    const me = player('me',{role:'entity'});
+    feel.onSnapshot(snapshot(1000,[me],{mode:'sandbox'}),'me',0);
+    feel.previewHaunt('jumpscare',0,10);
+    for (const room of [
+      snapshot(1100,[me,player('guest')],{mode:'sandbox'}),
+      snapshot(1200,[me],{mode:'sandbox',phase:'lobby'}),
+      snapshot(1300,[{...me,alive:false}],{mode:'sandbox'}),
+      snapshot(1400,[me],{mode:'hunt'}), snapshot(1500,[me],{mode:'purge'}),
+    ]) {
+      feel.onSnapshot(room,'me',room.serverTime-1000);
+      feel.previewHaunt('jumpscare',0);
+    }
+    expect(showHaunt).toHaveBeenCalledTimes(1);
+    expect(phantom).toHaveBeenCalledTimes(1);
+  });
+
+  it('reacts to a private scare, recovers over eight seconds, and keeps sustained fear audible', () => {
+    const {world,audio} = fakes();
+    const feel = createFeelController(world,audio);
+    const pulse = (t:number) => {
+      feel.frame(t,idle);
+      return audio.setHeartbeat.mock.calls.at(-1)![0];
+    };
+    feel.onSnapshot(snapshot(1000,[soldier()]),'me',0);
+    expect(pulse(10)).toBe(0);
+    feel.setFear(0.6,[]);
+    expect(pulse(20)).toBeCloseTo(0.5);
+    feel.onPhantom({kind:'jumpscare',position:{x:0,y:0,z:0}},100);
+    expect(pulse(110)).toBe(1);
+    expect(pulse(4100)).toBeGreaterThan(0.5);
+    expect(pulse(8110)).toBeCloseTo(0.5);
+    feel.setFear(0.1,[]);
+    expect(pulse(8200)).toBe(0);
+  });
+
+  it('lets the solo Unseen hear the scare and clears it immediately when a friend joins', () => {
+    const {world,audio} = fakes();
+    const feel = createFeelController(world,audio);
+    const me = player('me',{role:'entity'});
+    feel.onSnapshot(snapshot(1000,[me],{mode:'sandbox'}),'me',0);
+    feel.previewHaunt('jumpscare',0,20);
+    feel.frame(30,idle);
+    expect(audio.setHeartbeat).toHaveBeenLastCalledWith(1);
+    feel.onSnapshot(snapshot(1050,[me,player('guest')],{mode:'sandbox'}),'me',50);
+    feel.frame(60,idle);
+    expect(audio.setHeartbeat).toHaveBeenLastCalledWith(0);
+    feel.onSnapshot(snapshot(1100,[me],{mode:'sandbox'}),'me',100);
+    feel.frame(110,idle);
+    expect(audio.setHeartbeat).toHaveBeenLastCalledWith(0);
+  });
+
   it('substitutes the quieter apparition in reduced motion and drops late scares after death', () => {
     const {world,audio} = fakes();
     const showHaunt = vi.fn(), phantom = vi.fn();

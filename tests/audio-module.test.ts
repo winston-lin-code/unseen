@@ -296,6 +296,37 @@ describe('GameAudio module', () => {
     audio.dispose();
   });
 
+  it('speeds up both the paired thuds and the breaths, then fades the last breath on recovery', async () => {
+    const audio = new GameAudio();
+    await audio.unlock();
+    const context = MockAudioContext.instances[0];
+    const clips = vi.spyOn(audio as unknown as {playClip(name:string, voice:{gain:number; rate:number}):unknown}, 'playClip');
+    function hear(level:number) {
+      clips.mockClear();
+      audio.setHeartbeat(level);
+      for(let i=0;i<300;i++) { context.currentTime += 1/60; audio.update(); }
+      const calls = (name:string) => clips.mock.calls.filter(c=>c[0]===name);
+      return {beats:calls('heart'), breaths:calls('pant')};
+    }
+    const low = hear(0.12);
+    expect(low.beats.length).toBeGreaterThan(0);
+    expect(low.breaths).toHaveLength(0);
+    const rising = hear(0.35);
+    expect(rising.breaths.length).toBeGreaterThan(0);
+    const racing = hear(1);
+    expect(racing.beats.length).toBeGreaterThan(rising.beats.length);
+    expect(racing.beats.length % 2).toBe(0);
+    expect(racing.breaths.length).toBeGreaterThan(rising.breaths.length);
+    expect(racing.breaths[0][1].gain).toBeGreaterThan(rising.breaths[0][1].gain);
+    expect(racing.breaths[0][1].rate).toBeGreaterThan(rising.breaths[0][1].rate);
+    const lastPant = clips.mock.calls.map(c=>c[0]).lastIndexOf('pant');
+    const graph = clips.mock.results[lastPant].value as {sources:MockSourceNode[]};
+    audio.setHeartbeat(0);
+    expect(graph.sources[0].stop).toHaveBeenLastCalledWith(context.currentTime + 0.27);
+    expect(hear(0)).toEqual({beats:[],breaths:[]});
+    audio.dispose();
+  });
+
   it('schedules heartbeats ahead of time without duplicating beats in one frame', async () => {
     const audio = new GameAudio();
     await audio.unlock();

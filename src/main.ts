@@ -8,7 +8,7 @@ import { createVoiceHud, type VoiceHudFrame } from './voice/voiceHud';
 import { installFullscreen } from './ui/fullscreen';
 import { FEAR_TERRIFIED, PREY_RANGE, hauntTarget } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
-import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, shouldBlockBrowserKey } from './clientInput';
+import { isSoloSandbox, buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, shouldBlockBrowserKey } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
 import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
 import type { Mode } from '../shared/protocol';
@@ -541,7 +541,9 @@ function updateGameInfo(local:PlayerState) {
   const chips:Array<[string,string]>=[];
   if(local.role==='entity'){
     // Its own visibility is the line above the hunger bar (entityStateText); chips are for the map.
-    if(local.alive && snapshot.phase==='playing'){
+    if(local.alive && isSoloSandbox(snapshot)){
+      chips.push(['good','Try on yourself · 4 Apparition · 5 Jump scare']);
+    }else if(local.alive && snapshot.phase==='playing'){
       const victim=hauntTarget(local.position,yaw,snapshot.players);
       if(hauntReadyAt>now)chips.push(['good',`Haunt in ${Math.ceil((hauntReadyAt-now)/1000)}s`]);
       else if(victim)chips.push(['good',`${victim.name} · 4 Apparition · 5 Jump scare`]);
@@ -911,10 +913,16 @@ addEventListener('keydown',(e)=>{
   if(e.code==='Digit2'){if(entity){if(!tryMimic())useAbility('whisper');}else useAbility('motion');}
   if(e.code==='KeyV'&&!entity)voice.setPushToTalkRadio(true);
   if(e.code==='Digit3')useAbility(entity?'disturb':'flashlight');
-  if(entity && (e.code==='Digit4'||e.code==='Digit5') && hauntReadyAt<=Date.now()+serverTimeOffset){
-    const victim=hauntTarget(localPlayer()!.position,yaw,snapshot.players);
-    if(victim)send({type:'haunt',kind:e.code==='Digit4'?'apparition':'jumpscare',targetId:victim.id});
-    else addEvent(`Aim at a human within ${PREY_RANGE} m`);
+  if(entity && (e.code==='Digit4'||e.code==='Digit5')){
+    const kind=e.code==='Digit4'?'apparition':'jumpscare';
+    if(isSoloSandbox(snapshot)){
+      const hint=feel.previewHaunt(kind,yaw);
+      if(hint)addEvent(hint);
+    }else if(hauntReadyAt<=Date.now()+serverTimeOffset){
+      const victim=hauntTarget(localPlayer()!.position,yaw,snapshot.players);
+      if(victim)send({type:'haunt',kind,targetId:victim.id});
+      else addEvent(`Aim at a human within ${PREY_RANGE} m`);
+    }
   }
 });
 addEventListener('keyup',(e)=>{keys.delete(e.code);if(e.code==='KeyV')voice.setPushToTalkRadio(false);});

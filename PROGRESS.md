@@ -1,5 +1,11 @@
 # Progress
 
+## Solo scares and fear audio (2027-01-01)
+
+- A lone Sandbox player can use 4 and 5 immediately. Each key runs the same private effect and sound as a targeted scare. The HUD switches back to targeting when another player arrives. No new server messages or changes to combat cooldowns.
+- Six variations of a pant, a paired heartbeat and a short response to a haunting. The response settles over eight seconds or follows existing fear if it stays high. The local mix does not change the server fear value, proximity warnings or the Unseen’s tracking sounds.
+- Production build and all 841 unit tests passed. The two fear WebSocket tests also passed. An automated Chromium check used both keys, joined and removed another client, restarted the room and captured staged frames under software rendering. The browser audio render of rising and falling fear peaked at −11 dBFS with no clipping. Listen on speakers and headphones with voice chat to assess balance.
+
 ## Private hauntings (2027-01-01)
 
 - Aim the Unseen toward a living human within 30 m, even through walls. The HUD names the target. Press 4 to send a whisper and a figure that can move closer once out of sight. Press 5 for a breath and a short masked lunge. Reduced Motion substitutes a stationary figure. Neither power deals damage.

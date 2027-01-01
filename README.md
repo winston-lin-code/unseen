@@ -60,6 +60,8 @@ One player is **the Unseen**, nearly invisible; everyone else works together aga
 | M / P | map size / full screen | same |
 | Enter / H / Esc | chat / hide controls / free cursor | same |
 
+**Solo Sandbox** — Start Sandbox alone and face an open space. Press **4** to see an apparition, then look away and back. Press **5** to preview the jump scare. Both previews include a racing heartbeat and heavy breathing that settle over eight seconds. Repeat immediately. Reduced camera motion substitutes a stationary apparition for the lunge. When a friend joins, the keys resume targeting other players with the usual shared cooldown.
+
 Your flashlight flickers when the Unseen is close. Voice is required: the microphone opens on entering a room and stays open (see the notice on the first screen about Mimic). Browsers only allow microphones on `https://` or `localhost`, so a plain `http://` LAN address can no longer be used to play.
 
 ## Multiplayer

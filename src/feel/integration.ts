@@ -15,7 +15,8 @@ import { overheadAt, spaceOf } from '../../shared/maps/space';
 import { UNSEEN_HEIGHT, type UnseenMotion } from '../../shared/unseenMove';
 import type { MovementIntent } from '../../shared/gameRules';
 import { surfaceOf, UnseenPredictor, type UnseenMoment } from './unseenPredictor';
-import { EXPOSE_MS } from '../../shared/features';
+import { EXPOSE_MS, walkableAlong } from '../../shared/features';
+import { isSoloSandbox } from '../clientInput';
 import { carriedPropOffset } from '../../shared/physics';
 import { CAMERA_LIMITS, CAMERA_PROFILES, CameraFeel } from './camera';
 import { EVENT_THRESHOLDS, SnapshotEventDetector, bindingHourActive, lanternFields, lightFields, longDarkActive, objectiveFields, type FeelEvent } from './events';
@@ -445,6 +446,8 @@ export class FeelController {
       case 'roundStart':
         this.audio.roundTransition(msg.text === 'Room restarted' ? 'restart' : 'start');
         this.camera.reset();
+        this.startle = undefined;
+        this.audio.setHeartbeat(0);
         this.world.resetWave3?.();
         this.remoteLeaps.clear();
         this.reloads.clear();
@@ -862,8 +865,16 @@ export class FeelController {
     this.flicker = alive && role === 'human' && local.flashlightOn !== false ? flicker : 0;
     this.audio.setFlicker(this.flicker);
     // Your own fear (what you did and how you sounded), never how near the Unseen is.
-    const ownFear = alive && role === 'human' ? Math.max(0, (this.fear - 0.35) / 0.65) : 0;
-    this.audio.setHeartbeat(unveiled ? FEEL_TUNING.unveiledHeartbeat : ownFear);
+    const ownFear = alive && role === 'human' ? Math.max(0, Math.min(1, (this.fear - 0.30) / 0.60)) : 0;
+    // A private reaction to a scare. Use one pulse even if the victim is already panicking.
+    let startle = 0;
+    if (this.startle) {
+      const { at, peak, preview } = this.startle;
+      const age = localNow - at;
+      if (!alive || age >= 8000 || (preview ? !isSoloSandbox(snapshot) : role !== 'human')) this.startle = undefined;
+      else startle = peak * Math.min(1, (8000 - age) / 5600);
+    }
+    this.audio.setHeartbeat(Math.max(ownFear, startle, unveiled ? FEEL_TUNING.unveiledHeartbeat : 0));
     if (alive && role === 'entity') this.preyHearts(players, localNow);
     this.audio.setTension(alive || echo ? Math.min(1, (insideBlackout ? FEEL_TUNING.blackoutTension : 0) + objectiveTension) : 0);
     this.audio.setFireSources(this.fireSources(snapshot, players, serverNow));
@@ -893,14 +904,32 @@ export class FeelController {
   /** Server fear report: our own level, or (the Unseen) every frightened human's. */
   setFear(self: number, prey: ReadonlyArray<{ id: string; level: number }>): void { this.fear = self; this.prey = prey; }
 
+  /** A local rehearsal. Never send a cast or consume the multiplayer cooldown. */
+  previewHaunt(kind: HauntKind, yaw: number, localNow = Date.now()): string | undefined {
+    const room = this.snapshot, me = this.localPlayer();
+    if (!room || !isSoloSandbox(room) || !me?.alive) return;
+    const origin = this.lastPredicted ?? me.position;
+    const position = walkableAlong(getMap(room.mapId), origin, { x: -Math.sin(yaw), z: -Math.cos(yaw) }, 6);
+    if ((kind === 'apparition' || this.reducedMotion) && Math.hypot(position.x-origin.x, position.z-origin.z) < 1) {
+      return 'Face an open space to preview the apparition';
+    }
+    this.playHaunt(kind, position, localNow, true);
+    if (kind === 'jumpscare' && this.reducedMotion) return 'For the lunge, set Camera motion to Full';
+  }
+
+  private playHaunt(requested: HauntKind, position: Vec3, now: number, preview = false) {
+    const kind = this.reducedMotion ? 'apparition' : requested;
+    this.startle = { at: now, peak: kind === 'jumpscare' ? 1 : 0.72, preview };
+    this.world.showHaunt?.(kind, position, now);
+    this.audio.phantom?.(kind, position);
+  }
+
   /** Something only we hear or see. */
   onPhantom(phantom: PhantomEvent, localNow = Date.now()): void {
     if (phantom.kind === 'apparition' || phantom.kind === 'jumpscare') {
       const me = this.localPlayer();
       if (this.snapshot?.phase !== 'playing' || me?.role !== 'human' || !me.alive) return;
-      const kind = this.reducedMotion ? 'apparition' : phantom.kind;
-      this.world.showHaunt?.(kind, phantom.position, localNow);
-      this.audio.phantom?.(kind, phantom.position);
+      this.playHaunt(phantom.kind, phantom.position, localNow);
       return;
     }
     const source = phantom.kind === 'friend' ? this.snapshot?.players.find(p => p.id === phantom.sourceId) : undefined;
@@ -989,6 +1018,7 @@ export class FeelController {
     this.audio.setListener(undefined);
   }
 
+  private startle?: { at: number; peak: number; preview: boolean };
   private fear = 0;
   private prey: ReadonlyArray<{ id: string; level: number }> = [];
   private friend?: { until: number; lit: number; player: PlayerState };
@@ -997,6 +1027,7 @@ export class FeelController {
   private localPlayer(): PlayerState | undefined { return this.snapshot?.players.find(p => p.id === this.localId); }
 
   private silenceStates(): void {
+    this.startle = undefined;
     this.audio.setHeartbeat(0);
     this.audio.setFlicker(0);
     this.audio.setFireSources([]);
