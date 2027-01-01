@@ -1,5 +1,12 @@
 # Progress
 
+## Invisible door at No. 9 in Purge (2027-01-01)
+
+- The recording shows the east side of No. 9 on Hollow Lane with no panels and no E prompt. Reproduced both symptoms by running the pre-door browser bundle (3b4b817) against a server with doors. All six closed doors arrived but the old game ignored them. The recording itself does not identify the bundle.
+- Browser WebSocket connections now advertise support for the door state format. A browser without that support sees a refresh instruction on create or join, before entering the round. Non-browser simulation peers are unchanged. The server sends HTML with Cache-Control no-store, preserving normal caching for hashed assets.
+- Verified a current Chromium client facing the entrance with a second WebSocket player in Purge. Observed the closed panels and E prompt, then both players received the swing and the collision cleared. An initial fixed-delay assertion ran before the compressed snapshot was processed under software rendering. Waiting for the actual Close prompt passed. The old browser displayed the refresh instruction on the updated server.
+- Production build, TypeScript, focused door, multiplayer and compression tests passed. New live tests check incompatible tabs and walk from spawn through that exact doorway with the E action and no attack. Check in Brave after refreshing any existing tabs. No room code or player details from the clip are needed.
+
 ## Door visibility in dark passages (2027-01-01)
 
 - In the Galleria, the remote E prompt appeared over panels that looked almost black at the Unseen spawn. Added a small amount of light to the door material based on the original paint and texture colours. Enlarged the pulls and added contrast rails on both faces. Kept depth, fog, flashlight response and one draw per leaf. Placements and collision rules are unchanged.

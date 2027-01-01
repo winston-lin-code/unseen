@@ -49,7 +49,7 @@ import {
 } from '../shared/fear.js';
 import { roundEnding } from '../shared/outcomes.js';
 import { DEFAULT_MAP_ID, getMap, isMapId } from '../shared/maps/registry.js';
-import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
+import { DOOR_PROTOCOL, SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol.js';
 import { propLayout } from '../shared/maps/props.js';
 import { groundAt, planRoundSpawns, spawnForArrival } from '../shared/maps/mapRules.js';
 import type { MapId } from '../shared/protocol.js';
@@ -229,8 +229,11 @@ const recoveryAt = new WeakMap<PlayerState, number>();
 
 app.get('/health', (_req, res) => res.json({ ok: true, rooms: rooms.size }));
 if (existsSync('dist')) {
-  app.use(express.static('dist'));
-  app.use((_req, res) => res.sendFile(`${process.cwd()}/dist/index.html`));
+  // Fetch the current entry point for both home and invite links. Bundled assets have hashed names.
+  app.use(express.static('dist', { index:false, setHeaders(res,path) {
+    if (path.endsWith('.html')) res.setHeader('Cache-Control','no-store');
+  } }));
+  app.use((_req, res) => res.set('Cache-Control','no-store').sendFile(`${process.cwd()}/dist/index.html`));
 }
 
 /** Something in the street answers back. Nobody is told who did it: that is for the players to work out. */
@@ -1465,7 +1468,11 @@ const HEARTBEAT_MS = 15_000, MAX_BACKLOG_BYTES = 256 * 1024;
 const alive = new WeakSet<WsType>();
 setInterval(() => { for (const ws of wss.clients) { if (!alive.has(ws)) { ws.terminate(); continue; } alive.delete(ws); ws.ping(); } }, HEARTBEAT_MS);
 wss.on('connection', (ws, req) => {
-  if (new URL(req.url ?? '/', 'http://local').searchParams.get(SNAPSHOT_COMPRESSION_PARAM) === '1') compressedSockets.add(ws);
+  const params = new URL(req.url ?? '/', 'http://local').searchParams;
+  if (params.get(SNAPSHOT_COMPRESSION_PARAM) === '1') compressedSockets.add(ws);
+  // A tab opened before doors existed ignores their state, predicts free movement and
+  // gets pushed back by the server. Non-browser simulation peers have no renderer.
+  const outdatedRenderer = req.headers.origin !== undefined && params.get('doors') !== DOOR_PROTOCOL;
   ws.on('error', () => ws.terminate());
   alive.add(ws); ws.on('pong', () => alive.add(ws));
   const bucket = { tokens: MESSAGE_BURST, at: Date.now() };
@@ -1484,6 +1491,10 @@ wss.on('connection', (ws, req) => {
     const session=sessions.get(ws);
 
     if (msg.type==='create' || msg.type==='join') {
+      if (outdatedRenderer) {
+        send(ws,{type:'error',text:'This tab needs the latest door update. Refresh the page and rejoin so you can see and open doors.'});
+        return;
+      }
       if (session) { send(ws,{type:'error',text:'Already joined'}); return; }
       const name=sanitizeName(msg.name);
       let roomCode = msg.type==='create' ? code() : (typeof msg.roomCode==='string'?msg.roomCode:'').trim().toUpperCase();

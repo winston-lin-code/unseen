@@ -15,7 +15,7 @@ import { FEAR_TERRIFIED, PREY_RANGE, hauntTarget } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
 import { isSoloSandbox, buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, shouldBlockBrowserKey } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
-import { SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
+import { DOOR_PROTOCOL, SNAPSHOT_COMPRESSION_PARAM } from '../shared/protocol';
 import type { Mode } from '../shared/protocol';
 import { type WeaponKind } from '../shared/wave3';
 import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
@@ -223,7 +223,9 @@ function connect(name:string,action:'create'|'join',code='') {
   const wsUrl=buildWebSocketUrl(location);
   // Compressed snapshots (see SNAPSHOT_COMPRESSION_PARAM) when the browser can inflate raw DEFLATE.
   const canInflate=typeof DecompressionStream==='function';
-  const url=new URL(wsUrl);if(canInflate)url.searchParams.set(SNAPSHOT_COMPRESSION_PARAM,'1');
+  const url=new URL(wsUrl);
+  url.searchParams.set('doors',DOOR_PROTOCOL);
+  if(canInflate)url.searchParams.set(SNAPSHOT_COMPRESSION_PARAM,'1');
   try{socket=new WebSocket(url.toString());socket.binaryType='arraybuffer';}catch{showConnectionFailure('Could not open a connection to the game server. Check the server address and try again.');return;}
   const connection=socket;
   socket.addEventListener('open',()=>{const msg:ClientMessage=action==='create'?{type:'create',name:displayName}:{type:'join',name:displayName,roomCode:code.trim().toUpperCase()};if(connection.readyState===WebSocket.OPEN)connection.send(JSON.stringify(msg));});
