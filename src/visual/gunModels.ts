@@ -228,14 +228,21 @@ function sculptRifle(g: Gunsmith, mag: Gunsmith, action: Gunsmith): void {
   }
   // Continuous top rail.
   g.rail('metal', STEEL, -0.05, 0.458, 0.0565);
-  // Sights: rear aperture and a hooded front post on the same line (y 0.1).
+  // Hooded open sight with an adjustable base, protected aperture and two witness marks.
   const line = 0.1;
-  g.box('metal', STEEL_DARK, [0.026, 0.012, 0.03], [0, 0.0665, -0.022], { bevel: 0.003 });
-  g.along('metal', STEEL_DARK, [[-0.0105, 0.068], [0.0105, 0.068], [0.013, 0.088, 0.003], [0.013, 0.112, 0.007], [-0.013, 0.112, 0.007], [-0.013, 0.088, 0.003]], -0.03, -0.0245, { bevel: 0.0012, holes: [slot(0, line, 0.0125, 0.0125)] });
-  g.pin('metal', STEEL_WORN, 0.0045, 0.033, 0.074, -0.02);
+  g.box('metal', STEEL_DARK, [.054,.012,.065], [0,.068,.032], {bevel:.003});
+  g.box('metal', POLYMER_DARK, [.047,.014,.048], [0,.08,.032], {bevel:.003});
+  g.along('metal', 0x30373a, [[-.026,.079],[.026,.079],[.026,.116,.009],[-.026,.116,.009]], .018,.042,
+    {bevel:.0012, holes:[[[-.02,.087],[-.02,.11,.005],[.02,.11,.005],[.02,.087]]]});
+  for (const side of [-1,1]) {
+    g.box('metal',0xefe6b6,[.006,.002,.001],[side*.014,.083,.0175],{bevel:0});
+    g.pin('metal',STEEL_WORN,.004,.003,.069,.022,side*.027);
+  }
+  g.pin('metal', BLACK,.008,.007,.092,.03,-.027).pin('metal', STEEL_WORN,.005,.001,.092,.03,-.031);
   g.box('metal', STEEL_DARK, [0.026, 0.012, 0.028], [0, 0.0665, 0.43], { bevel: 0.003 });
   for (const x of [-1, 1]) g.side('metal', STEEL_DARK, [[0.418, 0.068], [0.443, 0.068], [0.437, 0.106, 0.003], [0.426, 0.109, 0.003]], 0.0028, x * 0.0105, { bevel: 0.0008 });
   g.box('metal', STEEL_WORN, [0.0028, 0.032, 0.0035], [0, line - 0.016, 0.431], { bevel: 0.0006 });
+  g.box('metal',0xff9440,[.0035,.006,.004],[0,line-.002,.43],{bevel:.0004});
   // Barrel, gas block and slotted flash hider.
   g.lathe('metal', STEEL_DARK, [[0.45, 0.0105], [0.53, 0.0105], [0.533, 0.0088], [0.652, 0.0088]], bore);
   g.lathe('metal', STEEL, [[0.482, 0.009], [0.482, 0.0145], [0.516, 0.0145], [0.516, 0.009]], bore).box('metal', STEEL, [0.012, 0.012, 0.03], [0, bore + 0.015, 0.499]);
@@ -287,6 +294,14 @@ function sculptShotgun(g: Gunsmith, _mag: Gunsmith, action: Gunsmith): void {
   // Twin action bars, brass bead.
   for (const x of [-1, 1]) g.box('metal', STEEL_WORN, [0.0022, 0.009, 0.16], [x * 0.0165, tube - 0.001, 0.265], { bevel: 0.0005 });
   g.box('metal', STEEL_DARK, [0.005, 0.004, 0.012], [0, 0.0665, 0.802]).lathe('metal', BRASS, [[0.797, 0.0001], [0.798, 0.0025], [0.802, 0.0034], [0.806, 0.0025], [0.807, 0.0001]], 0.0705, 0, 10);
+  // Ventilated rib, twin rear guides and a fibre bead over the barrel.
+  for(let i=0;i<9;i++) g.box('metal', STEEL_DARK,[.008,.009,.019],[0,.063,.223+i*.069]);
+  g.box('metal', STEEL_DARK,[.01,.003,.579],[0,.068,.497]);
+  for(const x of [-1,1]){
+    g.box('metal', BLACK,[.008,.009,.023],[x*.009,.07,.053],{bevel:.001});
+    g.box('metal', BRASS,[.004,.003,.001],[x*.009,.071,.041]);
+  }
+  g.box('metal',0xf0b555,[.005,.005,.018],[0,.072,.79],{bevel:.001});
   // Shell carrier on the left, where the shooter can count them.
   g.side('metal', STEEL_DARK, [[0.05, 0.0, 0.004], [0.192, 0.0, 0.004], [0.192, 0.044, 0.004], [0.05, 0.044, 0.004]], 0.004, -0.0245, { bevel: 0.001 });
   for (let i = 0; i < 5; i++) {
@@ -324,11 +339,16 @@ function sculptPistol(frame: Gunsmith, mag: Gunsmith, slide: Gunsmith): void {
   g.lathe('metal', BLACK, [[front - 0.001, 0.0095], [front + 0.0004, 0.0095], [front + 0.0004, 0.006]], bore, 0, 20);
   g.lathe('metal', STEEL_WORN, [[front - 0.004, 0.0078], [front + 0.0065, 0.0078], [front + 0.008, 0.007], [front + 0.008, 0.0054], [front - 0.02, 0.005], [front - 0.021, 0.0001]], bore, 0, 20);
   g.lathe('metal', STEEL_WORN, [[front - 0.004, 0.0038], [front + 0.0018, 0.0038], [front + 0.0025, 0.003], [front + 0.0025, 0.0001]], 0.0243, 0, 12);
-  // Sights on one line, three pale dots.
+  // Stepped rear plate, cut lines and a high-contrast front blade.
+  for (const x of [-1,1]) {
+    g.box('metal',0x343e48,[.005,.022,.002],[x*.009,.031,back-.0003]);
+    for(let i=0;i<4;i++)g.box('metal',STEEL_WORN,[.004,.001,.001],[x*.009,.026+i*.003,back-.0016],{bevel:0});
+    g.box('metal',STEEL_WORN,[.001,.0014,.138],[x*.011,.053,.052],{bevel:0});
+  }
   const line = 0.0625;
   g.side('metal', STEEL_DARK, [[front - 0.016, 0.054], [front - 0.006, 0.054], [front - 0.008, line, 0.001], [front - 0.015, line]], 0.0038, 0, { bevel: 0.0005 });
   g.along('metal', STEEL_DARK, [[-0.0105, 0.054], [0.0105, 0.054], [0.0095, line], [0.0026, line], [0.0026, 0.0572], [-0.0026, 0.0572], [-0.0026, line], [-0.0095, line]], back + 0.004, back + 0.014, { bevel: 0.0006 });
-  g.lathe('metal', SIGHT_DOT, [[front - 0.0164, 0.0001], [front - 0.0163, 0.0013], [front - 0.0155, 0.0013]], 0.0597, 0, 8);
+  g.lathe('metal', 0xff983c, [[front - 0.0164, 0.0001], [front - 0.0163, 0.0018], [front - 0.0155, 0.0018]], 0.0597, 0, 8);
   for (const x of [-1, 1]) g.lathe('metal', SIGHT_DOT, [[back + 0.0036, 0.0001], [back + 0.0037, 0.0013], [back + 0.0045, 0.0013]], 0.0595, x * 0.0061, 8);
   g = frame;
   // What shows when the slide is back: the barrel and its block.
@@ -483,9 +503,9 @@ function viewMaterials() {
   // Gloves: cloth, not metal, so the soft shading of the bare hands and a fine weave.
   const hands = addGrain(new THREE.MeshMatcapMaterial({ vertexColors: true, color: new THREE.Color().setScalar(0.85), matcap: skinMatcap(), fog: false }), 'polymer');
   return firstPersonMaterials = {
-    metal: make('metal', 1.25, gunMatcap(['#d8dbdd', '#a0a4a7', '#777b7e', '#4e5255', '#414345'], [[40, 22, 30, '255,255,255', 0.75], [6, 70, 34, '170,195,215', 0.3], [104, 112, 40, '190,150,110', 0.22]])),
+    metal: make('metal', 1.48, gunMatcap(['#d8dbdd', '#a0a4a7', '#777b7e', '#4e5255', '#414345'], [[40, 22, 30, '255,255,255', 0.75], [6, 70, 34, '170,195,215', 0.3], [104, 112, 40, '190,150,110', 0.22]])),
     polymer: make('polymer', 1.55, gunMatcap(['#b4b7b9', '#93979a', '#74787b', '#54575a', '#424446'], [[42, 30, 46, '235,240,245', 0.35], [4, 70, 30, '160,185,205', 0.2]])),
-    wood: make('wood', 1.1, gunMatcap(['#c9c0b4', '#a0968a', '#756c62', '#4c4640', '#3a3531'], [[44, 26, 26, '255,240,220', 0.5], [4, 70, 30, '140,165,190', 0.2]])),
+    wood: make('wood', 1.33, gunMatcap(['#c9c0b4', '#a0968a', '#756c62', '#4c4640', '#3a3531'], [[44, 26, 26, '255,240,220', 0.5], [4, 70, 30, '140,165,190', 0.2]])),
     hands,
   };
 }
@@ -505,8 +525,8 @@ export function createViewWeaponModel(kind: WeaponKind): ViewWeaponModel {
 }
 
 /** First-person pose per weapon: where it rests relative to the camera. */
-export const HOLD: Record<WeaponKind, { x: number; y: number; z: number; scale: number }> = {
-  rifle: { x: 0.21, y: -0.21, z: -0.4, scale: 0.85 },
-  shotgun: { x: 0.22, y: -0.215, z: -0.38, scale: 0.85 },
-  pistol: { x: 0.17, y: -0.16, z: -0.38, scale: 1.15 },
+export const HOLD: Record<WeaponKind, { x: number; y: number; z: number; scale: number; yaw: number; cant: number }> = {
+  rifle: { x: 0.183, y: -0.19, z: -0.385, scale: 0.93, yaw: 0.115, cant: 0.035 },
+  shotgun: { x: 0.195, y: -0.193, z: -0.382, scale: 0.94, yaw: 0.108, cant: 0.045 },
+  pistol: { x: 0.141, y: -0.151, z: -0.366, scale: 1.24, yaw: 0.138, cant: 0.04 },
 };

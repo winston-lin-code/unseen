@@ -582,6 +582,11 @@ function updateGameInfo(local:PlayerState) {
     if(entityPlayer.revealUntil>now)chips.push(['warn','The Unseen shows itself']);
   }
   if(local.role==='human'){
+    if(local.alive && local.interferenceAt!==undefined && snapshot.omen?.kind!=='flicker'){
+      const seconds=Math.ceil((local.interferenceAt-now)/1000);
+      chips.push(['warn',seconds>0 ? `Spread out · Extra battery drain in ${seconds}s`
+        : local.flashlightOn ? 'Group drain · Spread out or switch off with F' : 'Grouped · Keep light off to recharge']);
+    }
     const snuffing=activeWardChannels(snapshot,'entity');
     if(snuffing.length)chips.push(['danger',`Snuffing: ${[...new Set(snuffing.map(c=>c.label))].join(', ')}`]);
   }
@@ -994,6 +999,13 @@ function tryFire(){
   const me=localPlayer();const weapon=me?.weapon?.equipped as WeaponKind|undefined;
   if(!weapon||!isSoldier())return;
   if(!feel.onLocalFire(weapon))return;
+  if(!reducedMotion && cameraMotion!=='reduced'){
+    // The four bars spread, leaving the centre dot fixed on the aim point.
+    const reticle=hudEl.querySelector<HTMLElement>('.crosshair.soldier');
+    const size=weapon==='shotgun'?42:weapon==='pistol'?34:31;
+    reticle?.animate([{width:size+'px',height:size+'px'},{width:'24px',height:'24px'}],
+      {duration:weapon==='shotgun'?310:weapon==='pistol'?180:110,easing:'ease-out'});
+  }
   // Remotes are drawn this far behind the server clock: let the server rewind to what we saw.
   send({type:'fire',yaw,pitch,viewTime:feel.viewTime??Date.now()+serverTimeOffset,weapon});
 }

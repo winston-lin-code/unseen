@@ -4,6 +4,7 @@
  * hangs from the camera at a reduced scale, which looks the same but keeps it out of nearby walls.
  */
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import type { ToolKind, WeaponKind } from '../../shared/wave3';
 import type { TextureLibrary } from './textures';
@@ -47,7 +48,7 @@ class Sculpt {
   }
   *steps(): Generator<void, THREE.BufferGeometry> {
     const made: THREE.BufferGeometry[] = [];
-    for (const p of this.parts) made.push(p instanceof THREE.BufferGeometry ? p : yield* p);
+    for (const p of this.parts) made.push('next' in p ? yield* p : p);
     const parts = made.map((p) => (p.index ? p.toNonIndexed() : p)), merged = mergeGeometries(parts)!;
     for (const p of made) p.dispose();
     merged.userData.shared = true;
@@ -104,15 +105,50 @@ function torchModel(s: Sculpt): void {
   s.box(0.011, 0.006, 0.022, 0xa53a2c, [0, 0.021, -0.066]);
 }
 
+/** The camera and hand share a frame. The index rests on the shutter, the thumb on
+ * the rear pad and the other fingers curl around the front of the left grip. */
+function instantCamera(s: Sculpt): void {
+  const rubber = 0x1d2124, chrome = 0xb8afa0;
+  const body = (w:number,h:number,d:number,r:number,color:number,at:P3) =>
+    s.add(new RoundedBoxGeometry(w,h,d,2,r), color, at);
+  body(.142,.088,.055,.007,0x383c3c,[0,0,0]);
+  body(.144,.023,.056,.004,chrome,[0,.034,0]);
+  body(.143,.014,.057,.004,rubber,[0,-.038,0]);
+  body(.037,.079,.068,.009,rubber,[-.055,-.003,-.003]);
+  s.rod(.031,.03,.031,rubber,[.011,0,-.04]).rod(.026,.026,.008,chrome,[.011,0,-.058]);
+  // Film door with a recessed label and a window for the cartridge.
+  body(.098,.054,.006,.003,0x16191a,[.015,-.005,.029]);
+  body(.093,.05,.005,.002,0x3e4345,[.015,-.005,.032]);
+  s.box(.045,.019,.002,0x17191b,[.014,-.005,.035]).box(.039,.014,.002,0xd2c5a6,[.014,-.005,.036]);
+  for (let i=0;i<4;i++) s.box(.004,.014,.001,[0xbf513a,0xd49032,0xe5bd66,0x38888a][i],[-.003+i*.004,-.005,.0375]);
+  for (const y of [-.002,-.007]) s.box(.015,.0016,.001,rubber,[.021,y,.0375]);
+  // Raised optical finder, flash housing, ready light, winding wheel and shutter.
+  body(.038,.024,.022,.005,rubber,[.009,.035,.032]);
+  s.box(.027,.013,.003,0x698389,[.009,.035,.043]).box(.023,.01,.003,0x142434,[.009,.035,.045]);
+  body(.036,.025,.031,.004,0x4c5257,[.046,.051,-.006]);
+  s.box(.031,.018,.003,0xf6edd5,[.046,.051,-.022]);
+  s.rod(.003,.003,.003,0x88eead,[.034,.035,.029]);
+  s.post(.012,.007,rubber,[.044,.046,.017]).post(.0105,.002,chrome,[.044,.05,.017]);
+  s.post(.009,.004,rubber,[-.048,.046,-.006]).post(.007,.004,0xbf3926,[-.048,.05,-.006]);
+  const f = new Flesh(), wrist:P3 = [-.085,-.039,.05];
+  f.mass([[-.082,.028,.009],[-.085,-.012,.013],wrist],[.014,.017,.019],SKIN);
+  f.mass([[-.077,.015,.033],wrist],[.014,.018],SKIN_DARK);
+  f.finger([[-.083,.028,.007],[-.078,.052,.002],[-.062,.062,-.004],[-.048,.059,-.006]],[.011,.01,.009,.008],SKIN);
+  for(let i=0;i<3;i++){
+    const y=.015-i*.019, r=.0095-i*.0006;
+    f.finger([[-.084,y,.004],[-.082,y,-.028],[-.068,y,-.045],[-.044-i*.004,y+.002,-.044]],[r*1.15,r,r*.94,r*.85],SKIN);
+  }
+  f.finger([[-.083,-.018,.039],[-.069,.001,.047],[-.06,.019,.044],[-.047,.025,.041]],[.014,.012,.011,.009],SKIN);
+  f.claw([[-.056,.021,.053],[-.048,.025,.05]],[.005,.004],BARE.nail!);
+  s.flesh(f);
+  forearm(s,wrist,[-.16,-.225,.33],BARE);
+}
+
 type Held = ToolKind | 'flare' | 'radio';
 const TILT: P3 = [-0.35, 0, 0];
 /** Tools stand on the origin and face the player's back. */
 const TOOL_SCULPTS: Record<Held, (s: Sculpt) => void> = {
-  camera: (s) => {
-    s.box(0.13, 0.078, 0.05, 0x23262a, [0, 0.05, 0]).box(0.132, 0.02, 0.052, 0x8a8f94, [0, 0.082, 0]);
-    s.rod(0.027, 0.03, 0.045, 0x15171a, [0.008, 0.045, -0.045]).box(0.036, 0.022, 0.022, 0xd8dde0, [-0.036, 0.1, -0.006]);
-    s.box(0.034, 0.024, 0.003, 0x0c0e10, [0.004, 0.07, 0.0265]).box(0.06, 0.03, 0.003, 0x5c7f8c, [0.004, 0.036, 0.0265]).ball(0.007, 0xb03a2c, [0.045, 0.095, 0]);
-  },
+  camera: instantCamera,
   scanner: (s) => {
     s.box(0.078, 0.125, 0.03, 0x3b4430, [0, 0.07, 0], TILT).box(0.06, 0.052, 0.004, 0x9fe6b0, [0, 0.09, 0.022], TILT).box(0.05, 0.004, 0.003, 0x24402c, [0, 0.092, 0.0245], TILT);
     for (let i = 0; i < 3; i++) s.box(0.012, 0.01, 0.006, i ? 0x1c2118 : 0xb4542c, [(i - 1) * 0.02, 0.043, 0.007 + 0.017], TILT);
@@ -341,7 +377,7 @@ export class HandsView {
     this.torchHand.visible = this.mode === 'torch';
     this.bareRight.visible = this.mode === 'lantern';
     this.openRight.visible = carry;
-    this.toolLeft.visible = !!held;
+    this.toolLeft.visible = !!held && held !== 'camera';
     this.openLeft.visible = !held;
     this.claws.root.visible = claws;
     this.right.visible = this.left.visible = !claws;
@@ -367,7 +403,11 @@ export class HandsView {
       else { R.position.set(0.235 - 0.05 * f + bx, -0.215 + 0.035 * f + by, -0.42 - 0.07 * f); R.rotation.set(0.06, 0.1, 0); }
       L.position.set(-0.27 + bx, (held ? -0.32 : -0.33) - by * 0.7, -0.5); L.rotation.set(held ? 0.08 : 0.3, held ? 0.22 : -0.25, held ? 0.06 : 0.2);
     }
-    if (held === 'radio') { L.position.x += 0.1 * this.talk; L.position.y += 0.13 * this.talk; L.position.z += 0.05 * this.talk; L.rotation.z -= 0.22 * this.talk; L.rotation.y += 0.12 * this.talk; }
+    if (held === 'camera') {
+      const raise = g === 'tool' ? gestureArc(t) * (0.5 + 0.5 * calm) : 0;
+      L.position.set(-0.227 + bx + 0.15 * raise, -0.243 - by * 0.7 + 0.137 * raise, -0.429 + 0.025 * raise);
+      L.rotation.set(-0.24 + 0.2 * raise, 0.28 - 0.24 * raise, -0.105 + 0.095 * raise);
+    } else if (held === 'radio') { L.position.x += 0.1 * this.talk; L.position.y += 0.13 * this.talk; L.position.z += 0.05 * this.talk; L.rotation.z -= 0.22 * this.talk; L.rotation.y += 0.12 * this.talk; }
     else if (g) this.pose(g, t, calm);
     R.position.x += this.swayX; L.position.x += this.swayX;
     R.position.y += this.swayY - drop; L.position.y += this.swayY - drop;

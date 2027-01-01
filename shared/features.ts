@@ -53,6 +53,10 @@ export const REVIVE_RANGE = 2;
 export const REVIVE_CHANNEL_MS = 3000;
 export const REVIVE_HEALTH_FRACTION = 0.4;
 // Flashlight
+// A brief rendezvous is free. Sustained grouping interferes with powered flashlights in Hunt.
+export const CROWD_RADIUS = 4;
+export const CROWD_GRACE_MS = 6000;
+export const CROWD_DRAIN_MULTIPLIER = 1.75;
 export const BATTERY_DRAIN_SECONDS = 160;
 export const BATTERY_RECHARGE_SECONDS = 45;
 export const BATTERY_RELIGHT_MIN = 0.15;
@@ -184,16 +188,16 @@ export interface FlashlightState { wanted: boolean; battery: number }
  * Returns whether the light is effectively on after the step.
  */
 export type LightRegion = 'lit' | 'dark' | 'none';
-export function stepFlashlight(state: FlashlightState, dtSeconds: number, blackedOut: boolean, alive = true, focusing = false, region: LightRegion = 'none'): boolean {
+export function stepFlashlight(state: FlashlightState, dtSeconds: number, blackedOut: boolean, alive = true, focusing = false, region: LightRegion = 'none', interference = false): boolean {
   const dt = Math.max(0, Number.isFinite(dtSeconds) ? dtSeconds : 0);
   const on = state.wanted && alive && !blackedOut && state.battery > 0;
   if (on) {
-    if (region === 'lit' && !focusing) {
+    if (region === 'lit' && !focusing && !interference) {
       // Ward light trickle-charges a lit flashlight.
       state.battery = Math.min(1, state.battery + LIT_REGION_BATTERY_GAIN_PER_SECOND * dt);
       return true;
     }
-    const drain = (focusing ? FOCUS_DRAIN_MULTIPLIER : 1) * (region === 'dark' ? DARK_BATTERY_DRAIN_MULTIPLIER : 1);
+    const drain = (interference ? CROWD_DRAIN_MULTIPLIER : 1) * (focusing ? FOCUS_DRAIN_MULTIPLIER : 1) * (region === 'dark' ? DARK_BATTERY_DRAIN_MULTIPLIER : 1);
     state.battery = Math.max(0, state.battery - dt * drain / BATTERY_DRAIN_SECONDS);
     if (state.battery <= 0) { state.battery = 0; state.wanted = false; return false; }
     return true;

@@ -294,3 +294,14 @@ describe('FeelController wave 3', () => {
     expect(world.resetWave3).toHaveBeenCalled();
   });
 });
+
+it('keeps predicted automatic fire on the server cadence across a held burst', () => {
+  const {world,audio}=fakes();
+  const feel=createFeelController(world,audio);
+  feel.onSnapshot(snapshot(1000,[soldier()]),'me',0);
+  const shots:number[]=[];
+  for(let ms=0;ms<=2200;ms+=5)if(feel.onLocalFire('rifle',ms))shots.push(ms);
+  expect(shots.length).toBe(21);
+  expect(shots.at(-1)).toBeGreaterThanOrEqual(2192);
+  expect(audio.shot).toHaveBeenCalledTimes(shots.length);
+});

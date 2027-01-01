@@ -52,6 +52,8 @@ export interface PlayerState {
   echo?: boolean;
   /** Human is carrying a ward flame (lantern): a visible beacon that kindles unlit wards. */
   lantern?: boolean;
+  /** Hunt server time when staying in a tight group starts costing extra battery. */
+  interferenceAt?: number;
   // ---- Wave 3 (shared/wave3.ts) ----
   /** Lobby choice (Hunt humans). Server-validated. */
   tool?: ToolKind;

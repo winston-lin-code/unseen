@@ -8,7 +8,7 @@ import { PREY_RANGE, HAUNT_COOLDOWN_MS } from '../../shared/fear';
 import { LEAP_COST } from '../../shared/unseenMove';
 import { reelHeadline } from '../reel/reelMath';
 import { MAP_IDS, getMap } from '../../shared/maps/registry';
-import { AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, FLARE_RANGE, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
+import { CROWD_GRACE_MS, CROWD_RADIUS, AMBUSH_STILL_MS, BIND_RANGE, BLACKOUT_RADIUS, FLARE_RANGE, LANTERN_GUTTER_MS, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../../shared/features';
 import { DEFAULT_TOOL, NEXT_ROUND_MS, PRIMARY_WEAPONS, PURGE_ROUND_MS, TOOL_KINDS, type PrimaryWeapon, type ToolKind } from '../../shared/wave3';
 import { type ContainmentView, type InteractionPrompt, type KeycapSlot, type LightView, loadoutLabel, resolveRoundWinner, roleDisplayName, secondsText, TOOL_COPY, type WardDisplayState, WEAPON_COPY } from './hudState';
 import { icon, keycapIcon, toolIcon } from './icons';
@@ -199,6 +199,7 @@ const HOW_TO_PLAY=`<ol class="howto-steps">
 <li><strong>One player is the Unseen</strong>, nearly invisible. Everyone else works together against it.</li>
 <li><strong>Hunt: carry the flame.</strong> <kbd>E</kbd> at a lit ward takes a flame, <kbd>E</kbd> at a dark ward places it. A dropped lantern dies in ${secondsText(LANTERN_GUTTER_MS)}. The Unseen snuffs wards with <kbd>E</kbd>. ${winSentence('hunt','humans')} ${winSentence('hunt','entity')}</li>
 <li><strong>Hunt: light is the weapon.</strong> Hold <kbd>Right-click</kbd> to focus your beam and <kbd>Click</kbd> to flare: both burn its veil. Once it is <strong>unveiled</strong>, get within ${BIND_RANGE} m and press <kbd>E</kbd> to bind it.</li>
+<li><strong>Hunt in pairs.</strong> When three or more survivors stay within ${CROWD_RADIUS} m of each other for ${secondsText(CROWD_GRACE_MS)}, their flashlights drain faster even near lit wards. Spread out or switch them off to recharge.</li>
 <li><strong>Hunt: tools.</strong> Pick one in the lobby, use it with <kbd>G</kbd>. The fallen become <strong>Echoes</strong> who can ping the Unseen with <kbd>Q</kbd> until a friend revives them with <kbd>E</kbd>.</li>
 <li><strong>Purge: soldiers vs the Unseen.</strong> <kbd>Click</kbd> fire, <kbd>R</kbd> reload, <kbd>Q</kbd> swap, <kbd>G</kbd> trip alarm. Empty magazines reload automatically if you have spare ammo. ${winSentence('purge','humans')} ${winSentence('purge','entity')} Nobody is revived. Whoever kills the Unseen plays it next, and the next round starts by itself after ${secondsText(NEXT_ROUND_MS)}.</li>
 <li><strong>Playing the Unseen:</strong> <kbd>Space</kbd> leaps where you look and you stick to the wall or ceiling you hit: <kbd>WASD</kbd> crawls, <kbd>Space</kbd> leaps off, <kbd>C</kbd> lets go. Tap <kbd>Space</kbd> just as you stick to chain leaps for less stamina. <kbd>Click</kbd> slashes. <kbd>F</kbd> kills the lights, <kbd>Q</kbd> fakes footsteps. In Purge, <kbd>E</kbd> on a body feeds and heals you, <kbd>Right-click</kbd> winds up a killing stab, <kbd>G</kbd> throws a pipe bomb and <kbd>R</kbd> senses soldiers through walls while you keep still.</li>

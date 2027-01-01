@@ -5,9 +5,10 @@
  */
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
-import type { DecorKind, GrayboxMap, MapDecor, MapSign, ShipDecorKind } from '../../shared/maps/types';
+import type { DecorKind, GrayboxMap, MapBox, MapDecor, ShipDecorKind } from '../../shared/maps/types';
 import { groundAt } from '../../shared/maps/mapRules';
-import { hash01 } from './mapMood';
+import { FACING, mountSign, mountingSurfaces, wallProp, type SignMount } from './mounts';
+import { ceilingAt, ceilingPlanes, hash01 } from './mapMood';
 import { shipKinds } from './shipDressing';
 import { decorHere, isHollowLane } from './hollowLane';
 
@@ -320,7 +321,13 @@ const DRAW: Record<DecorKind | ShipDecorKind, Draw> = {
   },
   clownMouth(k) {
     // A face as tall as the building; you walk in between the teeth.
-    k.add(new THREE.CircleGeometry(4.3, 40), 0xe8ded0, 0, 4.1, 0.03);
+    // Leave an actual opening behind the lip trim, including its lower vertical legs.
+    const face = new THREE.Shape(), angle = Math.acos(2.82 / 4.3);
+    face.absarc(0, 4.1, 4.3, -angle, Math.PI + angle, false);
+    face.lineTo(-2.82, 1.35);
+    face.absarc(0, 1.35, 2.82, Math.PI, 0, true);
+    face.closePath();
+    k.add(new THREE.ShapeGeometry(face, 24), 0xe8ded0, 0, 0, 0.03);
     k.add(new THREE.RingGeometry(2.5, 3.15, 36, 1, 0, Math.PI), 0xc0202c, 0, 1.35, 0.08); for (const s of [-1, 1]) k.box(0.65, 1.4, 0.05, 0xc0202c, s * 2.82, 0.7, 0.08);
     for (let i = 0; i < 7; i++) { const a = (i + 0.5) / 7 * Math.PI; k.add(new THREE.ConeGeometry(0.24, 0.62, 4), 0xefe8d4, Math.cos(a) * 2.35, 1.35 + Math.sin(a) * 2.35, 0.14, 0, 0, a + Math.PI / 2); }
     for (const s of [-1, 1]) { k.add(new THREE.CircleGeometry(0.85, 24).scale(0.8, 1.15, 1), 0x2f4a9a, s * 1.55, 5.9, 0.06); k.ball(0.5, 0xfff2c0, s * 1.5, 5.75, 0.08, 1.1, 1, 1, 0.3); k.ball(0.17, 0x100808, s * 1.42, 5.62, 0.28, 0, 1, 1.4, 0.4); k.box(1.2, 0.16, 0.06, 0x3a1410, s * 1.6, 7.05, 0.1, 0, 0, s * 0.35); k.ball(1.25, 0xd05a1e, s * 4.2, 6, -0.3, 0, 1, 1.1, 0.5); k.ball(1, 0xd05a1e, s * 4.7, 4.6, -0.3, 0, 1, 1, 0.5); }
@@ -536,11 +543,50 @@ const DRAW: Record<DecorKind | ShipDecorKind, Draw> = {
 };
 function figureBust(k: Kit) { k.tube(0.24, 0.32, 0.5, 0x7a2a5a, 0, 1.38, 0.84, 10); k.ball(0.15, 0xd8b898, 0, 1.76, 0.86, 0, 0.9, 1.15, 0.9); k.ball(0.18, 0xb8862c, 0, 1.86, 0.83, 0, 1.05, 0.7, 1); for (const s of [-1, 1]) k.ball(0.02, 0xfff0d0, s * 0.055, 1.78, 1, 2); }
 
-const FACING = { north: 0, south: Math.PI, east: Math.PI / 2, west: -Math.PI / 2 } as const;
+/** Signs share the static dressing mesh. The lettering is a decal on a solid,
+ * edged backboard, with the supporting structure visible from behind as well. */
+function signBoard(kit: Kit, mount: SignMount, height: number) {
+  const {sign,rail,postY} = mount, {x,y,z} = sign.position;
+  kit.frame.makeRotationY(FACING[sign.facing]).setPosition(x,y,z);
+  const neon = sign.style === 'neon', small = sign.width < 1;
+  const lip = small ? .015 : .045, w = sign.width + 2*lip, h = height + 2*lip;
+  const depth = small ? .045 : neon ? .16 : .1;
+  const trim = neon ? 0x646068 : sign.style === 'plate' ? 0x967343 : 0x5a4231;
+  if (rail) {
+    const span = rail[1]-rail[0], mid = (rail[0]+rail[1])/2;
+    kit.box(span,h*.72,.19,0x35373b,mid,0,-.065);
+    for (const side of [-1,1]) {
+      kit.box(span,.055,.22,trim,mid,side*h*.35,-.065);
+      kit.box(.14,h+.17,.09,0x24272d,mid+side*(span/2-.08),0,.039);
+    }
+  }
+  if (sign.id === 'sign-gate') {
+    for (const side of [-1,1]) {
+      kit.box(.24,y,.28,0x8f3634,side*(w/2+.22),-y/2,-.13);
+      kit.box(.38,.5,.4,0x423735,side*(w/2+.22),.25-y,-.13);
+    }
+  }
+  if (postY !== undefined) {
+    for (const side of [-1,1]) {
+      const u = side*w*.35;
+      kit.box(.085,Math.abs(y-postY)+.06,.095,0x3c4243,u,(postY-y)/2,0);
+      kit.box(.22,.12,.18,trim,u,postY-y,0);
+    }
+  }
+  kit.box(w,h,depth+.012,neon ? 0x161e25 : 0x382b24,0,0,depth/2-.006);
+  for (const side of [-1,1]) {
+    kit.box(w,lip,depth+.01,trim,0,side*(h-lip)/2,depth/2);
+    kit.box(lip,h-2*lip,depth+.01,trim,side*(w-lip)/2,0,depth/2);
+    if(neon) kit.box(w-.14,.012,.014,sign.color,0,side*(h/2-lip*.6),depth+.01,0,0,0,.65);
+  }
+  return depth + .006;
+}
+
+
 const ROWS = 16;
 
 /** All signs of one kind share an atlas: one texture, one draw call. */
-function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undefined {
+function signAtlas(kit: Kit, signs: SignMount[], neon: boolean): THREE.Mesh | undefined {
   if (!signs.length) return undefined;
   const width = 1024, row = 64, columns = Math.ceil(signs.length / ROWS), cell = width / columns;
   const rows = Math.ceil(signs.length / columns);
@@ -548,7 +594,8 @@ function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undef
   const ctx = canvas.getContext('2d')!;
   ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
   const planes: THREE.BufferGeometry[] = [];
-  signs.forEach((s, i) => {
+  signs.forEach((mount, i) => {
+    const s = mount.sign;
     const cx = (i % columns) * cell, cy = Math.floor(i / columns) * row, css = `#${s.color.toString(16).padStart(6, '0')}`;
     const font = s.style === 'neon' ? 'italic 700 44px "Brush Script MT","Segoe Script",cursive' : s.style === 'plate' ? '700 46px Georgia,serif' : '700 38px "Rockwell","Courier New",serif';
     ctx.font = font;
@@ -559,9 +606,12 @@ function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undef
     if (s.style === 'neon') { ctx.shadowColor = css; ctx.shadowBlur = 12; ctx.fillText(s.text, cx + cell / 2, cy + row / 2 + 2, used - 30); ctx.shadowBlur = 3; ctx.fillStyle = '#fff6ec'; ctx.globalAlpha = 0.3; }
     ctx.fillText(s.text, cx + cell / 2, cy + row / 2 + 2, used - 30);
     ctx.globalAlpha = 1; ctx.shadowBlur = 0;
-    const plane = new THREE.PlaneGeometry(s.width, s.width * row / used), uv = plane.getAttribute('uv') as THREE.BufferAttribute;
+    // Keep short names inside their fascia, especially above a second marquee.
+    const height = Math.min(s.width * row / used, s.id === 'sign-orpheum' ? .79 : 1.15);
+    const plane = new THREE.PlaneGeometry(s.width, height), uv = plane.getAttribute('uv') as THREE.BufferAttribute;
     for (let v = 0; v < uv.count; v++) uv.setXY(v, (left + uv.getX(v) * used) / width, 1 - (cy + (1 - uv.getY(v)) * row) / canvas.height);
-    plane.rotateY(FACING[s.facing]).translate(s.position.x, s.position.y, s.position.z);
+    const offset = signBoard(kit,mount,height);
+    plane.translate(0,0,offset).rotateY(FACING[s.facing]).translate(s.position.x, s.position.y, s.position.z);
     planes.push(plane);
   });
   const geometry = mergeGeometries(planes, false);
@@ -577,10 +627,26 @@ function signAtlas(signs: readonly MapSign[], neon: boolean): THREE.Mesh | undef
   return mesh;
 }
 
-export function dressPlace(group: THREE.Group, map: GrayboxMap) {
+export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox[]) {
   const kit = new Kit();
-  for (const [index, item] of (map.decor ?? []).entries()) {
+  const surfaces = mountingSurfaces(map,headers);
+  const mallCeilings = map.id === 'starfall-galleria' ? ceilingPlanes(map) : [];
+  for (const [index, authored] of (map.decor ?? []).entries()) {
+    let item = wallProp(authored, surfaces);
+    if (!item) continue;
     if (isHollowLane(map) && decorHere(item.kind)) continue;
+    // Keep the sagging strings clear of storefront lettering. Suspend each end from the roof.
+    if (mallCeilings.length && item.kind === 'lights' && item.to) {
+      const ends = [item, item.to];
+      const heights = ends.map(p => ceilingAt(mallCeilings, p.x, p.z) ?? 9);
+      const height = Math.min(5.9, ...heights);
+      item = { ...item, y: height };
+      kit.frame.identity();
+      for (const [i, end] of ends.entries()) {
+        const drop = heights[i] - height;
+        if (drop > 0) kit.box(0.024, drop, 0.024, 0x24262a, end.x, height + drop / 2, end.z);
+      }
+    }
     const y = (item.y ?? 0) + (item.onWall || item.kind === 'lights' || item.kind === 'streamer' ? 0 : groundAt(map, item.x, item.z)), scale = item.scale ?? 1;
     const frame = new THREE.Matrix4().compose(new THREE.Vector3(item.x, y, item.z), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), item.turn ?? 0), new THREE.Vector3(scale, scale, scale));
     const moving = new THREE.Group();
@@ -603,7 +669,10 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap) {
       if (i < panes) for (const h of [0.08, 2.75]) { const m = u + (long - 0.1) / panes / 2; kit.box(along ? (long - 0.1) / panes : 0.05, 0.05, along ? 0.05 : (long - 0.1) / panes, tint, x + (along ? m : v), base + h, z + (along ? v : m), 0, 0, 0, 0.7); }
     }
   }
-  if (map.decor?.length) group.add(kit.build('dressing'));
-  const signs = map.signs ?? [];
-  for (const mesh of [signAtlas(signs.filter(s => s.style === 'neon'), true), signAtlas(signs.filter(s => s.style !== 'neon'), false)]) if (mesh) group.add(mesh);
+  const signs = (map.signs ?? []).map(s=>mountSign(s,surfaces)).filter((m): m is SignMount => !!m);
+  for (const neon of [true,false]) {
+    const mesh = signAtlas(kit, signs.filter(m => (m.sign.style === 'neon') === neon), neon);
+    if (mesh) group.add(mesh);
+  }
+  if (map.decor?.length || signs.length) group.add(kit.build('dressing'));
 }

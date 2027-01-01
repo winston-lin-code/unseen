@@ -213,7 +213,8 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   const lane = isHollowLane(map);
   if (lane) dressHollowLane(group, map, mood.moonDirection);
 
-  const boxes: MapBox[] = [...map.geometry.filter((box) => !box.hidden && !(lane && redrawnHere(box))), ...doorHeaders(map), ...riseBoxes(map)];
+  const headers = doorHeaders(map);
+  const boxes: MapBox[] = [...map.geometry.filter((box) => !box.hidden && !(lane && redrawnHere(box))), ...headers, ...riseBoxes(map)];
   let planned = planMapLights(map, theme, mood);
   if (theme === 'facility' && map.id === 'research-facility') {
     boxes.push(...facilityDressingBoxes(map, ceiling));
@@ -306,8 +307,9 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   glassMesh(darkGlass, false);
 
   // ---- Set dressing and the signs a real place would have (area labels are never drawn) ------
-  dressPlace(group, map);
-  dressWalls(group, map);
+  dressPlace(group, map, headers);
+  dressWalls(group, map, headers);
+  group.add(floorContacts(map));
   if (lane) for (const name of ['dressing', 'architecture']) group.getObjectByName(name)?.traverse((part) => {
     const material = (part as THREE.Mesh).material;
     if (material instanceof THREE.MeshStandardMaterial) laneSurface(material, 'plain');
@@ -510,6 +512,40 @@ export function applyLightStutter(lights: BuiltLight[], time: number, stutter: (
 function seeded(seed: number) {
   let state = seed >>> 0 || 1;
   return () => { state = (Math.imul(state, 1664525) + 1013904223) >>> 0; return state / 0x100000000; };
+}
+
+/** One draw for the soft contact at the foot of walls, shelves and furniture.
+ * A tight inner band and a diffuse outer band follow the actual footprint.
+ * Leave ramps, hanging props and unsupported edges to the lighting rig. */
+export function floorContacts(map: GrayboxMap) {
+  const vertices: number[] = [], rgba: number[] = [], indices: number[] = [];
+  for (const b of map.geometry) {
+    const { x, y, z } = b.position, { x: w, y: h, z: d } = b.size;
+    if (b.hidden || !b.collisionId || h < .28 || Math.min(w,d) < .1) continue;
+    const floor = groundAt(map,x,z);
+    if (Math.abs(y - h/2 - floor) > .09) continue;
+    const feather = Math.min(.43,.12 + h*.12, Math.min(w,d)*1.3);
+    const start = vertices.length/3;
+    for (const [pad, darkness] of [[-.015,.42],[feather*.28,.16],[feather,0]]) {
+      for (const [sx,sz] of [[-1,-1],[-1,1],[1,1],[1,-1]]) {
+        vertices.push(x+sx*(w/2+pad), floor+.029, z+sz*(d/2+pad));
+        rgba.push(.012,.009,.008,darkness);
+      }
+    }
+    for (let ring = start; ring <= start+4; ring+=4) for(let j=0;j<4;j++){
+      const a=ring+j, b=ring+(j+1)%4;
+      indices.push(a,a+4,b+4,a,b+4,b);
+    }
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position',new THREE.Float32BufferAttribute(vertices,3));
+  geometry.setAttribute('color',new THREE.Float32BufferAttribute(rgba,4));
+  geometry.setIndex(indices);
+  const mesh = new THREE.Mesh(geometry,new THREE.MeshBasicMaterial({
+    vertexColors:true, transparent:true, depthWrite:false, polygonOffset:true, polygonOffsetFactor:-1,
+  }));
+  mesh.name = 'floor-contacts';
+  return mesh;
 }
 
 function addGrime(group: THREE.Group, map: GrayboxMap, floors: MapFloor[], textures: TextureLibrary, theme: MapTheme) {

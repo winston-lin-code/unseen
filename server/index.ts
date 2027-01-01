@@ -1,3 +1,4 @@
+import { updateCrowding } from './crowding.js';
 import express from 'express';
 import { createVoiceRelay } from './voice.js';
 import { createServer } from 'node:http';
@@ -184,6 +185,7 @@ function initFeatures(player: PlayerState, mode: Mode) {
   player.focusing = false;
   player.echo = false;
   player.lantern = false;
+  player.interferenceAt = undefined;
 }
 
 /** Five wards per map; the two farthest from the entity's start begin lit. Purge has no wards. */
@@ -776,11 +778,14 @@ function updateFeatures(room: Room, now: number, dt: number) {
   if (room.reactive.length) room.reactive=stepReactives(room.reactive,reactiveObjects(room.mapId),now,voice.snapshotFields(room).voice.mimics.some(m=>!m.onlyFor));
   if (room.machine) room.machine=stepMachine(room.machine,now);
   const machineLit=(p: PlayerState)=>inMachineLight(map,room.machine,p.position,room.blackouts,now);
+  updateCrowding(map, room.mode, humans, now);
   for (const human of humans) {
     const extra=extraFor(human.id);
     const focusing=extra.focusHeld && !!human.flashlightOn && !human.lantern;
     const before=extra.flashlight.battery;
-    human.flashlightOn=stepFlashlight(extra.flashlight,dt,insideBlackout(human.position,room.blackouts,now),human.alive,focusing,machineLit(human) ? 'lit' : lightRegionAt(human.position,room.wards));
+    const interference=!flicker && (human.interferenceAt ?? Infinity)<=now;
+    human.flashlightOn=stepFlashlight(extra.flashlight,dt,insideBlackout(human.position,room.blackouts,now),human.alive,focusing,
+      machineLit(human) ? 'lit' : lightRegionAt(human.position,room.wards),interference);
     // The Lights Stutter: flashlights cost nothing while it lasts (recharge still applies).
     if (flicker) extra.flashlight.battery=Math.max(before,extra.flashlight.battery);
     human.battery=extra.flashlight.battery;

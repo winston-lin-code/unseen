@@ -73,8 +73,11 @@ export class Viewmodel {
     if (!k) return;
     this.sinceShot = 0;
     const feel = WEAPON_FEEL[k];
-    this.kickVel += feel.kickBack * 26;
-    this.pitchVel += feel.kickPitch * 26;
+    // Immediate impulse, then a critically damped return. Bound accumulation
+    // independently of frame rate when firing a full magazine.
+    this.kick = Math.min(feel.kickBack, this.kick + feel.kickBack * .22);
+    this.kickVel += feel.kickBack * feel.recover * 1.75;
+    this.pitchVel += feel.kickPitch * feel.recover * 2.45;
     this.flashT = FLASH_SECONDS;
     this.flashSpread = 0.7 + Math.random() * 0.6;
     this.flashMaterial.map = this.flashMaps[(Math.random() * this.flashMaps.length) | 0];
@@ -100,6 +103,8 @@ export class Viewmodel {
       if (this.raise === 0) {
         if (this.shown) this.models[this.shown].group.visible = false;
         this.shown = this.wanted;
+        this.kick = this.kickVel = this.pitchKick = this.pitchVel = this.flashT = 0;
+        this.sinceShot = 9;
         if (this.shown) this.models[this.shown].group.visible = true;
       }
     } else if (this.shown) this.raise = Math.min(1, this.raise + dt / SWAP_SECONDS);
@@ -132,19 +137,25 @@ export class Viewmodel {
     const pose = reloadMotion(kind, phase);
     const lowered = (1 - this.raise) * 0.32;
 
+    const recoil = this.pitchKick * (reducedMotion ? .32 : 1);
+    const backKick = this.kick * (reducedMotion ? .45 : 1);
     this.pivot.position.set(
       hold.x + bobX + this.swayX + pose.shift[0],
-      hold.y + bobY + this.swayY - lowered + pose.shift[1],
-      hold.z + this.kick + pose.shift[2],
+      hold.y + bobY + this.swayY + recoil * .07 - lowered + pose.shift[1],
+      hold.z + backKick + pose.shift[2],
     );
-    this.pivot.rotation.set(this.pitchKick + pose.turn[0] - (1 - this.raise) * 0.6, this.swayX * 1.5 + pose.turn[1], -pose.turn[2]);
+    this.pivot.rotation.set(recoil + pose.turn[0] - (1 - this.raise) * 0.6, hold.yaw + this.swayX * 1.5 + pose.turn[1], hold.cant + recoil * .23 - pose.turn[2]);
     model.group.scale.setScalar(hold.scale);
     const rest = this.magRest.get(kind)!;
     model.mag.position.set(rest.x + pose.mag[0], rest.y + pose.mag[1], rest.z + pose.mag[2]);
     model.mag.visible = pose.magShown;
     // A shot throws a pistol's slide back for an instant; a shotgun is pumped by hand once it has kicked.
     this.sinceShot += dt;
-    const t = this.sinceShot, cycled = kind === 'pistol' ? Math.max(0, 1 - t / 0.075) : kind === 'shotgun' && t > 0.24 && t < 0.56 ? Math.sin((t - 0.24) / 0.32 * Math.PI) : 0;
+    const t = this.sinceShot;
+    // Snap open, pause at full travel and ease home. Pump and support hand move together.
+    const cycle = kind === 'pistol' ? (t - .022) / .075 : (t - .19) / .36;
+    const cycled = kind === 'pistol' ? 1 - THREE.MathUtils.smoothstep(cycle,0,1)
+      : kind === 'shotgun' ? THREE.MathUtils.smoothstep(cycle,0,.42) - THREE.MathUtils.smoothstep(cycle,.52,1) : 0;
     const back = Math.max(pose.action, phase >= 0 ? 0 : cycled) * ACTION_TRAVEL[kind];
     model.action.position.z = back;
     for (const [name, hand] of Object.entries(model.hands) as [ReloadHand, THREE.Object3D][]) {

@@ -4,7 +4,8 @@
  */
 import * as THREE from 'three';
 import { groundAt } from '../../shared/maps/mapRules';
-import type { GrayboxMap, MapFloor } from '../../shared/maps/types';
+import type { GrayboxMap, MapFloor, MapBox } from '../../shared/maps/types';
+import { doorHeaders } from '../../shared/maps/space';
 import { Kit } from './placeDressing';
 import { hash01 } from './mapMood';
 
@@ -99,9 +100,35 @@ export function lookFor(mapId: string, floorId: string | undefined): WallLook | 
 
 const PICTURES = [0x3a4a3a, 0x5a4030, 0x2c3a4e, 0x54302c, 0x4a4a34];
 
-export function dressWalls(group: THREE.Group, map: GrayboxMap) {
+/** Reveal the thickness of each doorway. Keep the jambs outside the opening
+ * and match the threshold to the floor on raised decks and landings. */
+function doorFrames(kit: Kit, map: GrayboxMap, headers: MapBox[]) {
+  const metal = map.id === 'halcyon-ferry' || map.id === 'starfall-galleria' || map.id === 'sterling-house';
+  const frame = metal ? 0x404850 : 0x483022, edge = metal ? 0x848882 : 0x936936;
+  for (const b of headers) {
+    if (!b.id.endsWith(':header')) continue;
+    const {x,y,z} = b.position, across = b.size.x > b.size.z;
+    const width = across ? b.size.x : b.size.z, depth = across ? b.size.z : b.size.x;
+    const base = groundAt(map,x,z), h = y-b.size.y/2-base;
+    if(h<1.8) continue;
+    kit.frame.makeRotationY(across ? 0 : Math.PI/2).setPosition(x,base,z);
+    kit.box(width+.28,.14,depth+.16,frame,0,h-.066,0);
+    kit.box(width+.34,.035,depth+.19,edge,0,h+.018,0);
+    for (const side of [-1,1]) {
+      kit.box(.12,h,depth+.14,frame,side*(width/2+.06),h/2,0);
+      kit.box(.026,h-.16,depth+.16,edge,side*(width/2+.024),h/2-.08,0);
+      kit.box(.17,.24,depth+.19,frame,side*(width/2+.085),.12,0);
+    }
+    kit.box(width,.024,depth+.055,frame,0,.023,0);
+    for (const side of [-1,1]) kit.box(width,.012,.019,edge,0,.034,side*depth*.45);
+  }
+  kit.frame.identity();
+}
+
+export function dressWalls(group: THREE.Group, map: GrayboxMap, headers = doorHeaders(map)) {
   if (!LOOKS[map.id]) return;
   const kit = new Kit();
+  doorFrames(kit,map,headers);
   const mirrors = map.mirrors ?? [], hung = [...(map.signs ?? []).map(s => ({ x: s.position.x, z: s.position.z, r: s.width / 2 })), ...(map.decor ?? []).filter(d => d.onWall).map(d => ({ x: d.x, z: d.z, r: Math.max(0.7, (d.size?.[0] ?? 1) / 2) })), ...mirrors.map(m => ({ x: m.position.x, z: m.position.z, r: m.width / 2 + 0.2 }))];
   for (const wall of map.geometry) {
     if (!wall.collisionId || (wall.kind !== 'wall' && wall.kind !== 'building') || wall.size.y < 2.8 || wall.material === 'glass' || wall.material === 'vegetation' || wall.position.y - wall.size.y / 2 > 0.1) continue;

@@ -671,8 +671,11 @@ export class FeelController {
       if (this.dedup.claim('dryFire', localNow, 250)) this.audio.dryFire?.();
       return false;
     }
-    if (localNow - this.lastLocalFireAt < WEAPONS[kind].interval - FIRE_JITTER_MS) return false;
-    this.lastLocalFireAt = localNow;
+    // Keep the server's cadence across a burst. Allow half a frame of early
+    // input, leaving the rest of the server's jitter allowance for the network.
+    const next = this.lastLocalFireAt + WEAPONS[kind].interval;
+    if (localNow < next - Math.min(8, FIRE_JITTER_MS)) return false;
+    this.lastLocalFireAt = Math.max(localNow, next);
     this.world.fireLocal?.(kind);
     this.audio.shot?.(kind);
     this.kickCamera(kind);

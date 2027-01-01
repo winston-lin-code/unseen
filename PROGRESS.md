@@ -1,5 +1,13 @@
 # Progress
 
+## Camera, scenery, Hunt groups and Purge weapons (2027-01-01)
+
+- Gave the instant camera a dedicated grip and shutter pose. Added frames, rails, posts, mounted wall decorations, doorway trim and soft floor shadows. Lifted Galleria light strands away from the lettering and opened the clown mouth at the Pier entrance. Routes and collision stay the same.
+- In Hunt, three living humans within 4 m of each other and in line of sight get a 6 s warning. Then powered beams cost 1.75 times normal battery and cannot trickle-charge by a ward. Turning the flashlight off still recharges it. Separation clears the effect. Pairs, other modes, blackouts and the free light omen retain their behavior.
+- Revised Purge weapon details and holding angles, recoil recovery, pump and slide motion, and crosshair feedback. Local burst prediction now keeps the server cadence instead of repeatedly spending jitter tolerance. Damage and server fire intervals are unchanged.
+- Chromium WebGL inspection under neutral lighting covered camera and gun animation frames and sample map views. The first camera preview exposed a geometry check that failed across separately bundled Three.js modules. Fixed that, then checked grip placement, recovery and sign supports. Numeric tests checked all 64 signs at two map scales. Actual visibility in a dark match, perceived recoil and group tuning still need a party playtest.
+- A real four-client Hunt check showed the same countdown on all three humans and immediate clearing on separation. A separate two-client check covered both roles and a restart with rendering and audio skipped for the HUD. The production build passed with the existing chunk-size warning. All 892 tests passed. The 51 focused tests passed again after the final Pier and Galleria changes.
+
 ## Hunt objectives and interaction help (2027-01-01)
 
 - Added role-specific briefings and a visible ward count with the timer win condition. A compass and a gold minimap ring guide humans to a ready flame, dropped lantern or dark ward and the Unseen to a lit ward or lantern. They never mark an opponent.
