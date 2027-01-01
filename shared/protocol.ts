@@ -11,6 +11,7 @@ export type MapId = 'starfall-galleria' | 'grand-aspen' | 'merriweather-pier' | 
 
 export interface Vec3 { x: number; y: number; z: number }
 export interface PlayerState {
+  bot?: boolean;
   id: string;
   name: string;
   role: Role;
@@ -116,6 +117,7 @@ export interface PropState {
 }
 export interface NoiseState { id: string; position: Vec3; kind: 'whisper' | 'footsteps' | 'disturb' | 'decoy' | 'ward' | 'gunfire' | 'bell' | 'voice'; expiresAt: number; /** Who made it, when known (sound-sight colouring). */ sourceId?: string }
 export interface RoomSnapshot {
+  botsPaused?: boolean;
   roomCode: string;
   mode: Mode;
   phase: RoomPhase;
@@ -183,6 +185,8 @@ export interface InputIntent {
 export type ClientMessage =
   | { type: 'join'; name: string; roomCode?: string }
   | { type: 'create'; name: string }
+  | { type: 'setBots'; count: number }
+  | { type: 'pauseBots'; paused: boolean }
   | { type: 'setRole'; targetId: string; role: Role }
   | { type: 'setMode'; mode: Mode }
   | { type: 'setMap'; mapId: MapId }

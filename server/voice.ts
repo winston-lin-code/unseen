@@ -152,7 +152,7 @@ export function createVoiceRelay<R extends VoiceRoomLike>(deps: VoiceRelayDeps<R
         let size = Infinity;
         try { size = JSON.stringify(msg.signal).length; } catch { /* circular → reject */ }
         if (size > VOICE_SIGNAL_MAX_BYTES) { error(senderId, 'too-large', 'Signal payload too large'); return true; }
-        if (!peersOf(senderId, room).has(msg.target) || !room.players.has(msg.target)) { error(senderId, 'not-in-room', 'Target is not in your room'); return true; }
+        if (!peersOf(senderId, room).has(msg.target) || !room.players.has(msg.target) || room.players.get(msg.target)?.bot) { error(senderId, 'not-in-room', 'Target is not in your room'); return true; }
         deps.send(msg.target, { type: 'voice-signal', from: senderId, signal: msg.signal });
         return true;
       }
@@ -198,6 +198,7 @@ export function createVoiceRelay<R extends VoiceRoomLike>(deps: VoiceRelayDeps<R
     const dt = rs.lastTickAt ? Math.max(0, Math.min(1000, now - rs.lastTickAt)) : 0;
     rs.lastTickAt = now;
     for (const [id, player] of room.players) {
+      if (player.bot) continue;
       const ps = playerState(id);
       if (ps.transmitting && (!radioEligible(player) || ps.radioBattery <= 0)) ps.transmitting = false;
       if (ps.transmitting) {
@@ -218,8 +219,9 @@ export function createVoiceRelay<R extends VoiceRoomLike>(deps: VoiceRelayDeps<R
   function snapshotFields(room: R): { voice: VoiceSnapshotFields } {
     const rs = roomState(room);
     const now = clock();
-    const roster = [...room.players.keys()].map(id => ({ id, consent: !!players.get(id)?.consent }));
-    const radio = [...room.players.values()].filter(p => p.role === 'human').map(p => {
+    const people = [...room.players.values()].filter(p => !p.bot);
+    const roster = people.map(({id}) => ({ id, consent: !!players.get(id)?.consent }));
+    const radio = people.filter(p => p.role === 'human').map(p => {
       const ps = playerState(p.id);
       return { id: p.id, transmitting: ps.transmitting, battery: Math.round(ps.radioBattery / RADIO_BATTERY_MS * 1000) / 1000, jammed: ps.transmitting && insideAnyBlackout(p.position, room.blackouts, now) };
     });

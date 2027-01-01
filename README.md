@@ -64,7 +64,9 @@ One player is **the Unseen**, nearly invisible; everyone else works together aga
 
 **Purge reloads** — Fire the last round to start reloading from your reserves. Hold the rifle trigger to resume fire when ready. **R** still reloads early and **Q** interrupts a reload to switch weapons.
 
-**Solo Sandbox** — Start Sandbox alone and face an open space. Press **4** to see an apparition, then look away and back. Press **5** to preview the jump scare. Both previews include a racing heartbeat and heavy breathing that settle over eight seconds. Repeat immediately. Reduced camera motion substitutes a stationary apparition for the lunge. When a friend joins, the keys resume targeting other players with the usual shared cooldown.
+**Practice bots** — Create a room, choose **Sandbox**, then select **1–7 bots** in Host settings. Each bot uses one of eight player slots. Leave yourself as the Unseen to chase the bots and aim **4** or **5** at them to make them flee. To practice surviving, click **Unseen** beside one bot before starting. It will stalk, haunt and slash you. The host can press **B** to freeze or resume bot actions. End the round to change the count or turn bots off. Changing modes removes them.
+
+**Solo Sandbox** — Start Sandbox alone with bots off and face an open space. Press **4** to see an apparition, then look away and back. Press **5** to preview the jump scare. Both previews include a racing heartbeat and heavy breathing that settle over eight seconds. Repeat immediately. If you're the Unseen playing with only bots, hold **Shift** while pressing **4** or **5** for the same self-preview. Reduced camera motion substitutes a stationary apparition for the lunge. When a friend joins, the keys resume targeting other players with the usual shared cooldown.
 
 Your flashlight flickers when the Unseen is close. Voice is required: the microphone opens on entering a room and stays open (see the notice on the first screen about Mimic). Browsers only allow microphones on `https://` or `localhost`, so a plain `http://` LAN address can no longer be used to play.
 

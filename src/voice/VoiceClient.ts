@@ -556,7 +556,7 @@ export class VoiceClient {
   // -------------------------------------------------------------------------
   private reconcilePeers() {
     const snap = this.snapshot!;
-    const ids = new Set(snap.players.map(p => p.id).filter(id => id !== this.localId));
+    const ids = new Set(snap.players.filter(p => !p.bot && p.id !== this.localId).map(p => p.id));
     for (const id of ids) if (!this.peers.has(id)) this.createPeer(id);
     for (const id of [...this.peers.keys()]) if (!ids.has(id)) this.closePeer(id);
   }

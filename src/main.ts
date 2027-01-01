@@ -348,6 +348,7 @@ function renderLobbyState() {
       voiceControls?.destroy();{const slot=document.createElement('div');slot.id='voiceSlot';const actions=lobbyEl.querySelector('.lobby-actions');if(actions?.parentElement)actions.parentElement.insertBefore(slot,actions);else lobbyEl.querySelector('.panel')?.append(slot);voiceControls=renderVoiceNote(slot,voice);}
       document.querySelector('#mode')?.addEventListener('change',(e)=>send({type:'setMode',mode:(e.target as HTMLSelectElement).value as Mode}));
       bindLoadout(lobbyEl,choice=>send({type:'setLoadout',...choice}));
+      document.querySelector('#botCount')?.addEventListener('change',e=>send({type:'setBots',count:Number((e.target as HTMLSelectElement).value)}));
       document.querySelector('#roundLength')?.addEventListener('change',(e)=>send({type:'setSetting',key:'roundLength',value:Number((e.target as HTMLSelectElement).value)}));
       document.querySelector('#health')?.addEventListener('change',(e)=>send({type:'setSetting',key:'humanHealth',value:Number((e.target as HTMLInputElement).value)}));
       document.querySelector('#respawn')?.addEventListener('change',(e)=>send({type:'setSetting',key:'respawn',value:(e.target as HTMLInputElement).checked}));
@@ -503,15 +504,17 @@ function updateGameInfo(local:PlayerState) {
   }
   const goal=snapshot.containmentGoal??4;
   const objective=hudEl.querySelector<HTMLElement>('#gameObjective');
-  const objectiveText=getObjectiveText(snapshot.mode,local.role,snapshot.settings.respawn,goal);
+  const bots=snapshot.mode==='sandbox' && snapshot.players.some(p=>p.bot);
+  const botHint=bots && localId===snapshot.hostId ? (snapshot.botsPaused?'B · Resume bots':'B · Freeze bots') : undefined;
+  const objectiveText=botHint ?? getObjectiveText(snapshot.mode,local.role,snapshot.settings.respawn,goal);
   if(objective&&objective.textContent!==objectiveText)objective.textContent=objectiveText;
   const objectiveShort=hudEl.querySelector<HTMLElement>('#gameObjectiveShort');
   // Carrying the flame, the next step is the goal.
   const flame=local.role==='human'&&local.alive&&hasLantern(local);
   const special=snapshot.mode==='hunt'?resolvePhaseBanner(snapshot,local.role,now)?.kind:undefined;
-  const shortText=special==='binding'?(local.role==='entity'?'Stay hidden, put out a ward':'Find the Unseen and bind it')
+  const shortText=botHint ?? (special==='binding'?(local.role==='entity'?'Stay hidden, put out a ward':'Find the Unseen and bind it')
     :special==='longdark'?(local.role==='entity'?'Keep every ward dark':'Light any ward')
-    :flame?'Take the flame to a dark ward':getObjectiveShortText(snapshot.mode,local.role,goal);
+    :flame?'Take the flame to a dark ward':getObjectiveShortText(snapshot.mode,local.role,goal));
   hudEl.querySelector('#gameInfo')?.classList.toggle('has-flame',flame);
   if(objectiveShort&&objectiveShort.textContent!==shortText)objectiveShort.textContent=shortText;
 
@@ -541,7 +544,7 @@ function updateGameInfo(local:PlayerState) {
   const chips:Array<[string,string]>=[];
   if(local.role==='entity'){
     // Its own visibility is the line above the hunger bar (entityStateText); chips are for the map.
-    if(local.alive && isSoloSandbox(snapshot)){
+    if(local.alive && !bots && isSoloSandbox(snapshot)){
       chips.push(['good','Try on yourself · 4 Apparition · 5 Jump scare']);
     }else if(local.alive && snapshot.phase==='playing'){
       const victim=hauntTarget(local.position,yaw,snapshot.players);
@@ -889,6 +892,10 @@ addEventListener('keydown',(e)=>{
   if(e.repeat)return;
   if(e.code==='Space')jumpQueued=true;
   if(e.code==='KeyM'){cycleMinimap();return;}
+  if(e.code==='KeyB' && snapshot.mode==='sandbox' && snapshot.hostId===localId && snapshot.players.some(p=>p.bot)){
+    send({type:'pauseBots',paused:!snapshot.botsPaused});
+    return;
+  }
   const entity=localRole()==='entity';
   if(localPlayer()?.echo){if(e.code==='KeyQ'){keyFeedback('Q');useAbility('ping');}return;}
   if(!localPlayer()?.alive)return;
@@ -915,7 +922,7 @@ addEventListener('keydown',(e)=>{
   if(e.code==='Digit3')useAbility(entity?'disturb':'flashlight');
   if(entity && (e.code==='Digit4'||e.code==='Digit5')){
     const kind=e.code==='Digit4'?'apparition':'jumpscare';
-    if(isSoloSandbox(snapshot)){
+    if(isSoloSandbox(snapshot) && (snapshot.players.length===1 || e.shiftKey)){
       const hint=feel.previewHaunt(kind,yaw);
       if(hint)addEvent(hint);
     }else if(hauntReadyAt<=Date.now()+serverTimeOffset){

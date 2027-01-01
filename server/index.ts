@@ -20,7 +20,7 @@ import {
   alarmBeam, blastDamage, crossesBeam, damageAt, pelletDirections, scanBand, stepBomb, strikeTarget, viewDirection, sightClear, startOmenSchedule, startReload, stepOmens, swapWeapon, tracePellet, tryFire,
   type BombBody, type OmenSchedule, type ShotTarget,
 } from '../shared/wave3Rules.js';
-import { ensureOneEntity, getRespawnCandidates, nextHost, normalizeMovementIntent, sanitizeChat, sanitizeName, type MovementIntent } from '../shared/gameRules.js';
+import { ensureOneEntity, getRespawnCandidates, normalizeMovementIntent, sanitizeChat, sanitizeName, type MovementIntent } from '../shared/gameRules.js';
 import {
   ATTACK_COOLDOWN_MS, ATTACK_RANGE, BLACKOUT_COOLDOWN_MS, BLACKOUT_MS, BLACKOUT_RADIUS, CHANNEL_MOVE_LIMIT,
   BIND_CANCEL_RANGE, BIND_CHANNEL_MS, BIND_IMMUNITY_MS, BIND_PUSHBACK, BIND_RANGE, BIND_STAGGER_MS, BINDING_HOUR_VEIL_CAP,
@@ -59,8 +59,12 @@ import { restingMotion, UNSEEN_HEIGHT } from '../shared/unseenMove.js';
 import { spaceOf } from '../shared/maps/space.js';
 import { clampPhysicsDt, requestJump, stepVertical, stepFreeProp, throwVelocity, carriedPropOffset, type VerticalState } from '../shared/physics.js';
 
+import { PracticeRoutes, botIntent, type BotState } from './sandboxBots.js';
+
 interface ClientSession { id: string; ws: WsType }
 interface Room {
+  routes?: PracticeRoutes;
+  botsPaused?: boolean;
   code: string;
   hostId: string;
   mode: Mode;
@@ -333,7 +337,7 @@ function snapshotPlayer(p: PlayerState): PlayerState {
 }
 
 function snapshot(room: Room): RoomSnapshot {
-  return { roomCode:room.code, mode:room.mode, mapId:room.mapId, phase:room.phase, hostId:room.hostId, roundEndsAt:room.roundEndsAt, serverTime:Date.now(), players:[...room.players.values()].map(snapshotPlayer), props:room.props, noises:room.noises, settings:room.settings,
+  return { botsPaused:room.botsPaused, roomCode:room.code, mode:room.mode, mapId:room.mapId, phase:room.phase, hostId:room.hostId, roundEndsAt:room.roundEndsAt, serverTime:Date.now(), players:[...room.players.values()].map(snapshotPlayer), props:room.props, noises:room.noises, settings:room.settings,
     wards:room.wards, machine:room.machine, blackouts:room.blackouts, containment:containmentScore(room.wards), containmentGoal:room.wards.length,
     bindingHour:room.objective.bindingHour, longDarkEndsAt:room.objective.longDarkEndsAt, lanterns:room.lanterns,
     reactive:room.reactive.length ? room.reactive : undefined,
@@ -359,6 +363,7 @@ function resetRoom(room: Room, mapId = room.mapId): boolean {
     broadcast(room, {type:'event', kind:'role', text:'No safe starting positions. Choose another map.'});
     return false;
   }
+  room.routes = undefined; room.botsPaused = undefined;
   room.mapId = mapId;
   for (const { player, spawn } of plan) {
     recoveryAt.delete(player);
@@ -452,6 +457,112 @@ function planNextRound(room: Room, winner: RoundWinner, now: number) {
   room.nextRoundAt=room.players.size>1 && winner!=='none' ? now+NEXT_ROUND_MS : undefined;
 }
 
+function slash(room: Room, player: PlayerState, now: number) {
+  const extra = extraFor(player.id);
+  if ((player.unveiledUntil ?? 0) > now || isStaggered(player,now)) return;
+  if(!player.stabAt && checkCooldown(player.id,'attack',room.mode==='purge'?PURGE_SLASH_COOLDOWN_MS:ATTACK_COOLDOWN_MS,now)) {
+    // One blow, one body: whoever it is facing, and never through a wall.
+    const target=strikeTarget(getMap(room.mapId),player.position,player.rotation,extra.pitch,[...room.players.values()].filter(p=>p.role==='human' && p.alive),ATTACK_RANGE);
+    if (target && room.mode==='purge') damageHuman(room,target,PURGE_SLASH_DAMAGE,now,player,`${target.name} was slashed`);
+    else if (target) {
+      const hungry=(player.hunger??0)>=1;
+      const ambush=ambushReady(extra.ambush,now);
+      const damage=attackDamage(hungry,ambush);
+      damageHuman(room,target,damage,now,player,`${target.name} was struck${hungry?' by a starving lunge':ambush?' from ambush':''}`);
+      if (hungry) { player.hunger=0; extra.burstUntil=now+HUNGER_BURST_MS; }
+      if (ambush) consumeAmbush(extra.ambush,now);
+    }
+  }
+}
+
+const botNames = ['Ash', 'Finch', 'Juno', 'Moss', 'Pip', 'Nova', 'Scout'];
+const botStates = new WeakMap<PlayerState, BotState>();
+let botSerial = 0;
+function resetBot(p: PlayerState, now: number) {
+  botStates.set(p, { panicUntil: 0, attackAt: now + 4000, hauntAt: now + 2000, scares: 0 });
+}
+
+function forgetPlayer(room: Room, p: PlayerState) {
+  recoveryAt.delete(p);
+  room.players.delete(p.id);
+  room.history.delete(p.id);
+  verticalStates.delete(p.id);
+  extras.delete(p.id);
+  for (const ability of [...COOLDOWN_ABILITIES,'swap','touch']) cooldowns.delete(`${p.id}:${ability}`);
+}
+
+/** Only a host in the Sandbox lobby can change the roster. No connections or voice identities for bots. */
+function setBots(room: Room, count: number) {
+  const roster = [...room.players.values()], bots = roster.filter(p => p.bot);
+  if (count === bots.length || !Number.isInteger(count) || count < 0 || count > 8 - (roster.length - bots.length)) return;
+  for (const bot of bots.slice(count)) forgetPlayer(room, bot);
+  for (let n = bots.length; n < count; n++) {
+    const id = 'bot-' + ++botSerial;
+    const bot: PlayerState = { id, bot: true, name: 'Bot ' + botNames[n], role: 'human',
+      position: { x: 0, y: 0, z: 0 }, rotation: 0, health: room.settings.humanHealth, alive: true,
+      crouching: false, revealUntil: 0, markedUntil: 0, stunHits: 0, ready: true, lastInputAt: 0 };
+    room.players.set(id, bot);
+  }
+  ensureOneEntity([...room.players.values()]);
+  resetRoom(room);
+}
+
+function startPractice(room: Room, now: number) {
+  const roster = [...room.players.values()], bots = roster.filter(p => p.bot);
+  if (!bots.length) return;
+  const routes = room.routes = new PracticeRoutes(getMap(room.mapId));
+  const people = roster.filter(p => !p.bot);
+  const placed: PlayerState[] = [];
+  for (const bot of bots) {
+    resetBot(bot, now);
+    if (people.length === 1) {
+      const player = people[0];
+      routes.follow(player.position, now);
+      const spot = routes.nearby(player, placed);
+      if (spot) bot.position = spot;
+      bot.rotation = Math.atan2(bot.position.x - player.position.x, bot.position.z - player.position.z);
+      placed.push(bot);
+    }
+  }
+}
+
+function updatePractice(room: Room, now: number) {
+  const routes = room.routes;
+  if (!routes) return;
+  const roster = [...room.players.values()];
+  const bots = roster.filter(p => p.bot);
+  const target = roster.find(p => !p.bot && p.alive && p.role === 'entity') ?? roster.find(p => !p.bot && p.alive);
+  const active = target && !room.botsPaused && now >= room.roundStartedAt + 900;
+  if (active) routes.follow(target.position, now);
+  const map = getMap(room.mapId);
+  for (const [index, bot] of bots.entries()) {
+    const extra = extraFor(bot.id);
+    extra.focusHeld = false;
+    if (!active || !bot.alive || (bot.knockedUntil ?? 0) > now) continue;
+    const state = botStates.get(bot)!;
+    const { input, visible, range } = botIntent(map, routes, bot, target, bots, index, state, now);
+    const command = { type: 'input' as const, ...input, pitch: 0 };
+    if (bot.role === 'human') {
+      noteInput(extra.fear, input.yaw, input.sprint, now);
+      extra.focusHeld = !!input.focus;
+      bot.rotation = input.yaw;
+      runCommand(room, bot, command, input, now);
+      settleOnGround(map, bot.position, getVerticalState(bot.id));
+    } else {
+      moveUnseen(room, bot, command, input, now);
+      if (!visible || isStaggered(bot, now) || (bot.unveiledUntil ?? 0) > now) continue;
+      if (now >= state.hauntAt && hauntTarget(bot.position, bot.rotation, roster) === target) {
+        haunt(room, bot, { type: 'haunt', kind: state.scares++ % 2 ? 'jumpscare' : 'apparition', targetId: target.id }, now);
+        state.hauntAt = now + HAUNT_COOLDOWN_MS;
+      }
+      if (range < ATTACK_RANGE && now >= state.attackAt) {
+        slash(room, bot, now);
+        state.attackAt = now + 3200;
+      }
+    }
+  }
+}
+
 function startRound(room: Room) {
   const next=room.nextEntityId ? room.players.get(room.nextEntityId) : undefined;
   if (next && room.mode==='purge') for (const p of room.players.values()) p.role=p===next ? 'entity' : 'human';
@@ -459,6 +570,7 @@ function startRound(room: Room) {
   ensureOneEntity([...room.players.values()]);
   if (!resetRoom(room)) return;
   const startedAt=Date.now();
+  if (room.mode === 'sandbox') startPractice(room, startedAt);
   room.phase='playing'; room.roundStartedAt=startedAt; room.roundEndsAt=room.mode==='sandbox'?0:startedAt+room.settings.roundLength;
   if (room.mode!=='sandbox') { room.omens=startOmenSchedule(startedAt); room.reel=new ReelRecorder(room.mapId,startedAt); room.reel.sample(startedAt,reelSubjects(room),true); }
   broadcast(room,{type:'event',kind:'roundStart',text:room.mode==='hunt'?'The Hunt begins.':room.mode==='purge'?'The Purge begins.':'Sandbox is open.'});
@@ -800,6 +912,14 @@ function updateRecovery(room: Room, now: number) {
     player.position = { ...spawn.position };
     player.rotation = spawn.facing;
     player.health = room.settings.humanHealth;
+    if (player.bot && room.routes) {
+      resetBot(player, now);
+      const people = participants.filter(p => !p.bot);
+      if (people.length === 1 && people[0].alive) {
+        const spot = room.routes.nearby(people[0], participants.filter(p => p.bot && p.alive));
+        if (spot) player.position = spot;
+      }
+    }
     player.alive = true;
     player.crouching = false;
     player.lastInputAt = 0;
@@ -872,6 +992,11 @@ function haunt(room: Room, caster: PlayerState, msg: Extract<ClientMessage, {typ
   // Let this play out without layering an automatic phantom over it.
   const fear = extraFor(target.id).fear;
   fear.phantomAt = Math.max(fear.phantomAt, now + 9000);
+  const mind = botStates.get(target);
+  if (mind) {
+    noteShock(fear, 1);
+    mind.panicUntil = now + (msg.kind === 'jumpscare' ? 1800 : 1100);
+  }
   sendToPlayer(target.id, {type:'phantom', phantom:{kind:msg.kind, position}});
   sendToPlayer(caster.id, {type:'haunted', targetId:target.id, readyAt:extra.hauntReadyAt});
 }
@@ -1305,10 +1430,21 @@ wss.on('connection', (ws, req) => {
     if (msg.type==='setLoadout') { handleLoadout(room, player, msg); return; }
 
     if (session.id===room.hostId) {
+      if (msg.type==='setBots' && room.mode==='sandbox' && room.phase==='lobby') {
+        setBots(room, msg.count);
+        return;
+      }
+      if (msg.type==='pauseBots' && room.routes && typeof msg.paused==='boolean') {
+        room.botsPaused = msg.paused;
+        return;
+      }
       if (msg.type==='setRole' && (room.phase==='lobby' || room.mode==='sandbox')) {
         const target=room.players.get(msg.targetId);
         if(target && (msg.role==='human' || msg.role==='entity')){
           room.nextEntityId=undefined;
+          const replacement = !target.bot && target.role==='entity' && msg.role==='human' && room.phase==='lobby'
+            ? [...room.players.values()].find(p => p.bot && p!==target) : undefined;
+          if (replacement) replacement.role='entity';
           target.role=msg.role;
           if (msg.role==='entity') {
             for (const candidate of room.players.values()) if (candidate.id!==target.id && candidate.role==='entity') candidate.role='human';
@@ -1319,6 +1455,7 @@ wss.on('connection', (ws, req) => {
         }
       }
       if (msg.type==='setMode' && room.phase==='lobby' && (msg.mode==='hunt' || msg.mode==='sandbox' || msg.mode==='purge') && msg.mode!==room.mode) {
+        if (room.mode==='sandbox' && [...room.players.values()].some(p=>p.bot)) setBots(room,0);
         room.mode=msg.mode; room.nextRoundAt=undefined; room.nextEntityId=undefined;
         if (!room.roundLengthCustom) room.settings.roundLength=msg.mode==='purge' ? PURGE_ROUND_MS : HUNT_ROUND_MS;
         room.wards=makeWards(room.mapId,undefined,room.mode); room.machine=makeMachine(room.mapId);
@@ -1463,19 +1600,7 @@ wss.on('connection', (ws, req) => {
       if (player.role==='human' && msg.ability==='alarm') placeAlarm(room,player,now);
       if (player.role==='entity' && room.mode==='purge') usePurgeAbility(room,player,msg.ability,now);
       if (player.role==='entity') {
-        if(msg.ability==='attack' && !unveiled && !player.stabAt && checkCooldown(player.id,'attack',room.mode==='purge'?PURGE_SLASH_COOLDOWN_MS:ATTACK_COOLDOWN_MS,now)) {
-          // One blow, one body: whoever it is facing, and never through a wall.
-          const target=strikeTarget(getMap(room.mapId),player.position,player.rotation,extra.pitch,[...room.players.values()].filter(p=>p.role==='human' && p.alive),ATTACK_RANGE);
-          if (target && room.mode==='purge') damageHuman(room,target,PURGE_SLASH_DAMAGE,now,player,`${target.name} was slashed`);
-          else if (target) {
-            const hungry=(player.hunger??0)>=1;
-            const ambush=ambushReady(extra.ambush,now);
-            const damage=attackDamage(hungry,ambush);
-            damageHuman(room,target,damage,now,player,`${target.name} was struck${hungry?' by a starving lunge':ambush?' from ambush':''}`);
-            if (hungry) { player.hunger=0; extra.burstUntil=now+HUNGER_BURST_MS; }
-            if (ambush) consumeAmbush(extra.ambush,now);
-          }
-        }
+        if(msg.ability==='attack') slash(room,player,now);
         if(msg.ability==='whisper' && checkCooldown(player.id,'whisper',7000,now)) {
           // A terrified human in reach hears it at their back, and nobody else hears it at all.
           const prey=frightened(room)[0], behind=prey && preyPosition(room,prey.id);
@@ -1522,19 +1647,18 @@ wss.on('connection', (ws, req) => {
         if (room.phase==='playing' && departing.role==='human' && !departing.alive && (room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn))) room.fallen+=1;
         releaseCarriedProp(room, departing);
         dropLantern(room, departing, Date.now());
-        recoveryAt.delete(departing);
-        room.players.delete(session.id);
+        forgetPlayer(room, departing);
         voice.onLeave(session.id);
-        verticalStates.delete(session.id);
-        extras.delete(session.id);
-        for (const ability of [...COOLDOWN_ABILITIES,'swap','touch']) cooldowns.delete(`${session.id}:${ability}`);
         // Revives aimed at the departing player end; their own channel leaves with them.
         for (const other of room.players.values()) if (other.channel?.targetId===session.id) other.channel=undefined;
-        if(room.hostId===session.id) room.hostId=nextHost(room.players,session.id);
+        if (room.hostId===session.id) {
+          room.botsPaused = undefined;
+          room.hostId = [...room.players.values()].find(p => !p.bot)?.id ?? '';
+          if (!room.hostId) for (const bot of room.players.values()) forgetPlayer(room, bot);
+        }
         broadcast(room,{type:'event',kind:'left',text:`${departing.name} is gone`});
         if(room.players.size===0){rooms.delete(room.code);continue;}
-        ensureOneEntity([...room.players.values()].map(p=>p));
-        room.history.delete(session.id);
+        ensureOneEntity([...room.players.values()]);
         if(room.phase==='playing' && (room.mode==='hunt' || room.mode==='purge') && departing.role==='entity') endRound(room,'The Unseen left');
         else if(room.phase==='playing' && (room.mode==='purge' || (room.mode==='hunt' && !room.settings.respawn)) && humanCount(room)===0) endRound(room,'Every human left');
       }
@@ -1578,6 +1702,7 @@ setInterval(() => {
     }
     returnGlass(room, now);
     room.noises=room.noises.filter(n=>n.expiresAt>now);
+    if (room.phase === 'playing' && room.routes) updatePractice(room, now);
     if (room.phase === 'playing') updateFeatures(room, now, featureDt);
     if (room.phase === 'playing') updateWave3(room, now);
     if (room.phase === 'playing' && room.mode === 'purge') updatePurge(room, now, propDt);

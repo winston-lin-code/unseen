@@ -1,5 +1,13 @@
 # Progress
 
+## Sandbox practice bots (2027-01-01)
+
+- Hosts choose up to seven bots in the Sandbox lobby, within the eight-player limit. Assign Unseen to a bot to practice as a human. B stops bot inputs and resumes them. While playing alone as the Unseen, Shift + 4 or 5 keeps self-preview available alongside targeted scares.
+- Bots use normal movement, visibility, damage, cooldowns and Sandbox recovery. They have no voice peers. Restart keeps the roster, switching modes clears bots and only real players can inherit a room.
+- Bots originally tried to walk through low furniture. Checking foot clearance separately from sight fixed the blocked routes in a simulation of 252 spawn-to-ward runs. The compiled server passed a one-bot hunt and a seven-bot freeze and restart on all eight lobby maps. A frozen human bot took damage and ran away from a jump scare after resuming.
+- Inspected the lobby in Chromium. Automated checks with 3D rendering and audio skipped verified both roles, the freeze toggle, a self-preview with bots, no bot voice connections and a restart. Group difficulty and timing still need a human playtest.
+- Production build and 881 tests passed. The first build with the new tests caught a malformed bot count passed through the typed test helper. That invalid input is now sent directly over the test socket.
+
 ## Chain leaps and automatic reloads (2027-01-01)
 
 - The Unseen remembers a tap up to 140 ms before contact and can leap for 100 ms after stepping off a ledge. Launch within 600 ms of a catch to spend 16% stamina. A normal leap still costs 20%. The existing grip hint and stamina meter show the opportunity and chain count.

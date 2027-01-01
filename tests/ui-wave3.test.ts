@@ -3,7 +3,7 @@ import type { PlayerState, RoomSnapshot } from '../shared/protocol';
 import { BIND_RANGE, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../shared/features';
 import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, TOOL_CHARGES, WEAPONS } from '../shared/wave3';
 import { getMap } from '../shared/maps/registry';
-import { shouldBlockBrowserKey } from '../src/clientInput';
+import { isSoloSandbox, shouldBlockBrowserKey } from '../src/clientInput';
 import { getRoleBrief, getAbilityKeys, getControlEntries, getDownMessage, getObjectiveShortText, getObjectiveText, getRoleCopy, nextUnseenText, renderHudMarkup, renderInteractionPrompt, renderLoadoutMarkup, renderRoomLobbyMarkup } from '../src/ui/markup';
 import { addFeedEntry, channelOutcome, entityStateText, type FeedEntry, placeEvent, resolveKeycaps, resolvePhaseBanner, secondsText, abilityForKey, channelLabel, formatAmmo, isOwnHit, ownBlow, isRevivable, knockedRemaining, loadoutLabel, omenBannerRemaining, photoCaption, resolveAmmoView, resolveBossView, resolveGripView, resolveInteractionPrompt, resolveOmenView, resolveScanToast, resolveToolView, roleDisplayName, soldiersStanding, TOOL_COPY } from '../src/ui/hudState';
 
@@ -329,4 +329,18 @@ describe('Copy follows the rules', () => {
       expect(brief.actions).toHaveLength(3);
     }
   });
+});
+
+it('offers practice slots only in Sandbox and keeps self previews until a real guest joins', () => {
+  const room = snap('sandbox', [mk('me', 'entity'), mk('bot', 'human', { bot: true })]);
+  const render = (localId: string) => renderRoomLobbyMarkup({ snapshot: room, localId });
+  expect(render('me')).toContain('id="botCount"');
+  expect(render('me')).toContain('value="7">7 bots');
+  expect(isSoloSandbox({ ...room, phase: 'playing' })).toBe(true);
+  room.players.push(mk('guest', 'human'));
+  expect(render('guest')).toContain('id="botCount" disabled');
+  expect(render('me')).not.toContain('7 bots');
+  expect(isSoloSandbox({ ...room, phase: 'playing' })).toBe(false);
+  room.mode = 'hunt';
+  expect(render('me')).not.toContain('id="botCount"');
 });

@@ -159,6 +159,7 @@ export function parseIceServers(raw: string | undefined): VoiceIceServer[] {
 // ---------------------------------------------------------------------------
 /** Minimal player view; PlayerState satisfies it (`echo` is the downed-ghost flag). */
 export interface VoicePlayerLike {
+  bot?: boolean;
   id: string;
   name?: string;
   role: 'human' | 'entity';

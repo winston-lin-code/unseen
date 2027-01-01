@@ -65,7 +65,7 @@ export function getRoleCopy(role:Role,mode?:Mode):{name:string;line:string} {
 export const MODE_COPY:Record<Mode,{name:string;title:string;option:string;hint:string}>={
   hunt:{name:'Hunt',title:'THE HUNT',option:'Hunt — carry the flame, bind the Unseen',hint:`${winSentence('hunt','humans')} ${winSentence('hunt','entity')}`},
   purge:{name:'Purge',title:'THE PURGE',option:'Purge — guns against the Unseen',hint:`${winSentence('purge','humans')} ${winSentence('purge','entity')} No revives. Kill it and you play it next.`},
-  sandbox:{name:'Sandbox',title:'SANDBOX',option:'Sandbox — free play, no win condition',hint:'Play solo to try 4 (Apparition) and 5 (Jump scare) on yourself. Downed humans get back up after a moment.'},
+  sandbox:{name:'Sandbox',title:'SANDBOX',option:'Sandbox — free play, no win condition',hint:'Add bots to hunt them, or make a bot the Unseen to practice surviving. Everyone gets back up after a few seconds.'},
 };
 
 export function getObjectiveText(mode:Mode,role:Role,respawn:boolean,goal=4):string {
@@ -107,7 +107,7 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       ...(purge?[{keys:['Right-click'],action:'Stab: a loud wind-up, then one blow kills'},{keys:['G'],action:'Throw a pipe bomb (it hurts you too)'}]:[]),
       {keys:['2'],action:'Speak ahead in a stolen voice (none yet: whisper). You steal one when a human talks near you'},
       {keys:['4'],action:`Aim at a human within ${PREY_RANGE} m. Only they see a figure that creeps closer when they look away`},
-      {keys:['5'],action:ctx.mode==='sandbox'?'Jump scare. Alone? Press 4 or 5 to preview either power on yourself with no cooldown.':`Jump scare the same way. Both powers share a ${HAUNT_COOLDOWN_MS/1000}s cooldown`},
+      {keys:['5'],action:ctx.mode==='sandbox'?'Jump scare. Playing solo? Preview 4 or 5 on yourself. Hold Shift for previews when bots are present.':`Jump scare the same way. Both powers share a ${HAUNT_COOLDOWN_MS/1000}s cooldown`},
       {keys:['3'],action:'Disturb: set off what you face (alarms, bells, windows), or fling the nearest prop'},
       {keys:['F'],action:`Blackout: lights die within ${BLACKOUT_RADIUS} m`},
       {keys:['Q'],action:'Decoy footsteps ahead. At a front door they ring the bell'},
@@ -283,7 +283,7 @@ function playerRow(p:PlayerState,snapshot:RoomSnapshot,localId:string,host:boole
   const isYou=p.id===localId;
   const human=roleDisplayName('human',snapshot.mode);
   const assign=host?`<div class="host-actions" role="group" aria-label="Role for ${name}"><button type="button" class="role-button${p.role==='human'?' active':''}" data-role="${escapeHtml(p.id)}" data-value="human" aria-pressed="${p.role==='human'}" aria-label="Assign ${name} as ${human}">${human}</button><button type="button" class="role-button${p.role==='entity'?' active':''}" data-role="${escapeHtml(p.id)}" data-value="entity" aria-pressed="${p.role==='entity'}" aria-label="Assign ${name} as The Unseen">Unseen</button></div>`:'';
-  const gear=loadoutLabel(p,snapshot.mode);
+  const gear=p.bot ? undefined : loadoutLabel(p,snapshot.mode);
   const side=roleDisplayName(p.role,snapshot.mode).toUpperCase();
   return `<li class="player-row${isYou?' is-you':''}"><span class="player-name">${name}${isYou?'<span class="you-tag">You</span>':''}${isHost?'<span class="host-tag" title="Host">Host</span>':''}</span><span class="player-side">${gear?`<span class="loadout-tag" title="Loadout">${escapeHtml(gear)}</span>`:''}${host?'':`<span class="player-role role-badge-${p.role}">${escapeHtml(side)}</span>`}${assign}</span></li>`;
 }
@@ -305,6 +305,8 @@ export function renderRoomLobbyMarkup(model:LobbyModel):string {
   const currentMap=mapOptions.find(m=>m.id===snapshot.mapId);
   const hostName=snapshot.players.find(p=>p.id===snapshot.hostId)?.name??'the host';
   const roundOptions=snapshot.mode==='purge'?[...new Set([PURGE_ROUND_MS,360000,480000])]:[600000,900000,1200000];
+  const botCount=snapshot.players.filter(p=>p.bot).length;
+  const botSlots=8-snapshot.players.length+botCount;
   const modeCopy=MODE_COPY[snapshot.mode]??MODE_COPY.hunt;
   if(!roundOptions.includes(s.roundLength))roundOptions.push(s.roundLength);
   roundOptions.sort((a,b)=>a-b);
@@ -323,7 +325,8 @@ ${renderLoadoutMarkup({mode:snapshot.mode,local})}
 ${currentMap?.blurb?`<p class="setting-hint">${escapeHtml(currentMap.blurb)}</p>`:''}
 <label class="setting setting-mode"><span>Mode</span><select id="mode"${dis}>${(['purge','hunt','sandbox'] as Mode[]).map(m=>`<option value="${m}"${snapshot.mode===m?' selected':''}>${escapeHtml(MODE_COPY[m].option)}</option>`).join('')}</select></label>
 <p class="setting-hint" id="modeHint">${escapeHtml(modeCopy.hint)}</p>
-<label class="setting"><span>Round length</span><select id="roundLength"${dis}>${roundOptions.map(v=>`<option value="${v}"${s.roundLength===v?' selected':''}>${Math.round(v/60000)} min</option>`).join('')}</select></label>
+${snapshot.mode==='sandbox'?`<label class="setting"><span>Practice bots</span><select id="botCount"${dis}>${Array.from({length:botSlots+1},(_,n)=>`<option value="${n}"${botCount===n?' selected':''}>${n===0?'Off':n===1?'1 bot':n+' bots'}</option>`).join('')}</select></label>
+<p class="setting-hint">${botCount?'B freezes or resumes bots for the host. As the Unseen playing solo, hold Shift and press 4 or 5 to scare yourself.':'Without bots, play solo to try 4 (Apparition) and 5 (Jump scare) on yourself.'}</p>`:`<label class="setting"><span>Round length</span><select id="roundLength"${dis}>${roundOptions.map(v=>`<option value="${v}"${s.roundLength===v?' selected':''}>${Math.round(v/60000)} min</option>`).join('')}</select></label>`}
 <label class="setting"><span>${snapshot.mode==='purge'?'Soldier health':'Human health'}</span><input id="health" type="number" min="25" max="200" step="5" value="${s.humanHealth}" inputmode="numeric"${dis}></label>
 ${snapshot.mode==='hunt'?`<label class="setting setting-check"><span>Respawn downed humans</span><input id="respawn" class="checkbox" type="checkbox"${s.respawn?' checked':''}${dis}></label>`:''}
 </section>

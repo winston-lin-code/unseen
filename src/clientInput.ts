@@ -17,7 +17,7 @@ export const LOOK_RADIANS_PER_PIXEL=0.0022;
 export const LOOK_SENSITIVITY={min:0.25,max:3,step:0.05,default:1} as const;
 
 export function isSoloSandbox(room: Pick<RoomSnapshot, 'mode' | 'phase' | 'players'>): boolean {
-  return room.mode === 'sandbox' && room.phase === 'playing' && room.players.length === 1;
+  return room.mode === 'sandbox' && room.phase === 'playing' && room.players.filter(p => !p.bot).length === 1;
 }
 
 export function canHostStartRound(phase:RoomPhase,hostId:string,localId:string) {
