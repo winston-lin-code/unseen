@@ -1,5 +1,12 @@
 # Progress
 
+## Purge gunfire (2027-01-01)
+
+- Firing refreshes a soldier's tracking mark. That used to trigger the flare effect on both clients. Only marks on the Unseen now trigger flare feedback. Gunfire still reveals the shooter and draws one sound cue for the Unseen.
+- Shorter, smaller muzzle lights and no first-person tracer. Shot events now identify which pellets hit scenery before coordinates are rounded. Only confirmed surfaces get bullet holes and dust, with at most two puffs per shotgun blast.
+- Production build passed. All 860 tests passed across 51 files. Replaying seven tracking updates went from seven false flare events per client to zero.
+- Two automated Chromium clients on Hollow Lane verified a rifle burst, a pistol shot into the sky and a shotgun blast after a round restart. No persistent muzzle light or sky debris appeared. The first capture run timed out between weapons under software rendering. A repeat with fewer captures completed. A human check of brightness in a dark room at normal frame rates is still useful.
+
 ## Codex setup (2027-01-01)
 
 - Updated `AGENTS.md` for the current modes and test projects. [Gunfire handoff](docs/codex-handoff.md) records an unverified visual report for a future playtest.

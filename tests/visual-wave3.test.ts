@@ -58,12 +58,14 @@ describe('gunfire stays readable', () => {
     for (const [kind, feel] of Object.entries(WEAPON_FEEL)) expect(feel.flashLight, kind).toBeLessThan(38 / 4);
   });
 
-  it('spaces tracers out, more so for the shooter', () => {
+  it('keeps tracers out of the shooter’s sights and limits remote streaks', () => {
     const count = (own: boolean) => Array.from({ length: 24 }, (_, i) => drawsTracer('rifle', own, i, 0)).filter(Boolean).length;
-    expect(count(true)).toBe(6);
+    expect(count(true)).toBe(0);
     expect(count(false)).toBe(12);
     const pellets = Array.from({ length: WEAPONS.shotgun.pellets }, (_, i) => drawsTracer('shotgun', true, 0, i)).filter(Boolean).length;
-    expect(pellets).toBe(2);
+    expect(pellets).toBe(0);
+    expect(drawsTracer('pistol', true, 0, 0)).toBe(false);
+    expect(Array.from({ length: WEAPONS.shotgun.pellets }, (_, i) => drawsTracer('shotgun', false, 0, i)).filter(Boolean)).toHaveLength(1);
   });
 });
 

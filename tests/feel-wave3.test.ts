@@ -77,6 +77,24 @@ describe('FeelController wave 3', () => {
     expect(pose!.bobY).toBeGreaterThan(-0.8);
   });
 
+  it('never plays a flare for gunfire marks on the shooter or another soldier', () => {
+    const { world, audio } = fakes();
+    const feel = createFeelController(world, audio);
+    const squad = (markedUntil: number) => [soldier({ markedUntil }), player('mate', { markedUntil }), player('ent', { role: 'entity' })];
+    feel.onSnapshot(snapshot(1000, squad(0)), 'me', 0);
+    for (const t of [1100, 1250, 1400]) {
+      feel.onSnapshot(snapshot(t, squad(t + 1200)), 'me', t - 1000);
+    }
+    expect(world.playEffect).not.toHaveBeenCalledWith('flare', expect.anything());
+    expect(audio.playCue.mock.calls.map(call => call[0])).not.toContain('marked');
+    // Real entity marks still have their light and audio feedback.
+    const players = squad(2600);
+    players[2].markedUntil = 4500;
+    feel.onSnapshot(snapshot(1500, players), 'me', 500);
+    expect(world.playEffect).toHaveBeenCalledWith('flare', players[2].position);
+    expect(audio.playCue).toHaveBeenCalledWith('marked', players[2].position);
+  });
+
   it('predicts a local shot once and does not double it on the server echo', () => {
     const { world, audio } = fakes();
     const feel = createFeelController(world, audio);

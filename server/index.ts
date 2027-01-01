@@ -1142,10 +1142,13 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
   const rng=mulberry32(hashSeed(`${room.code}:${shooter.id}:${++room.shotSeq}:${now}`));
   const map=getMap(room.mapId);
   const to: Vec3[]=[];
+  let surfaceMask=0;
   let entityDamage=0;
   const friendly=new Map<string,number>();
   for (const dir of pelletDirections(msg.yaw,pitch,spec,rng)) {
     const result=tracePellet(map,origin,dir,spec.range,targets);
+    // Preserve the hit kind before rounding the endpoints for the network.
+    if (!result.targetId && result.distance < spec.range) surfaceMask |= 1 << to.length;
     to.push({x:Math.round(result.point.x*100)/100,y:Math.round(result.point.y*100)/100,z:Math.round(result.point.z*100)/100});
     strikeReactives(room,origin,result.point,0.2,now);
     if (!result.targetId) continue;
@@ -1155,7 +1158,7 @@ function handleFire(room: Room, shooter: PlayerState, msg: Extract<ClientMessage
   }
   entityDamage=Math.round(entityDamage);
   for (const [id,d] of friendly) friendly.set(id,Math.round(d));
-  broadcast(room,{type:'event',kind:'shot',text:'',playerId:shooter.id,shot:{by:shooter.id,from:origin,to,hit:entityDamage>0,...(entityDamage>0?{damage:entityDamage}:{})}});
+  broadcast(room,{type:'event',kind:'shot',text:'',playerId:shooter.id,shot:{by:shooter.id,from:origin,to,surfaceMask,hit:entityDamage>0,...(entityDamage>0?{damage:entityDamage}:{})}});
   // One gunfire noise per shooter, refreshed rather than stacked (snapshot size).
   const existing=room.noises.find(n=>n.kind==='gunfire' && n.sourceId===shooter.id);
   if (existing) { existing.position={x:shooter.position.x,y:0,z:shooter.position.z}; existing.expiresAt=now+GUNFIRE_REVEAL_MS; }

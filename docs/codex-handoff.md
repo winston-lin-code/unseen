@@ -5,11 +5,11 @@ objects, surface audio and shared round outcomes. The Purge timeout
 discrepancy is already resolved. See the top of `PROGRESS.md` for the
 previous playtest limits. The setup change does not alter gameplay.
 
-## First investigation if requested • gunfire in Purge
+## Purge gunfire regression checks
 
-The reported symptom is unusual particles and lights when shooting.
-The available recording is from the creature perspective. Reproduce the
-soldier view before selecting a fix. Do not assume the report is a single bug.
+The original investigation below describes b810cdd. The fix and test results
+are recorded in the Purge gunfire entry in `PROGRESS.md`. Use these cases
+when changing gunfire visuals again.
 
 1. Start a private Purge room on Hollow Lane. Use a soldier and a second
    client as the Unseen. Compare a pistol shot into the sky, a rifle burst

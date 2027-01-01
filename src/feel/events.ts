@@ -257,7 +257,8 @@ export class SnapshotEventDetector {
       if (before.battery > 0 && player.battery <= 0) events.push({ kind: 'batteryDead' });
       else if (before.battery >= EVENT_THRESHOLDS.batteryLow && player.battery < EVENT_THRESHOLDS.batteryLow) events.push({ kind: 'batteryLow' });
     }
-    if (player.markedUntil > before.markedUntil && player.markedUntil > 0) {
+    // Soldiers refresh markedUntil by firing. Only a marked Unseen was caught by a flare/camera.
+    if (player.role === 'entity' && player.markedUntil > before.markedUntil && player.markedUntil > 0) {
       events.push(local ? { kind: 'localMarked' } : { kind: 'entityMarked', position: { ...player.position } });
     }
     if (player.revealUntil > before.revealUntil && player.revealUntil > 0) {

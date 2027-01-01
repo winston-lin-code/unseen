@@ -200,13 +200,19 @@ export type ClientMessage =
   | { type: 'fire'; yaw: number; pitch: number; viewTime: number; weapon: WeaponKind }
   | ClientVoiceMessage;
 
+/** One Purge trigger pull. Bit i of surfaceMask means pellet i stopped on
+ * geometry, not a player or its range limit. Older recordings may omit it. */
+export interface ShotVisual {
+  by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number; surfaceMask?: number;
+}
+
 export type ServerMessage =
   | { type: 'welcome'; id: string }
   | { type: 'snapshot'; snapshot: RoomSnapshot }
   | { type: 'chat'; id: string; name: string; text: string }
   | { type: 'event'; kind: 'joined'|'left'|'role'|'roundStart'|'roundEnd'|'incapacitated'|'propMove'|'noise'|'ward'|'revive'|'blackout'|'motion'|'hit'|'flare'|'unveiled'|'bind'|'snuff'|'ping'|'bindingHour'|'longDark'|'omen'|'cling'|'pounce'|'shot'|'feed'|'killed'|'tool'|'scan'|'machine'|'shatter'|'stab'|'blast'|'alarm'; text: string; winner?: RoundWinner; bearing?: MotionBearing; playerId?: string; position?: Vec3;
       /** 'shot': shooter, muzzle and impact points, whether the Unseen was hit (and damage). */
-      shot?: { by: string; from: Vec3; to: Vec3[]; hit: boolean; damage?: number };
+      shot?: ShotVisual;
       /** 'scan' (scanner tool): private to the scanner's owner. */
       band?: ScanBand;
       targetId?: string;

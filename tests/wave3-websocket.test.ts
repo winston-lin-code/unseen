@@ -276,7 +276,7 @@ describe('wave 3 over real WebSockets', () => {
     a.send({ type: 'fire', yaw, pitch, viewTime: state.serverTime, weapon: 'pistol' }); // not equipped: ignored
     a.send({ type: 'fire', yaw, pitch, viewTime: state.serverTime, weapon: 'rifle' });
     const hit = await b.event('hit shot', e => e.kind === 'shot');
-    expect(hit.shot).toMatchObject({ by: player(state, a).id, hit: true });
+    expect(hit.shot).toMatchObject({ by: player(state, a).id, hit: true, surfaceMask: 0 });
     expect(Math.abs(hit.shot!.damage! - dealt)).toBeLessThanOrEqual(1);
     const taken = hit.shot!.damage!;
     expect(hit.shot!.to).toHaveLength(1);
@@ -303,6 +303,7 @@ describe('wave 3 over real WebSockets', () => {
     b.send({ type: 'fire', yaw: Math.atan2(-(it.x - pb.x), -(it.z - pb.z)), pitch: 0, viewTime: state.serverTime, weapon: 'shotgun' });
     const blocked = await a.event('blocked shot', e => e.kind === 'shot' && e.shot!.by === player(state, b).id);
     expect(blocked.shot!.hit).toBe(false);
+    expect(blocked.shot!.surfaceMask).toBe((1 << WEAPONS.shotgun.pellets) - 1);
     expect(blocked.shot!.to).toHaveLength(WEAPONS.shotgun.pellets);
     for (const p of blocked.shot!.to) expect(p.z).toBeGreaterThan(17);
     state = await host.next('after blocked', s => player(s, b).weapon!.ammo.shotgun!.mag === 7);

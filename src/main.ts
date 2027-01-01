@@ -434,7 +434,7 @@ function ensureHud(local?:PlayerState){
     if(announceRole)showRoleBanner();
   }
   const now=Date.now()+serverTimeOffset;
-  const marked=local.markedUntil>now;
+  const marked=local.role==='entity' && local.markedUntil>now;
   const revealed=local.revealUntil>now;
   const maxHealth=Math.max(1,local.maxHealth??snapshot.settings.humanHealth);
   const healthState=entity?'stable':getHealthState(local.health,maxHealth,local.alive);

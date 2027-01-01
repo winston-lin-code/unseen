@@ -54,6 +54,9 @@ export class SoundSight {
     if (!noises) return;
     for (const noise of noises) {
       if (!noise || typeof noise.id !== 'string') continue;
+      // The shot event supplies the muzzle location for each round, even at long range.
+      // Its snapshot noise is also used by the minimap, but must not draw a second ring.
+      if (noise.kind === 'gunfire') continue;
       const key = `${noise.kind}:${noise.id}`;
       if (this.seen.has(key)) continue;
       this.seen.set(key, now + 15_000);
@@ -67,7 +70,7 @@ export class SoundSight {
     if (!this.enabled) return;
     const i = this.pool.acquire(now, SOUND_SIGHT.lifeMs);
     const sprite = this.sprites[i];
-    sprite.position.set(position.x, Math.max(0.6, (position.y || 0) + (kind === 'gunfire' ? 1.4 : kind === 'bell' ? 2 : 0.9)), position.z);
+    sprite.position.set(position.x, Math.max(0.6, (position.y || 0) + (kind === 'gunfire' ? 0 : kind === 'bell' ? 2 : 0.9)), position.z);
     this.materials[i].color.setHex(soundSightColor(kind));
     this.radius[i] = soundSightRadius(kind);
     sprite.visible = true;

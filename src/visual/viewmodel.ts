@@ -11,10 +11,10 @@ import { createViewWeaponModel, HOLD, type ViewWeaponModel } from './gunModels';
 const SWAP_SECONDS = 0.2;
 /** How far each gun's moving part travels (m). */
 const ACTION_TRAVEL: Record<WeaponKind, number> = { rifle: 0.05, shotgun: 0.075, pistol: 0.036 };
-/** Own muzzle flash: two frames at 60 fps, right at the end of the barrel and a fraction of the size others see. */
-const FLASH_SECONDS = 0.034;
+/** Own muzzle flash: one to two frames at 60 fps, right at the end of the barrel and a fraction of the size others see. */
+const FLASH_SECONDS = 0.024;
 const FLASH_SCALE = 0.3;
-const FLASH_OPACITY = 0.6;
+const FLASH_OPACITY = 0.42;
 
 export class Viewmodel {
   /** Attach to the camera. */

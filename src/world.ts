@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { BlackoutState, MapId, NoiseState, PlayerState, PropState, RoomSnapshot, WardState } from '../shared/protocol';
+import type { BlackoutState, ShotVisual, MapId, NoiseState, PlayerState, PropState, RoomSnapshot, WardState } from '../shared/protocol';
 import { GlassShards } from './visual/shatter';
 import { getMap } from '../shared/maps/registry';
 import { shouldReplaceCachedKind } from './clientVisuals';
@@ -104,8 +104,7 @@ const BLOOD_MOON = new THREE.Color(0xff2a1c);
 const BLOOD_SKY = new THREE.Color(0x5a1612);
 const BLOOD_FOG = new THREE.Color(0x2a0806);
 
-/** A Purge shot as carried by the 'shot' event. */
-export interface ShotVisual { by: string; from: Vec3Like; to: Vec3Like[]; hit: boolean; damage?: number }
+export type { ShotVisual } from '../shared/protocol';
 type Vec3Like = { x: number; y: number; z: number };
 /** One-shot wave-3 world effects routed from the feel controller. */
 export type Wave3EffectKind = 'blast' | 'clingDust' | 'pounceLand' | 'killed' | 'feed' | 'knockdown';
@@ -588,6 +587,7 @@ export class FacilityWorld {
     if (!weapon) return;
     this.lastLocalFireAt = performance.now();
     this.viewmodel.fire(weapon);
+    if (this.viewmodel.kind !== weapon) return;
     this.camera.updateMatrixWorld();
     this.viewmodel.muzzleWorld(this.v3);
     this.combat.muzzleLight(this.clearOfWall(this.v3), WEAPON_FEEL[weapon].flashLight, this.lastLocalFireAt);
@@ -605,7 +605,7 @@ export class FacilityWorld {
 
   /**
    * A 'shot' event: a tracer for some rounds, a small muzzle flash at the shooter (skipped for the
-   * local shooter's own predicted shot), a dust puff, a spark or two and a bullet hole where it
+   * local shooter's own predicted shot), a subtle dust puff and a bullet hole where it
    * lands, and blood + a faint shimmer on the Unseen when it was hit. A shot reveals its shooter,
    * but nothing here may hide the target: blood is the only effect meant to stand out.
    */
@@ -627,7 +627,7 @@ export class FacilityWorld {
       const lit = barrel?.muzzleWorld?.(this.shotFrom) ? this.shotFrom : shot.from;
       this.combat.muzzleFlash(lit, Math.min(feel.flashSize, near * 0.12), feel.flashLight, now);
     }
-    // The local shooter's tracer starts at the viewmodel muzzle, not the eye.
+    // Use the barrel for the direction of blood spray as well as remote tracers.
     const origin = own ? this.viewmodel.muzzleWorld(this.v3) : shot.from;
     const from = own && this.viewmodel.kind ? origin : !own && this.avatars.has(shot.by) && this.shotFrom.lengthSq() > 0 ? this.shotFrom : shot.from;
     let entity: PlayerState | undefined;
@@ -638,25 +638,26 @@ export class FacilityWorld {
     for (let i = 0; i < shot.to.length; i++) {
       const to = shot.to[i];
       if (!to) continue;
-      if (drawsTracer(kind, own, round, i)) this.combat.tracer(from, to, now, 0.004, own ? 2.5 : 0.4);
+      if (drawsTracer(kind, own, round, i)) this.combat.tracer(from, to, now, 0.003, 0.4);
       if (entity) {
         const d = Math.hypot(to.x - entity.position.x, to.z - entity.position.z);
         if (d < hitDist) { hitDist = d; hitPoint = to; }
       }
     }
-    let sparks = kind === 'shotgun' ? 3 : 2;
-    for (const to of shot.to) {
-      if (!to || (hitPoint === to && hitDist < 1.2)) continue;
+    // Even a clear miss has an endpoint. Never turn it into a floating effect.
+    // A shotgun leaves individual holes but only a couple of small dust puffs.
+    let dustBudget = kind === 'shotgun' ? 2 : 1;
+    for (let i = 0; i < shot.to.length; i++) {
+      const to = shot.to[i];
+      if (!to || (shot.surfaceMask !== undefined && !(shot.surfaceMask & (1 << i)))) continue;
+      if (shot.surfaceMask === undefined && hitPoint === to && hitDist < 1.2) continue;
       const normal = this.surfaceNormalAt(to);
-      // Pellets that ended in the Unseen strike no sparks: the blood below speaks for them.
-      if (!normal && entity && Math.hypot(to.x - entity.position.x, to.z - entity.position.z) < 1.2) continue;
-      this.combat.dust(to, normal, kind === 'shotgun' ? 0.07 : 0.1);
       if (!normal) continue;
       this.combat.decal(to, normal);
-      if (sparks <= 0) continue;
-      const count = kind === 'shotgun' ? 1 : 2;
-      sparks -= count;
-      this.effects.burst(this.scratch.set(to.x, to.y, to.z), count, 0xff9a48, { speed: 2.6, up: 0.6, life: 0.14, size: 0.016, gravity: 9, drag: 2, jitter: 0.02, alpha: 0.7 });
+      if (dustBudget > 0) {
+        this.combat.dust(to, normal, kind === 'shotgun' ? 0.04 : 0.055);
+        dustBudget--;
+      }
     }
     if (entity && hitPoint && hitDist < 1.2) {
       const len = Math.hypot(hitPoint.x - from.x, hitPoint.y - from.y, hitPoint.z - from.z) || 1;
@@ -1226,6 +1227,8 @@ export class FacilityWorld {
     const now = Date.now();
     const role = this.localPlayer?.role;
     for (const raw of noises) {
+      // Gunfire is already shown to the Unseen by onShot. No glowing floor rings.
+      if (raw.kind === 'gunfire') continue;
       const kind = displayNoiseKind(raw.kind, role);
       const noise = kind === raw.kind ? raw : { id: raw.id, position: raw.position, expiresAt: raw.expiresAt, kind };
       let visual = this.noises.get(noise.id);

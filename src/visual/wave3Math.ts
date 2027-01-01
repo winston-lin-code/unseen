@@ -313,9 +313,9 @@ export interface WeaponFeel {
 }
 
 export const WEAPON_FEEL: Record<WeaponKind, WeaponFeel> = {
-  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.32, flashLight: 1.5, trauma: 0.05, climb: 0.005 },
-  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.46, flashLight: 2.6, trauma: 0.28, climb: 0.034 },
-  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.26, flashLight: 1.2, trauma: 0.08, climb: 0.012 },
+  rifle: { kickBack: 0.055, kickPitch: 0.06, recover: 18, flashSize: 0.21, flashLight: 0.32, trauma: 0.05, climb: 0.005 },
+  shotgun: { kickBack: 0.11, kickPitch: 0.16, recover: 9, flashSize: 0.29, flashLight: 0.5, trauma: 0.28, climb: 0.034 },
+  pistol: { kickBack: 0.05, kickPitch: 0.09, recover: 14, flashSize: 0.17, flashLight: 0.22, trauma: 0.08, climb: 0.012 },
 };
 
 /** How fast the eye "recovers" from gunfire (1/s) and how strongly earlier shots dim the next flash. */
@@ -339,11 +339,10 @@ export class MuzzleHeat {
   reset(): void { this.heat = 0; }
 }
 
-/** Which rounds draw a tracer. Your own are rarer: a streak from your own gun crosses your sights. */
+/** Keep the shooter’s sights clear. At most one faint tracer per remote trigger pull. */
 export function drawsTracer(kind: WeaponKind, own: boolean, shot: number, pellet: number): boolean {
-  if (kind === 'shotgun') return pellet % (own ? 4 : 3) === 1;
-  if (kind === 'pistol') return !own;
-  return shot % (own ? 4 : 2) === 0;
+  if (own || pellet !== 0) return false;
+  return kind !== 'rifle' || shot % 2 === 0;
 }
 
 /** Reload animation phase 0..1 from the server's reloadUntil, or -1 when not reloading. */

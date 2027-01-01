@@ -10,7 +10,7 @@
  *    walls), lit like the surface they lie on, so they never glow in the dark,
  *  - matter: one normally blended particle system for wall dust and the Unseen's blood. Blood is the
  *    one effect meant to stand out: it is how you learn you hit something invisible.
- * Sparks reuse EffectsSystem.burst. No per-frame allocations.
+ * No per-frame allocations.
  */
 import * as THREE from 'three';
 import type { Vec3 } from '../../shared/protocol';
@@ -28,11 +28,11 @@ const MAX_MATTER = 288;
 const TRACER_SPEED = 240;
 const TRACER_LENGTH = 1.8;
 /** Peak tracer colour (linear, additive): well under the bloom threshold. */
-const TRACER_GLOW = 0.34;
-/** Muzzle light: two to three frames, short reach. */
-const MUZZLE_LIGHT_SECONDS = 0.045;
-const MUZZLE_LIGHT_RANGE = 7;
-const MUZZLE_SPRITE_MS = 42;
+const TRACER_GLOW = 0.14;
+/** Muzzle light: brief and local, even in a completely dark room. */
+const MUZZLE_LIGHT_SECONDS = 0.032;
+const MUZZLE_LIGHT_RANGE = 2.5;
+const MUZZLE_SPRITE_MS = 32;
 /** Blood droplets (nearly black, wet red rim) and the soft mist that marks the hit point. */
 const BLOOD_DROP = new THREE.Color(0x620809);
 const BLOOD_MIST = new THREE.Color(0x4c0507);
@@ -290,7 +290,7 @@ export class CombatEffects {
   muzzleLight(position: Vec3, peak: number, now: number) {
     const level = peak * this.heat.fire(now) * this.calm;
     if (!this.flashFromGun && this.flashAge < this.flashDuration && this.flashLight.intensity > level) return;
-    this.lightFlash(position, 0xffa860, level, MUZZLE_LIGHT_SECONDS, MUZZLE_LIGHT_RANGE);
+    this.lightFlash(position, 0xffd4aa, level, MUZZLE_LIGHT_SECONDS, MUZZLE_LIGHT_RANGE);
     this.flashFromGun = true;
   }
 
@@ -407,9 +407,9 @@ export class CombatEffects {
   }
 
   /** One small dust puff off a surface (unlit, so kept dark: it must not glow in an unlit room). */
-  dust(position: Vec3, normal: Vec3 | undefined, size = 0.1) {
-    const nx = normal?.x ?? 0, ny = normal?.y ?? 0, nz = normal?.z ?? 0;
-    this.spawnMatter(position.x + nx * 0.03, position.y + ny * 0.03, position.z + nz * 0.03, nx * 0.7, ny * 0.7 + 0.15, nz * 0.7, DUST, 1, size, 0.32, 0.3, 0.2, 4, 3);
+  dust(position: Vec3, normal: Vec3, size = 0.055) {
+    const { x: nx, y: ny, z: nz } = normal;
+    this.spawnMatter(position.x + nx * 0.03, position.y + ny * 0.03, position.z + nz * 0.03, nx * 0.3, ny * 0.3 + 0.08, nz * 0.3, DUST, 1, size, 0.17, 0.18, 0.2, 4, 2);
   }
 
   /** Count of live pooled effects (diagnostics). */
@@ -439,7 +439,7 @@ export class CombatEffects {
       const p = this.flashPool.progress(i, now);
       if (p >= 1 || p < 0) { sprite.visible = false; continue; }
       sprite.scale.setScalar(this.flashSize[i] * (0.8 + 0.3 * p));
-      sprite.material.opacity = 0.75 * this.calm * (1 - p);
+      sprite.material.opacity = 0.5 * this.calm * (1 - p);
     }
 
     // Tracers

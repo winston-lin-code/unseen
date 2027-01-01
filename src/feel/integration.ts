@@ -806,7 +806,7 @@ export class FeelController {
     const feel = this.camera.update({
       dt, time: localNow / 1000, role, speed: clinging || body?.air ? 0 : Math.hypot(velocity.x, velocity.z), sprint, crouch, height: airHeight,
       alive: local.alive, health: local.health, maxHealth: snapshot.settings.humanHealth || 100,
-      marked: local.markedUntil > serverNow, threat: 0, reducedMotion: this.reducedMotion,
+      marked: role === 'entity' && local.markedUntil > serverNow, threat: 0, reducedMotion: this.reducedMotion,
       dread: insideBlackout ? 1 : 0, exposed: exposed || burning || unveiled, empowered, channeling: !!channel,
     });
     if (feel.footstep && canMove && !clinging && !body?.air) this.audio.footstep(role, { sprint, crouch, feet: predicted.y });
