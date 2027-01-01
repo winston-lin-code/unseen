@@ -1,5 +1,12 @@
 # Progress
 
+## Hunt objectives and interaction help (2027-01-01)
+
+- Added role-specific briefings and a visible ward count with the timer win condition. A compass and a gold minimap ring guide humans to a ready flame, dropped lantern or dark ward and the Unseen to a lit ward or lantern. They never mark an opponent.
+- Hunt explains what the equipped G tool does, what E will do nearby and how long to stay still or close. The Long Dark explains relighting by hand. A bind prompt now requires an unveiled target in range, even in the Binding Hour. Prop prompts use the server's order and height checks. The rules are unchanged.
+- In Chromium with a second WebSocket client, checked both roles and a restart. The first script tried to start through the end-of-round replay. The repeat closed the replay before starting again. Inspected the HUD at 1280×800 and 1024×640 with 3D and audio skipped. Simulated player and ward states exercised taking, placing, the countdown and the Binding Hour. Made the hidden ward label visible and removed duplicate instructions while placing a flame. Legibility on moving backgrounds still needs a human playtest.
+- Production build passed with Vite's existing chunk-size warning. All 886 tests passed. After tightening the briefing and removing the repeated prompt, the 92 focused tests passed again.
+
 ## Sandbox practice bots (2027-01-01)
 
 - Hosts choose up to seven bots in the Sandbox lobby, within the eight-player limit. Assign Unseen to a bot to practice as a human. B stops bot inputs and resumes them. While playing alone as the Unseen, Shift + 4 or 5 keeps self-preview available alongside targeted scares.

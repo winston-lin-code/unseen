@@ -46,6 +46,7 @@
 .pip.on{background:var(--accent);border-color:var(--accent)}
 .containment.light .pip.on{background:#ffc566;border-color:#ffe0a6;box-shadow:0 0 10px rgba(255,190,95,.75)}
 .containment-label{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.containment.light .containment-label{position:static;width:auto;height:auto;clip-path:none;color:var(--mid);font-weight:600}
 .containment-count{margin-left:4px;font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;color:var(--mid)}
 .containment.bump .pips{animation:pipbump .6s ease-out}
 @keyframes pipbump{30%{transform:scale(1.35)}}
@@ -105,6 +106,15 @@
 .map-off .minimap-key{position:static}.map-off .minimap-key-text{display:inline}
 .game-info{max-width:min(290px,100%);line-height:1.35}
 .game-objective-short{font-size:15px;font-weight:650}
+.hunt-target{display:flex;align-items:center;gap:7px;margin-top:4px;font-size:15px;font-variant-numeric:tabular-nums;color:#ffda83}
+.hunt-target .ward-arrow{font-size:18px;width:23px;line-height:20px;height:23px;text-align:center;border:2px solid currentColor;border-radius:50%;background:#10171acf}
+.hunt-hint,.interaction-detail{display:block;color:#d5dfdb;font-size:13px;line-height:1.4;margin-top:3px}
+.hunt-clock{font-size:13px;font-weight:600;color:#d5dfdb;text-align:center}
+.hunt-tool{display:flex;align-items:center;gap:8px;max-width:100%;font-size:13px;line-height:1.35;color:#d5dfdb}
+.hunt-tool kbd{flex:none;color:var(--hi)}
+.hud:has(.hunt-clock) .channel-bar{width:min(420px,86vw)}
+.hud:has(.hunt-clock) .channel-label{white-space:normal}
+.hud:has(.hunt-clock):has(.channel-bar:not(.hidden)) .interaction{visibility:hidden}
 .game-info.has-flame .game-objective-short{color:#ffd58f}
 .ward-list{list-style:none;margin:5px 0 0;padding:0;display:grid;gap:3px;font-size:13px;color:var(--mid)}
 .ward{display:none;align-items:center;gap:7px;min-width:0}

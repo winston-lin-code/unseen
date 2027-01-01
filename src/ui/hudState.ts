@@ -3,7 +3,7 @@
 import { leapCost } from '../../shared/unseenMove';
 import type { Role, AbilityName, Mode, MotionBearing, PlayerState, PropState, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
-import { BIND_RANGE, MACHINE_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
+import { BIND_RANGE, SPARK_CHANNEL_MS, MACHINE_RANGE, LANTERN_PICKUP_RANGE, REVIVE_RANGE, SNUFF_RANGE, WARD_RANGE } from '../../shared/features';
 import { REACTIVE, reactiveInReach, reactiveInSight, reactiveObjects } from '../../shared/reactive';
 import { FEED_RANGE } from '../../shared/wave3Rules';
 import { BATTERY_LANTERN_BONUS_MS, CAMERA_RECHARGE_MS, MEDKIT_HEAL, OMEN_COPY, TOOL_CHARGES, WEAPONS, type OmenKind, type OmenState, type PhotoEvent, type ScanBand, type ToolKind, type WeaponKind } from '../../shared/wave3';
@@ -62,12 +62,12 @@ export function resolvePhaseBanner(snapshot: object, role: PlayerState['role'], 
   const dark = longDarkRemaining(snapshot, serverNow);
   if (dark > 0) {
     const seconds = Math.ceil(dark / 1000);
-    return { kind: 'longdark', title: `THE LONG DARK · ${seconds}`, detail: role === 'entity' ? 'Every ward is dark. Hold them dark and the night is yours.' : 'Every ward is dark. Kindle one (E) before it ends or the Unseen wins.' };
+    return { kind: 'longdark', title: `THE LONG DARK · ${seconds}`, detail: role === 'entity' ? 'Every ward is dark. Hold them dark and the night is yours.' : `Tap E at a dark ward and stay still for ${secondsText(SPARK_CHANNEL_MS)}. No flame needed.` };
   }
   if (isBindingHour(snapshot, serverNow)) {
     return role === 'entity'
-      ? { kind: 'binding', title: 'YOU ARE BOUND — HIDE', detail: 'Every ward burns. You are visible and capped. One bind ends you.' }
-      : { kind: 'binding', title: 'BINDING HOUR', detail: `Every ward burns. Get within ${BIND_RANGE} m of the Unseen and press E to bind it.` };
+      ? { kind: 'binding', title: 'BINDING HOUR', detail: 'A bind can end the round. Snuff any ward to stop it.' }
+      : { kind: 'binding', title: 'BINDING HOUR', detail: `Burn away its veil with light. Get within ${BIND_RANGE} m and tap E to bind it.` };
   }
   return undefined;
 }
@@ -300,12 +300,12 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
   if (!local.alive || isEcho(local)) return { kind: 'none' };
   if (local.cling || local.motion?.air || local.channel || knockedRemaining(local, serverNow) > 0) return { kind: 'none' };
   if (carrying) return { kind: 'drop', item: carrying.kind };
+  let fallback: InteractionPrompt | undefined;
   const switchAt = snapshot.machine && getMap(snapshot.mapId).machine?.position;
   const machine = switchAt && dist2d(switchAt, local.position) <= MACHINE_RANGE ? snapshot.machine : undefined;
   const start: InteractionPrompt | undefined = machine?.phase === 'ready' ? { kind: 'machine', label: machine.label } : undefined;
   if (local.role === 'human') {
-    const binding = isBindingHour(snapshot, serverNow);
-    const entity = snapshot.mode === 'purge' ? undefined : snapshot.players.find((p) => p.role === 'entity' && (binding || isUnveiled(p, serverNow)));
+    const entity = snapshot.mode === 'purge' ? undefined : snapshot.players.find((p) => p.role === 'entity' && p.alive && isUnveiled(p, serverNow));
     if (entity && dist2d(entity.position, local.position) <= BIND_RANGE) return { kind: 'bind', targetId: entity.id };
     let best: PlayerState | undefined;
     let bestDistance = REVIVE_RANGE;
@@ -316,11 +316,11 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
       if (d <= bestDistance) { bestDistance = d; best = p; }
     }
     if (best) return { kind: 'revive', targetId: best.id, name: best.name };
-    const nearestWard = (lit: boolean) => {
+    const nearestWard = (lit: boolean, ready = false) => {
       let found: WardState | undefined;
       let range = WARD_RANGE;
       for (const w of snapshot.wards ?? []) {
-        if (w.lit !== lit) continue;
+        if (w.lit !== lit || (ready && (w.flameReadyAt ?? 0) > serverNow)) continue;
         const d = dist2d(w.position, local.position);
         if (d <= range) { range = d; found = w; }
       }
@@ -332,16 +332,16 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
         if (dark) return { kind: 'place', wardId: dark.id, label: dark.label };
         return start ?? { kind: 'none' }; // Both hands are on the lantern: props cannot be grabbed.
       } else {
-        const lit = nearestWard(true);
+        const dark = nearestWard(false);
+        if (dark && longDarkRemaining(snapshot, serverNow) > 0) return { kind: 'ward', wardId: dark.id, label: dark.label };
+        const lit = nearestWard(true, true) ?? nearestWard(true);
         const wait = lit ? Math.max(0, (lit.flameReadyAt ?? 0) - serverNow) : 0;
         if (lit && wait <= 0) return { kind: 'take', wardId: lit.id, label: lit.label };
         const lantern = nearestLantern(snapshot, local);
         if (lantern) return { kind: 'pickup', lanternId: lantern.id };
-        const dark = nearestWard(false);
-        if (dark && longDarkRemaining(snapshot, serverNow) > 0) return { kind: 'ward', wardId: dark.id, label: dark.label };
         if (start) return start;
-        if (lit) return { kind: 'flameWait', wardId: lit.id, label: lit.label, seconds: Math.ceil(wait / 1000) };
-        if (dark) return { kind: 'needFlame', wardId: dark.id, label: dark.label };
+        if (lit) fallback = { kind: 'flameWait', wardId: lit.id, label: lit.label, seconds: Math.ceil(wait / 1000) };
+        else if (dark) fallback = { kind: 'needFlame', wardId: dark.id, label: dark.label };
       }
     } else {
       const ward = nearestWard(false);
@@ -349,7 +349,7 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
       if (start) return start;
     }
   } else {
-    if (isUnveiled(local, serverNow)) return { kind: 'none' };
+    if (isUnveiled(local, serverNow) || (local.staggerUntil ?? 0) > serverNow) return { kind: 'none' };
     if (snapshot.mode === 'purge') {
       let prey: PlayerState | undefined;
       let preyDistance = FEED_RANGE;
@@ -372,14 +372,11 @@ export function resolveInteractionPrompt(local: PlayerState, snapshot: Pick<Room
     if (ward) return { kind: 'snuff', wardId: ward.id, label: ward.label };
     if (machine && machine.phase !== 'wrecked') return { kind: 'wreck', label: machine.label };
   }
-  let prop: PropState | undefined;
-  let propDistance = GRAB_RANGE;
-  for (const p of snapshot.props) {
-    if (p.carrierId !== undefined) continue;
-    const d = dist2d(p.position, local.position);
-    if (d < propDistance) { propDistance = d; prop = p; }
-  }
+  // The server grabs the first free prop in reach, including height in the distance.
+  const prop = snapshot.props.find(p => p.carrierId === undefined &&
+    Math.hypot(dist2d(p.position, local.position), p.position.y - local.position.y) < GRAB_RANGE);
   if (prop) return { kind: 'grab', propId: prop.id, item: prop.kind };
+  if (fallback) return fallback;
   if (machine && local.role === 'human' && (machine.phase === 'resting' || machine.phase === 'wrecked')) return { kind: 'machineWait', label: machine.label, wrecked: machine.phase === 'wrecked', seconds: Math.max(0, Math.ceil((machine.until - serverNow) / 1000)) };
   // Never beside a ward or the machine: a hand means something else there.
   if (!machine && !(snapshot.wards ?? []).some((w) => dist2d(w.position, local.position) <= WARD_RANGE)) {
@@ -421,9 +418,9 @@ export function roleDisplayName(role: PlayerState['role'], mode?: Mode): string 
 }
 
 export const TOOL_COPY: Record<ToolKind, { name: string; key: string; charges: string; line: string }> = {
-  camera: { name: 'Instant camera', key: 'Camera', charges: `${TOOL_CHARGES.camera} shots · +1 every ${secondsText(CAMERA_RECHARGE_MS)}`, line: 'Flash a photo. If the Unseen is in frame, everyone sees it and its veil burns.' },
-  scanner: { name: 'Scanner', key: 'Scan+', charges: `${TOOL_CHARGES.scanner} scans`, line: 'Shows which way the Unseen is, and how far. Works in blackouts.' },
-  medkit: { name: 'Med kit', key: 'Medkit', charges: `${TOOL_CHARGES.medkit} use`, line: `Heal yourself for ${MEDKIT_HEAL}, or get a downed friend back up at once.` },
+  camera: { name: 'Instant camera', key: 'Camera', charges: `${TOOL_CHARGES.camera} shots · +1 every ${secondsText(CAMERA_RECHARGE_MS)}`, line: 'Aim at the Unseen and take a photo to reveal it to everyone and weaken its veil.' },
+  scanner: { name: 'Scanner', key: 'Scan+', charges: `${TOOL_CHARGES.scanner} scans`, line: 'Get the Unseen’s direction and rough distance, even in a blackout. Only you see the result.' },
+  medkit: { name: 'Med kit', key: 'Medkit', charges: `${TOOL_CHARGES.medkit} use`, line: `Revive a nearby teammate instantly. Otherwise heal yourself for up to ${MEDKIT_HEAL} HP.` },
   battery: { name: 'Spare battery', key: 'Battery', charges: `${TOOL_CHARGES.battery} use`, line: `Refills your flashlight. Your next dropped lantern burns ${secondsText(BATTERY_LANTERN_BONUS_MS)} longer.` },
 };
 

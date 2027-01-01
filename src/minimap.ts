@@ -236,6 +236,8 @@ export interface MinimapFrame {
   z: number;
   yaw: number;
   serverNow: number;
+  /** The same public ward or dropped lantern that the HUD compass points to. */
+  guide?: { x: number; z: number };
   /** An Echo's ping, exactly as the server announced it to this player. It never moves. */
   ping?: { x: number; z: number; until: number };
 }
@@ -343,6 +345,14 @@ export function createMinimap(options: { size: MinimapSize; turn: MinimapTurn; r
 
     ctx.globalAlpha = Math.max(0.25, clarity);
     for (const m of marks) drawMark(m, f, angle, scale, rim, pulse);
+    if (f.guide) {
+      projectToMap(f.guide.x - f.x, f.guide.z - f.z, angle, scale, p);
+      const d = Math.hypot(p.x, p.y);
+      if (d > rim) { p.x *= rim / d; p.y *= rim / d; }
+      dot(p.x, p.y, 10);
+      ctx.strokeStyle = '#081010'; ctx.lineWidth = 4; ctx.stroke();
+      ctx.strokeStyle = '#ffda83'; ctx.lineWidth = 2; ctx.stroke();
+    }
     if (local.role === 'entity') for (const h of heard.heard.values()) {
       const age = (f.serverNow - h.at) / SOUND_SIGHT.lifeMs;
       if (age < 0 || age >= 1) continue;

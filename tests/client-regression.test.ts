@@ -256,7 +256,7 @@ describe('ward / revive / cooldown HUD helpers',()=>{
     expect(resolveInteractionPrompt(local,{...base,wards:[ward('Chapel',2,0,true)],players:[local]},'me').kind).toBe('grab');
     const unseen=mkPlayer('u','entity',2.5,0,{unveiledUntil:5000});
     expect(resolveInteractionPrompt(local,{...base,players:[local,unseen]},'me',1000)).toEqual({kind:'bind',targetId:'u'});
-    expect(resolveInteractionPrompt(local,{...base,players:[local,unseen],bindingHour:true} as never,'me',9000).kind).toBe('bind');
+    expect(resolveInteractionPrompt(local,{...base,players:[local,unseen],bindingHour:true} as never,'me',9000).kind).toBe('ward');
     const entity=mkPlayer('u','entity',0,0);
     expect(resolveInteractionPrompt(entity,{...base,wards:[ward('Study',1,1,true)],players:[entity]},'u')).toEqual({kind:'snuff',wardId:'Study',label:'Study'});
     expect(resolveInteractionPrompt(mkPlayer('me','human',0,0,{echo:true,alive:false}),{...base,players:[]},'me').kind).toBe('none');
@@ -280,7 +280,7 @@ describe('ward / revive / cooldown HUD helpers',()=>{
     expect(resolvePhaseBanner({longDarkEndsAt:46000},'human',1000)?.title).toBe('THE LONG DARK · 45');
     expect(longDarkRemaining({longDarkEndsAt:500},1000)).toBe(0);
     expect(resolvePhaseBanner({bindingHour:true},'human',0)?.title).toMatch(/BINDING HOUR/);
-    expect(resolvePhaseBanner({bindingHour:true},'entity',0)?.title).toMatch(/BOUND — HIDE/);
+    expect(resolvePhaseBanner({bindingHour:true},'entity',0)?.title).toMatch(/BINDING HOUR/);
     expect(resolvePhaseBanner({},'human',0)).toBeUndefined();
     expect(directionToPoint({x:0,z:0},0,{x:0,z:-5}).bearing).toBe('ahead');
     expect(directionToPoint({x:0,z:0},0,{x:0,z:5}).bearing).toBe('behind');

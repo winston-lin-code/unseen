@@ -1,3 +1,4 @@
+import { huntGuide, huntInteraction, huntTool, huntClock } from '../src/ui/huntGuide';
 import { describe, expect, it } from 'vitest';
 import type { PlayerState, RoomSnapshot } from '../shared/protocol';
 import { BIND_RANGE, LONG_DARK_MS, TIMER_WIN_LIT_WARDS } from '../shared/features';
@@ -343,4 +344,58 @@ it('offers practice slots only in Sandbox and keeps self previews until a real g
   expect(isSoloSandbox({ ...room, phase: 'playing' })).toBe(false);
   room.mode = 'hunt';
   expect(render('me')).not.toContain('id="botCount"');
+});
+
+describe('Hunt directions', () => {
+  const human = mk('me', 'human', { lantern: false });
+  const unseen = mk('u', 'entity');
+  const dark = { id:'a', label:'Hall', position:{x:1,y:0,z:0}, lit:false, progress:0, region:0 };
+  const lit = { ...dark, id:'b', label:'Study', position:{x:6,y:0,z:0}, lit:true, progress:1 };
+  const room = snap('hunt', [human, unseen], { wards:[dark,lit], lanterns:[] });
+  it('guides empty hands to a source, carriers to a dark ward and the Unseen to a lit ward', () => {
+    expect(huntGuide(room,human,0)?.target).toEqual(lit);
+    expect(huntGuide(room,{...human,lantern:true},0)?.target).toEqual(dark);
+    expect(huntGuide(room,unseen,0)?.target).toEqual(lit);
+    const prompt = resolveInteractionPrompt(human,room,'me',0);
+    expect(prompt.kind).toBe('needFlame');
+    expect(huntInteraction(prompt,human,room,0)).toContain('Study');
+    expect(huntGuide({...room,mode:'sandbox'},human,0)).toBeUndefined();
+    expect(huntGuide(room,{...human,alive:false},0)).toBeUndefined();
+    expect(huntClock('human')).toContain(TIMER_WIN_LIT_WARDS+'+');
+  });
+  it('names the prop the server will grab when a dark ward and multiple items overlap', () => {
+    const prop = {id:'high',kind:'chair' as const,position:{x:0,y:3,z:0},rotation:0,velocity:human.position};
+    const props = [prop,{...prop,id:'first',position:dark.position},{...prop,id:'second',position:human.position}];
+    expect(resolveInteractionPrompt(human,{...room,props},'me',0)).toMatchObject({kind:'grab',propId:'first'});
+  });
+  it('handles cooldowns, dropped lanterns and relighting by hand during the Long Dark', () => {
+    const wait = {...room,wards:[dark,{...lit,flameReadyAt:3000}]};
+    const drop = {id:'lamp',position:dark.position,gutterAt:2000};
+    expect(huntGuide({...wait,lanterns:[drop]},human,0)?.target?.position).toEqual(drop.position);
+    expect(huntGuide({...wait,lanterns:[drop]},human,2000)?.hint).toContain('1 s');
+    const blackout = {...room,wards:[dark]};
+    expect(huntGuide(blackout,human,0)?.hint).toContain('when');
+    expect(huntGuide({...blackout,longDarkEndsAt:5000},human,0)?.title).toContain('by hand');
+  });
+  it('requires an open veil to bind, and distinguishes a stagger from a winning bind', () => {
+    const binding = {...room,bindingHour:true,wards:[lit]};
+    expect(huntGuide(binding,human,0)?.title).toMatch(/veil/);
+    expect(resolveInteractionPrompt(human,binding,'me',0).kind).not.toBe('bind');
+    const ready = {...binding,players:[human,{...unseen,unveiledUntil:1000}]};
+    const prompt = resolveInteractionPrompt(human,ready,'me',0);
+    expect(prompt.kind).toBe('bind');
+    expect(huntInteraction(prompt,human,ready,0)).toContain('Win');
+    expect(huntInteraction(prompt,human,{...ready,bindingHour:false},0)).toContain('Stagger');
+    expect(huntGuide(ready,human,0)?.target).toBeUndefined();
+    expect(huntGuide(ready,unseen,0)?.title).toContain('Escape');
+  });
+  it('explains G for each tool and adapts to a nearby downed ally and spent charges', () => {
+    const medic = {...human,tool:'medkit' as const,toolCharges:1};
+    expect(huntTool(medic,room)).toContain(String(MEDKIT_HEAL));
+    expect(huntTool(medic,{...room,players:[medic,mk('ally','human',{alive:false,downedAt:1})]})).toContain('instantly');
+    expect(huntTool({...medic,toolCharges:0},room)).toContain('No uses');
+    expect(huntTool({...human,tool:'scanner'},room)).toContain('direction');
+    expect(huntTool({...human,tool:'battery'},room)).toContain('longer');
+    expect(huntTool({...human,tool:'camera'},room)).toContain('veil');
+  });
 });

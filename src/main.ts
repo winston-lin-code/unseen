@@ -17,6 +17,7 @@ import { createWave3Hud, showPolaroid } from './ui/wave3Hud';
 import { addFeedEntry, channelOutcome, entityStateText, type FeedEntry, photoCaption, placeEvent, resolveKeycaps, secondsText, type InteractionPrompt } from './ui/hudState';
 import { PING_COOLDOWN_MS } from '../shared/features';
 import { showReel } from './reel';
+import { huntGuide, huntInteraction, huntTool, type HuntGuide } from './ui/huntGuide';
 import { createMinimap, MINIMAP_SIZES, MINIMAP_TURNS, nextMinimapSize, type MinimapFrame } from './minimap';
 import { icon, keycapIcon } from './ui/icons';
 import { buildWebSocketUrl } from '../shared/network';
@@ -66,6 +67,7 @@ applyMotion(cameraMotion==='reduced');
 const minimap=createMinimap({size:loadChoice('map',MINIMAP_SIZES,'small'),turn:loadChoice('map-turn',MINIMAP_TURNS,'player'),reducedMotion});
 /** Reused every frame. */
 let mapFrame:MinimapFrame|undefined;
+let huntTarget:HuntGuide['target'];
 const feel=createFeelController(world,audio,{worldHandlesCrouch:true,reducedMotion:cameraMotion==='reduced',onCommand:command=>send({type:'input',...command,pitch,focus:focusHeld})});
 const LOCAL_FEEL_ABILITIES=new Set<string>(LOCAL_ABILITIES);
 function useAbility(ability:AbilityName){send({type:'ability',ability});if(LOCAL_FEEL_ABILITIES.has(ability))feel.onLocalAbility(ability as LocalAbility);}
@@ -511,10 +513,30 @@ function updateGameInfo(local:PlayerState) {
   const objectiveShort=hudEl.querySelector<HTMLElement>('#gameObjectiveShort');
   // Carrying the flame, the next step is the goal.
   const flame=local.role==='human'&&local.alive&&hasLantern(local);
-  const special=snapshot.mode==='hunt'?resolvePhaseBanner(snapshot,local.role,now)?.kind:undefined;
-  const shortText=botHint ?? (special==='binding'?(local.role==='entity'?'Stay hidden, put out a ward':'Find the Unseen and bind it')
-    :special==='longdark'?(local.role==='entity'?'Keep every ward dark':'Light any ward')
-    :flame?'Take the flame to a dark ward':getObjectiveShortText(snapshot.mode,local.role,goal));
+  const guide=huntGuide(snapshot,local,now);
+  const shortText=botHint ?? guide?.title ?? (local.echo?'Help your team with Q':getObjectiveShortText(snapshot.mode,local.role,goal));
+  huntTarget=guide?.target;
+  if(snapshot.mode==='hunt'){
+    const hint=hudEl.querySelector<HTMLElement>('#huntHint')!;
+    const step=local.channel?'':guide?.hint??'';
+    if(hint.textContent!==step)hint.textContent=step;
+    const target=hudEl.querySelector<HTMLElement>('#huntTarget')!;
+    target.classList.toggle('hidden',!huntTarget);
+    if(huntTarget){
+      const dir=directionToPoint(local.position,yaw,huntTarget.position);
+      target.firstElementChild!.setAttribute('style',`transform:rotate(${dir.angle.toFixed(2)}rad)`);
+      const name=target.querySelector('strong')!;
+      if(name.textContent!==huntTarget.label)name.textContent=huntTarget.label;
+      const metres=`${Math.round(dir.distance)} m`;
+      if(target.lastElementChild!.textContent!==metres)target.lastElementChild!.textContent=metres;
+    }
+    const tool=hudEl.querySelector<HTMLElement>('#huntTool');
+    if(tool){
+      const tip=huntTool(local,snapshot);
+      tool.classList.toggle('hidden',!tip);
+      if(tool.lastElementChild!.textContent!==tip)tool.lastElementChild!.textContent=tip;
+    }
+  }
   hudEl.querySelector('#gameInfo')?.classList.toggle('has-flame',flame);
   if(objectiveShort&&objectiveShort.textContent!==shortText)objectiveShort.textContent=shortText;
 
@@ -610,7 +632,10 @@ function updateWardList(local:PlayerState){
   const list=hudEl.querySelector<HTMLElement>('#wardList');
   if(!list)return;
   const wards=snapshot.wards??[];
-  const rows=wards.map(ward=>({ward,state:wardDisplayState(ward,snapshot!.players)}));
+  // The Hunt compass already points to the next action, even with the map off.
+  const hunt=snapshot.mode==='hunt';
+  const rows=wards.map(ward=>({ward,state:wardDisplayState(ward,snapshot!.players)}))
+    .filter(row=>!hunt || (row.ward.id!==local.channel?.targetId && (row.state==='channeling' || row.state==='snuffing')));
   const key=rows.map(r=>`${r.ward.id}:${r.state}:${r.state==='channeling'?Math.round(r.ward.progress*20):0}`).join('|');
   if(list.dataset.key!==key){
     list.dataset.key=key;
@@ -621,7 +646,7 @@ function updateWardList(local:PlayerState){
   // one that needs you is listed (the map shows the rest).
   const wantLit=local.role==='entity';
   let nearest='',nearestDistance=Infinity;
-  for(const w of wards){
+  if(!hunt)for(const w of wards){
     const d=Math.hypot(w.position.x-local.position.x,w.position.z-local.position.z);
     if(w.lit===wantLit&&d<nearestDistance){nearest=w.id;nearestDistance=d;}
   }
@@ -659,7 +684,7 @@ function updateVeil(local:PlayerState,entityPlayer:PlayerState|undefined,now:num
   }
   const alert=hudEl.querySelector<HTMLElement>('#unveilAlert');
   if(alert){
-    const text=!view?.unveiled?'':local.role==='entity'?'UNVEILED: GET AWAY':'UNVEILED: GET CLOSE AND BIND IT (E)';
+    const text=!view?.unveiled?'':local.role==='entity'?'UNVEILED · GET AWAY':snapshot?.mode==='hunt'&&snapshot.bindingHour?'UNVEILED · BIND WITH E TO WIN':'UNVEILED · BIND WITH E TO STAGGER';
     if(alert.dataset.text!==text){
       alert.dataset.text=text;
       alert.textContent=text;
@@ -723,7 +748,10 @@ function updateChannelBar(local:PlayerState,now:number){
   bar.classList.toggle('kind-revive',local.channel!.kind==='revive');
   bar.classList.toggle('kind-bind',(local.channel!.kind as string)==='bind');
   const label=bar.querySelector<HTMLElement>('#channelLabel');
-  const text=channelLabel(local,snapshot);
+  const seconds=Math.ceil((local.channel!.endsAt-now)/100)/10;
+  const text=snapshot.mode==='hunt'
+    ? `${channelLabel(local,snapshot).split('…')[0]} · ${Math.max(0,seconds).toFixed(1)} s` + (local.channel!.kind==='bind'?' · Stay close':' · Stay still')
+    :channelLabel(local,snapshot);
   if(label&&label.textContent!==text)label.textContent=text;
   const fill=bar.querySelector<HTMLElement>('#channelFill');
   if(fill)fill.style.width=`${(channelProgress(local.channel,now)*100).toFixed(1)}%`;
@@ -989,6 +1017,7 @@ function updateMinimap(time:number){
   const view=world.camera.position,serverNow=Date.now()+serverTimeOffset;
   mapFrame??={snapshot,localId,x:0,z:0,yaw:0,serverNow};
   mapFrame.snapshot=snapshot;mapFrame.localId=localId;mapFrame.x=view.x;mapFrame.z=view.z;mapFrame.yaw=yaw;mapFrame.serverNow=serverNow;
+  mapFrame.guide=huntTarget?.position;
   mapFrame.ping=pingTarget&&pingTarget.until>Date.now()?pingTarget:undefined;
   minimap.frame(time,mapFrame);
 }
@@ -1002,7 +1031,11 @@ function resolvePrompt(local:PlayerState,current:RoomSnapshot):InteractionPrompt
 function updateInteraction(){
   const interaction=document.querySelector<HTMLElement>('#interaction');
   if(!interaction)return;
-  const prompt=renderInteractionPrompt(currentPrompt);
+  const me=localPlayer();
+  const detail=me?.alive && snapshot ? huntInteraction(currentPrompt,me,snapshot,Date.now()+serverTimeOffset) : '';
+  const action=currentPrompt.kind==='needFlame' && snapshot?.mode==='hunt'
+    ? `Ward ${escapeHtml(currentPrompt.label)} is dark` : renderInteractionPrompt(currentPrompt);
+  const prompt=action+(detail?`<span class="interaction-detail">${escapeHtml(detail)}</span>`:'');
   if(interaction.dataset.prompt!==prompt){interaction.dataset.prompt=prompt;interaction.innerHTML=prompt;}
   interaction.classList.toggle('hidden',!prompt);
 }
