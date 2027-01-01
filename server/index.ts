@@ -39,7 +39,7 @@ import {
   type AmbushState, type FlashlightState,
 } from '../shared/features.js';
 import {
-  ALONE_RANGE, FEAR_SEND_MS, FEAR_SHAKEN, FEAR_TERRIFIED, PREY_RANGE, createFear, noteInput, noteShock, noteVoice, phantomDue, stepFear,
+  ALONE_RANGE, HAUNT_COOLDOWN_MS, hauntTarget, FEAR_SEND_MS, FEAR_SHAKEN, FEAR_TERRIFIED, PREY_RANGE, createFear, noteInput, noteShock, noteVoice, phantomDue, stepFear,
   type FearState, type PhantomEvent, type PhantomKind,
 } from '../shared/fear.js';
 import { roundEnding } from '../shared/outcomes.js';
@@ -131,6 +131,7 @@ interface PlayerExtra {
   out: boolean;
   /** Purge: damage dealt to the Unseen this round. */
   dealt: number;
+  hauntReadyAt: number;
   fear: FearState;
   moveClock: MoveClock;
   /** Last fear message sent to this player (resent only when it changes). */
@@ -139,7 +140,7 @@ interface PlayerExtra {
 const extras = new Map<string, PlayerExtra>();
 function freshExtra(): PlayerExtra {
   return { flashlight: { wanted: true, battery: 1 }, ambush: { windowUntil: 0 }, burstUntil: 0, lastMovedAt: 0, focusHeld: false, veil: { veil: 1, lastBurnAt: 0, immuneUntil: 0 }, lastHumanBurnAt: 0, staggerUntil: 0,
-    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, dealt: 0, fear: createFear(), fearSent: '', moveClock: createMoveClock() };
+    pitch: 0, lastShotAt: 0, cameraRechargeAt: 0, lanternBonus: false, out: false, dealt: 0, hauntReadyAt: 0, fear: createFear(), fearSent: '', moveClock: createMoveClock() };
 }
 function extraFor(id: string): PlayerExtra {
   let extra = extras.get(id);
@@ -846,6 +847,35 @@ function preyPosition(room: Room, targetId: string): Vec3 | undefined {
   return walkableAlong(getMap(room.mapId),target.position,yawAhead(target.rotation+Math.PI),2.5);
 }
 
+function haunt(room: Room, caster: PlayerState, msg: Extract<ClientMessage, {type:'haunt'}>, now: number) {
+  if (caster.role !== 'entity' || (msg.kind !== 'apparition' && msg.kind !== 'jumpscare')) return;
+  const extra = extraFor(caster.id);
+  if (now < extra.hauntReadyAt) return;
+  if ((caster.unveiledUntil ?? 0) > now || isStaggered(caster, now)) {
+    sendToPlayer(caster.id, {type:'error', text:'Wait until you recover to haunt'});
+    return;
+  }
+  const target = hauntTarget(caster.position, caster.rotation, room.players.values());
+  if (!target || target.id !== msg.targetId) {
+    sendToPlayer(caster.id, {type:'error', text:'Keep your target in sight and try again'});
+    return;
+  }
+  // Try both edges of the victim's view, then the centre and sides in tight rooms.
+  const side = Math.random() < 0.5 ? -1 : 1;
+  let position = target.position;
+  for (const offset of [side * 0.36, -side * 0.36, 0, side, -side, Math.PI]) {
+    const p = walkableAlong(getMap(room.mapId), target.position, yawAhead(target.rotation + offset), 6);
+    if (horizontalDistance(p, target.position) > horizontalDistance(position, target.position)) position = p;
+    if (horizontalDistance(position, target.position) >= 3) break;
+  }
+  extra.hauntReadyAt = now + HAUNT_COOLDOWN_MS;
+  // Let this play out without layering an automatic phantom over it.
+  const fear = extraFor(target.id).fear;
+  fear.phantomAt = Math.max(fear.phantomAt, now + 9000);
+  sendToPlayer(target.id, {type:'phantom', phantom:{kind:msg.kind, position}});
+  sendToPlayer(caster.id, {type:'haunted', targetId:target.id, readyAt:extra.hauntReadyAt});
+}
+
 /** A trick for one player's senses, placed where it could really have happened. */
 function makePhantom(room: Room, victim: PlayerState): PhantomEvent | undefined {
   const map=getMap(room.mapId);
@@ -1324,6 +1354,8 @@ wss.on('connection', (ws, req) => {
       if (player.echo) handleEcho(room, player, msg);
       return;
     }
+
+    if (msg.type==='haunt') { haunt(room,player,msg,Date.now()); return; }
 
     if (msg.type==='input' && player.alive) {
       const now=Date.now();

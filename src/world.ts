@@ -15,6 +15,8 @@ import { PolaroidRenderer } from './visual/polaroid';
 import { SoundSight } from './visual/soundSight';
 import { PurgeGear } from './visual/purgeGear';
 import { MimicMarker } from './visual/mimicMarker';
+import { HauntVisual } from './visual/haunt';
+import type { HauntKind } from '../shared/fear';
 import { Viewmodel } from './visual/viewmodel';
 import { groundAt } from '../shared/maps/mapRules';
 import { MachineView } from './visual/machine';
@@ -225,6 +227,7 @@ export class FacilityWorld {
 
   // ---- Wave 3 ----
   private readonly combat: CombatEffects;
+  private haunt?: HauntVisual;
   private readonly viewmodel: Viewmodel;
   private calmMotion = this.reducedMotion;
   private readonly hands: HandsView;
@@ -568,6 +571,7 @@ export class FacilityWorld {
     this.serverTimeOffset = snapshot.serverTime - now;
     this.omen = snapshot.phase === 'playing' ? snapshot.omen : undefined;
     const local = snapshot.players.find((p) => p.id === localId);
+    if (snapshot.phase !== 'playing' || !local?.alive || local.role !== 'human') this.clearHaunt();
     const soldier = !!local && local.alive && local.role === 'human' && snapshot.phase === 'playing' && !!local.weapon;
     this.snapshotWeapon = soldier ? local!.weapon!.equipped : null;
     this.reloadUntil = soldier ? local!.weapon!.reloadUntil : undefined;
@@ -707,6 +711,7 @@ export class FacilityWorld {
       prepare: () => {
         const hidden: THREE.Object3D[] = [];
         const hide = (o: THREE.Object3D) => { if (o.visible) { o.visible = false; hidden.push(o); } };
+        if (this.haunt) hide(this.haunt.root);
         hide(this.viewmodel.root);
         hide(this.hands.root);
         hide(this.heldLantern.group);
@@ -821,8 +826,16 @@ export class FacilityWorld {
     }
   }
 
-  /** Clears bullet holes, tracers and rings (round restart). */
+  showHaunt(kind: HauntKind, position: Vec3Like, now: number) {
+    this.haunt ??= new HauntVisual();
+    this.haunt.show(kind, position, this.camera, this.scene, now);
+  }
+
+  clearHaunt() { this.haunt?.clear(); }
+
+  /** Clear transient combat and haunting effects on a round restart. */
   resetWave3() {
+    this.clearHaunt();
     this.drips.clear();
     this.combat.clear(); this.shards.clear();
     this.soundSight.clear();
@@ -929,6 +942,7 @@ export class FacilityWorld {
     this.viewmodel.setKind(local && local.alive && local.role === 'human' && !local.carrying ? wanted : null);
     this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.calmMotion);
 
+    this.haunt?.update(this.camera, now, this.calmMotion);
     this.updateHands(dt, time, serverNow);
     this.combat.update(dt, performance.now());
     this.shards.update(dt);

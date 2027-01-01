@@ -5,7 +5,7 @@
  * works out; optional), being hurt, and being alone or in the dark. Standing with a friend in the
  * light calms you. It never reads how near the Unseen is, so your own heartbeat is not a detector.
  */
-import type { Vec3 } from './protocol.js';
+import type { PlayerState, Vec3 } from './protocol.js';
 
 /** From here the Unseen can hear the player's heart. */
 export const FEAR_SHAKEN = 0.4;
@@ -17,8 +17,29 @@ export const PREY_RANGE = 30;
 export const ALONE_RANGE = 12;
 export const FEAR_SEND_MS = 500;
 
-/** Things only the most frightened player hears or sees. */
-export type PhantomKind = 'steps' | 'whisper' | 'breath' | 'knock' | 'friend';
+export type HauntKind = 'apparition' | 'jumpscare';
+export const HAUNT_COOLDOWN_MS = 20000;
+
+/** As with Disturb, walls don't stop a haunting. Choose by bearing, then distance.
+ * Both the key prompt and the server use this, so a stale request can't hit a bystander. */
+export function hauntTarget(origin: Vec3, yaw: number, players: Iterable<PlayerState>): PlayerState | undefined {
+  const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+  let best: PlayerState | undefined, score = Math.cos(Math.PI / 12), nearest = Infinity;
+  for (const p of players) {
+    if (!p.alive || p.role !== 'human') continue;
+    const dx = p.position.x - origin.x, dz = p.position.z - origin.z;
+    const d = Math.hypot(dx, dz);
+    if (d > PREY_RANGE || d < 0.001) continue;
+    const aim = (dx * fx + dz * fz) / d;
+    if (aim > score || (aim === score && d < nearest)) {
+      best = p; score = aim; nearest = d;
+    }
+  }
+  return best;
+}
+
+/** Private sensations, including the two powers cast deliberately by the Unseen. */
+export type PhantomKind = HauntKind | 'steps' | 'whisper' | 'breath' | 'knock' | 'friend';
 export interface PhantomEvent { kind: PhantomKind; position: Vec3; /** 'friend': the teammate it looks like. */ sourceId?: string }
 
 export interface FearState {

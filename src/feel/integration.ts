@@ -6,7 +6,7 @@
  * role, inventory and cooldown value; this controller only smooths what the
  * snapshots already say and plays cosmetic feedback.
  */
-import type { PhantomEvent, PhantomKind } from '../../shared/fear';
+import type { HauntKind, PhantomEvent, PhantomKind } from '../../shared/fear';
 import type { AbilityName, MotionBearing, NoiseState, PlayerState, PropState, RoomSnapshot, Role, RoundWinner, ServerMessage, Vec3 } from '../../shared/protocol';
 import { getMap } from '../../shared/maps/registry';
 import { groundAt } from '../../shared/maps/mapRules';
@@ -60,6 +60,8 @@ export interface FeelWorld {
   wound?(wound: WoundVisual): void;
   /** A thrown bottle burst. */
   shatter?(position: Vec3, velocity?: Vec3): void;
+  showHaunt?(kind: HauntKind, position: Vec3, now: number): void;
+  clearHaunt?(): void;
   resetWave3?(): void;
 }
 
@@ -893,6 +895,14 @@ export class FeelController {
 
   /** Something only we hear or see. */
   onPhantom(phantom: PhantomEvent, localNow = Date.now()): void {
+    if (phantom.kind === 'apparition' || phantom.kind === 'jumpscare') {
+      const me = this.localPlayer();
+      if (this.snapshot?.phase !== 'playing' || me?.role !== 'human' || !me.alive) return;
+      const kind = this.reducedMotion ? 'apparition' : phantom.kind;
+      this.world.showHaunt?.(kind, phantom.position, localNow);
+      this.audio.phantom?.(kind, phantom.position);
+      return;
+    }
     const source = phantom.kind === 'friend' ? this.snapshot?.players.find(p => p.id === phantom.sourceId) : undefined;
     const at = this.lastPredicted;
     if (phantom.kind === 'friend') {
@@ -939,6 +949,7 @@ export class FeelController {
   /** Clear all state (leave room / connection lost). */
   reset(): void {
     for (const [id, sound] of this.sounding) this.audio.reactive?.(sound.kind, 'stop', sound.position, id);
+    this.world.clearHaunt?.();
     this.sounding.clear();
     this.setFear(0, []);
     this.friend = undefined;

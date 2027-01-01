@@ -1,5 +1,11 @@
 # Progress
 
+## Private hauntings (2027-01-01)
+
+- Aim the Unseen toward a living human within 30 m, even through walls. The HUD names the target. Press 4 to send a whisper and a figure that can move closer once out of sight. Press 5 for a breath and a short masked lunge. Reduced Motion substitutes a stationary figure. Neither power deals damage.
+- The server verifies bearing, range, role and the shared 20 s cooldown. Only the victim gets the phantom. The caster gets a private confirmation. The figure stays out of shared snapshots, hit detection and Polaroids.
+- Production build and 866 tests passed. A restart test initially assumed the same player would stay the Unseen after Purge. It now explicitly reselects the caster. Two automated Chromium clients and a third WebSocket observer checked both keys across a restart on Ashgrove Manor. The first key test timed out. The repeat waited for server aim confirmation and verified the private deliveries. Staged frames under software rendering showed the mask during the rush and a clear view afterwards. Live timing, sound balance and the effect on friends still need a human playtest.
+
 ## Purge gunfire (2027-01-01)
 
 - Firing refreshes a soldier's tracking mark. That used to trigger the flare effect on both clients. Only marks on the Unseen now trigger flare feedback. Gunfire still reveals the shooter and draws one sound cue for the Unseen.

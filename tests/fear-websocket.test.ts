@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
-import type { ServerMessage } from '../shared/protocol';
-import { HANG_GUARD_MS, Peer, startServer, type LiveServer } from './support/live-server';
+import type WebSocket from 'ws';
+import type { ClientMessage, RoomSnapshot, ServerMessage } from '../shared/protocol';
+import { HANG_GUARD_MS, Peer, player, startRound, startServer, type LiveServer } from './support/live-server';
 
 let server: LiveServer;
 beforeAll(async () => { server = await startServer('Fear server'); }, HANG_GUARD_MS);
@@ -63,4 +64,58 @@ it('tells the Unseen who is afraid, tells each human only about themselves, and 
   unseen.send({ type: 'restartRound' });
   const ended = await unseen.event('round end', e => e.kind === 'roundEnd');
   expect(ended.rattled).toMatchObject({ id: anaId, name: 'Ana' });
+}, HANG_GUARD_MS);
+
+it('aims private scares, shares a cooldown, rejects stale targets and resets on a new round', async () => {
+  const sockets: WebSocket[] = [];
+  try {
+    const {host, humans, initial} = await startRound(server.url, sockets, 'purge', 2, { mapId: 'merriweather-pier' });
+    const [victim, witness] = humans;
+    const inbox = [host, victim, witness].map(peer => {
+      const received: ServerMessage[] = [];
+      peer.socket.on('message', raw => {
+        const m: ServerMessage = JSON.parse(raw.toString());
+        if (m.type === 'haunted' || m.type === 'phantom') received.push(m);
+      });
+      return received;
+    });
+    const targetId = player(initial, victim).id;
+    const aim = (room: RoomSnapshot) => {
+      const a = player(room, host).position, b = player(room, victim).position;
+      host.send({ type:'input', forward:0, strafe:0, jump:false, sprint:false, crouch:false, yaw:Math.atan2(a.x-b.x, a.z-b.z) });
+    };
+    const cast = {type:'haunt', targetId, kind:'apparition'} as const;
+    witness.send(cast);
+    await victim.settled(witness);
+    aim(initial);
+    host.send({...cast, targetId:player(initial, witness).id});
+    host.send({...cast, kind:'invalid'} as unknown as ClientMessage);
+    await victim.settled(host);
+    expect(inbox).toEqual([[],[],[]]);
+    host.send(cast);
+    host.send({...cast,kind:'jumpscare'});
+    const after = await victim.settled(host);
+    await host.settled(host);
+    await witness.settled(host);
+    expect(inbox[0]).toEqual([{type:'haunted',targetId,readyAt:expect.any(Number)}]);
+    expect(inbox[1]).toEqual([{type:'phantom',phantom:{kind:'apparition',position:expect.any(Object)}}]);
+    expect(inbox[2]).toEqual([]);
+    expect(player(after,victim).health).toBe(player(initial,victim).health);
+    expect(JSON.stringify(after)).not.toMatch(/haunt|apparition|jumpscare/);
+    host.send({type:'restartRound'});
+    await host.next('lobby', s=>s.phase==='lobby');
+    host.send(cast);
+    await victim.settled(host);
+    expect(inbox[1]).toHaveLength(1);
+    host.send({type:'setRole',targetId:player(initial,host).id,role:'entity'});
+    host.send({type:'startRound'});
+    const next = await host.next('fresh round', s=>s.phase==='playing');
+    aim(next);
+    host.send({...cast,kind:'jumpscare'});
+    await victim.settled(host);
+    expect(inbox[1][1]).toMatchObject({type:'phantom',phantom:{kind:'jumpscare'}});
+    expect(inbox[2]).toEqual([]);
+  } finally {
+    for (const socket of sockets) socket.close();
+  }
 }, HANG_GUARD_MS);

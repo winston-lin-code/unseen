@@ -1,4 +1,4 @@
-import type { PhantomEvent } from './fear.js';
+import type { HauntKind, PhantomEvent } from './fear.js';
 import type { ClientVoiceMessage, ServerVoiceMessage, VoiceSnapshotFields } from './voiceProtocol.js';
 import type { UnseenMotion } from './unseenMove.js';
 import type { ReactiveEntry } from './reactive.js';
@@ -193,6 +193,7 @@ export type ClientMessage =
   | InputIntent
   | { type: 'interact'; action: 'grab'|'drop'|'throw'|'use'; propId?: string }
   | { type: 'ability'; ability: AbilityName }
+  | { type: 'haunt'; kind: HauntKind; targetId: string }
   | { type: 'chat'; text: string }
   /** Lobby loadout (any player, own choice only). */
   | { type: 'setLoadout'; tool?: ToolKind; primary?: PrimaryWeapon }
@@ -224,7 +225,9 @@ export type ServerMessage =
       rattled?: { id: string; name: string; peak: number } }
   /** Private, twice a second while it changes. Humans get their own fear, the Unseen every frightened human. */
   | { type: 'fear'; self?: number; prey?: Array<{ id: string; level: number }> }
-  /** Private: something only this frightened player hears or sees. */
+  /** Cast confirmation and shared cooldown, private to the Unseen. */
+  | { type: 'haunted'; targetId: string; readyAt: number }
+  /** Private: something only this player hears or sees. */
   | { type: 'phantom'; phantom: PhantomEvent }
   /** Instant camera shot, broadcast to the room. */
   | { type: 'photo'; photo: PhotoEvent }

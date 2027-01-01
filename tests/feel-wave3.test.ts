@@ -30,6 +30,21 @@ const idle = { forward: 0, strafe: 0, sprint: false, crouch: false, yaw: 0, pitc
 const soldier = (extra: Partial<PlayerState> = {}) => player('me', { weapon: { primary: 'rifle', equipped: 'rifle', ammo: { rifle: { mag: 30, reserve: 90 }, pistol: { mag: 12, reserve: Infinity } } }, ...extra });
 
 describe('FeelController wave 3', () => {
+  it('substitutes the quieter apparition in reduced motion and drops late scares after death', () => {
+    const {world,audio} = fakes();
+    const showHaunt = vi.fn(), phantom = vi.fn();
+    const feel = createFeelController({...world,showHaunt},{...audio,phantom},{reducedMotion:true});
+    const event = {kind:'jumpscare',position:{x:2,y:0,z:-4}} as const;
+    feel.onSnapshot(snapshot(1000,[soldier()]),'me',0);
+    feel.onPhantom(event,100);
+    expect(showHaunt).toHaveBeenCalledWith('apparition',event.position,100);
+    expect(phantom).toHaveBeenCalledWith('apparition',event.position);
+    feel.onSnapshot(snapshot(1200,[soldier({alive:false})]),'me',200);
+    feel.onPhantom(event,220);
+    expect(showHaunt).toHaveBeenCalledTimes(1);
+    expect(phantom).toHaveBeenCalledTimes(1);
+  });
+
   it('leaps at once, grips with the claws, and looks out from the ceiling without footsteps', () => {
     const { world, audio } = fakes();
     const sent: number[] = [];

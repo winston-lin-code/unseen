@@ -54,6 +54,8 @@ One player is **the Unseen**, nearly invisible; everyone else works together aga
 | R | stun flare; Purge: reload | reveal surge; Purge: sense soldiers through walls |
 | 2 | motion scan | speak ahead in a stolen voice (or whisper) |
 | 3 | flashlight | disturb what you look at (car alarm, window, television), or the nearest prop |
+| 4 | — | aim at a human within 30 m to send a private apparition that moves closer when they look away |
+| 5 | — | jump scare the targeted human. Both powers share a 20 s cooldown and work through walls |
 | V (hold) | walkie-talkie | — |
 | M / P | map size / full screen | same |
 | Enter / H / Esc | chat / hide controls / free cursor | same |

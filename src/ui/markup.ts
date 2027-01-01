@@ -3,6 +3,7 @@ import { VOICE_DISCLOSURE_TEXT } from '../../shared/voiceProtocol';
 import { METER_BARS, micMarkup } from '../voice/ui';
 import type { AbilityName, Mode, PlayerState, Role, RoomSnapshot, RoundWinner as ServerRoundWinner, WardState } from '../../shared/protocol';
 import { clockRule, winSentence } from '../../shared/outcomes';
+import { PREY_RANGE, HAUNT_COOLDOWN_MS } from '../../shared/fear';
 import { LEAP_COST } from '../../shared/unseenMove';
 import { reelHeadline } from '../reel/reelMath';
 import { MAP_IDS, getMap } from '../../shared/maps/registry';
@@ -105,6 +106,8 @@ export function getControlEntries(role:Role,ctx:LoadoutContext={}):ControlEntry[
       {keys:['Click'],action:purge?'Slash (four kill)':'Slash (hunger empowers it)'},
       ...(purge?[{keys:['Right-click'],action:'Stab: a loud wind-up, then one blow kills'},{keys:['G'],action:'Throw a pipe bomb (it hurts you too)'}]:[]),
       {keys:['2'],action:'Speak ahead in a stolen voice (none yet: whisper). You steal one when a human talks near you'},
+      {keys:['4'],action:`Aim at a human within ${PREY_RANGE} m. Only they see a figure that creeps closer when they look away`},
+      {keys:['5'],action:`Jump scare the same way. Both powers share a ${HAUNT_COOLDOWN_MS/1000}s cooldown`},
       {keys:['3'],action:'Disturb: set off what you face (alarms, bells, windows), or fling the nearest prop'},
       {keys:['F'],action:`Blackout: lights die within ${BLACKOUT_RADIUS} m`},
       {keys:['Q'],action:'Decoy footsteps ahead. At a front door they ring the bell'},

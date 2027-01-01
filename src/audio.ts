@@ -2160,6 +2160,15 @@ export class GameAudio {
   phantom(kind: PhantomKind, position: AudioPosition): void {
     const pose = this.listener;
     if (!this.canPlay() || !pose) return;
+    if (kind === 'jumpscare') {
+      this.playClip('breath', { gain: 0.21, rate: 1.16, length: 0.28 });
+      this.playClip('attack', { gain: 0.33, rate: 0.78, delay: 0.18, length: 0.54 });
+      return;
+    }
+    if (kind === 'apparition') {
+      this.playClip('whisper', { gain: 0.42, rate: 0.78, spatial: this.place(position, pose) });
+      return;
+    }
     if (kind === 'steps') {
       // Someone walks up behind you, and stops.
       const steps = 7;

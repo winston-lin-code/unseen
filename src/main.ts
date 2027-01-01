@@ -6,7 +6,7 @@ import { VoiceClient } from './voice/VoiceClient';
 import { drawMicMeter, MIC_HELP, radioView, renderVoiceNote } from './voice/ui';
 import { createVoiceHud, type VoiceHudFrame } from './voice/voiceHud';
 import { installFullscreen } from './ui/fullscreen';
-import { FEAR_TERRIFIED, PREY_RANGE } from '../shared/fear';
+import { FEAR_TERRIFIED, PREY_RANGE, hauntTarget } from '../shared/fear';
 import { createFeelController, LOCAL_ABILITIES, type LocalAbility } from './feel/integration';
 import { buildInviteUrl, canHostStartRound, canOpenConnection, describeServerError, formatRoundTimer, getHealthState, getRoomJoinUnavailableReason, getRoundStartUnavailableReason, LOOK_RADIANS_PER_PIXEL, LOOK_SENSITIVITY, normalizeDisplayName, normalizeRoomCodeInput, parseRoomCodeFromSearch, performRoomLeave, removeRoomParam, resolveConfirmClick, resolvePrimaryClickAction, shouldBlockBrowserKey } from './clientInput';
 import type { ClientMessage, RoomSnapshot, ServerMessage, PlayerState, AbilityName, MotionBearing, RoundWinner, Vec3 } from '../shared/protocol';
@@ -38,7 +38,7 @@ const audio=new GameAudio();
 audio.onAmbientEvent=kind=>{if(kind==='thunder'||kind==='powerSag')world.playPlaceEvent(kind);};
 const voice=new VoiceClient(audio);
 let voiceControls:{destroy():void}|undefined;
-let ownFear=0;
+let ownFear=0, hauntReadyAt=0;
 let prey:Array<{id:string;level:number}>=[];
 /** The most frightened human, if terrified and in reach: what the Unseen says next is for them alone. */
 function terrifiedPrey():PlayerState|undefined{
@@ -52,7 +52,7 @@ function voiceFrame():VoiceHudFrame|undefined{
 }
 /** False when there is no stolen voice to use: the key whispers instead. */
 function tryMimic():boolean{const f=voiceFrame();return !!f&&voiceHud.speak(f,yaw);}
-function clearFear(){ownFear=0;prey=[];feel.setFear(0,[]);}
+function clearFear(){hauntReadyAt=0;ownFear=0;prey=[];feel.setFear(0,[]);}
 if(new URLSearchParams(location.search).has('debug'))(window as unknown as Record<string,unknown>).__unseen={world,audio,voice,get feel(){return feel;},get snapshot(){return snapshot;}};
 const wave3=createWave3Hud(hudEl);
 const voiceHud=createVoiceHud(hudEl,voice,{world,audio});
@@ -251,7 +251,7 @@ function leaveCurrentRoom() {
 }
 
 function handleServerMessage(msg:ServerMessage) {
-  if(msg.type==='welcome'){localId=msg.id;audio.startAmbience();voice.start(m=>send(m as unknown as ClientMessage));}
+  if(msg.type==='welcome'){clearFear();localId=msg.id;audio.startAmbience();voice.start(m=>send(m as unknown as ClientMessage));}
   if(msg.type==='snapshot'){
     serverTimeOffset=msg.snapshot.serverTime-Date.now();
     feel.onSnapshot(msg.snapshot,localId);
@@ -273,6 +273,11 @@ function handleServerMessage(msg:ServerMessage) {
     if(joined&&performance.now()-voiceAt>250)updateVoice();
   }
   if(msg.type==='fear'){ownFear=msg.self??0;prey=msg.prey??[];feel.setFear(ownFear,prey);}
+  if(msg.type==='haunted'){
+    hauntReadyAt=msg.readyAt;
+    world.playGesture('whisper');
+    addEvent(`Haunting ${snapshot?.players.find(p=>p.id===msg.targetId)?.name??'a survivor'}`);
+  }
   if(msg.type==='phantom')feel.onPhantom(msg.phantom);
   if(msg.type==='chat'){addEvent(`${msg.name}: ${msg.text}`,'chat');audio.ui();}
   if(msg.type==='photo'){
@@ -536,6 +541,11 @@ function updateGameInfo(local:PlayerState) {
   const chips:Array<[string,string]>=[];
   if(local.role==='entity'){
     // Its own visibility is the line above the hunger bar (entityStateText); chips are for the map.
+    if(local.alive && snapshot.phase==='playing'){
+      const victim=hauntTarget(local.position,yaw,snapshot.players);
+      if(hauntReadyAt>now)chips.push(['good',`Haunt in ${Math.ceil((hauntReadyAt-now)/1000)}s`]);
+      else if(victim)chips.push(['good',`${victim.name} · 4 Apparition · 5 Jump scare`]);
+    }
     const lighting=activeWardChannels(snapshot,'human');
     const target=prey[0]&&prey[0].level>=FEAR_TERRIFIED?snapshot.players.find(p=>p.id===prey[0].id):undefined;
     if(target)chips.push(['good',`Most afraid: ${target.name} ${bearingArrow(directionToPoint(local.position,yaw,target.position).bearing)}${terrifiedPrey()?' · 2: only they hear you':''}`]);
@@ -901,6 +911,11 @@ addEventListener('keydown',(e)=>{
   if(e.code==='Digit2'){if(entity){if(!tryMimic())useAbility('whisper');}else useAbility('motion');}
   if(e.code==='KeyV'&&!entity)voice.setPushToTalkRadio(true);
   if(e.code==='Digit3')useAbility(entity?'disturb':'flashlight');
+  if(entity && (e.code==='Digit4'||e.code==='Digit5') && hauntReadyAt<=Date.now()+serverTimeOffset){
+    const victim=hauntTarget(localPlayer()!.position,yaw,snapshot.players);
+    if(victim)send({type:'haunt',kind:e.code==='Digit4'?'apparition':'jumpscare',targetId:victim.id});
+    else addEvent(`Aim at a human within ${PREY_RANGE} m`);
+  }
 });
 addEventListener('keyup',(e)=>{keys.delete(e.code);if(e.code==='KeyV')voice.setPushToTalkRadio(false);});
 addEventListener('blur',releaseInputs);
