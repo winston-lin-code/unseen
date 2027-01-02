@@ -1,5 +1,12 @@
 # Progress
 
+## Close-up models for props, Merriweather and Ashgrove (2027-01-01)
+
+- Rebuilt all five throwable designs around their existing floor contacts. Added upholstered seats and turned wood, plank bracing, flight case hardware, barricade lamps and capped glass bottles. Models share geometry and materials across instances and use two or three meshes per item. No collision, interaction, network or physics changes.
+- Sculpted the Night Bite face around the tracking pupils, made jointed plush animals for the prize booths, and added robed figures and brass clockwork at the manor. Vertex shading survives the existing static merge.
+- Production build passed with the existing bundle size warning. All 121 tests in ten focused suites passed, including eight new model checks for floor contact, finite data, shared resources, geometry budgets and shading. The live WebSocket checks covered pickup priority, throw events, chases and environmental reactions.
+- Chromium with software rendering showed that a shelf obscured the initial staged prop lineup. Moved the test camera closer and inspected the lineup, case, booths, shrine and clock with the flashlight off and on. Checked a scripted chair tumble and camera pan across the eyes in separate frames. Frame rates in a crowded game on real hardware still need a playtest.
+
 ## Five new sets of landmarks (2027-01-01)
 
 - Measured the eight maps at live scale. Built 45 new solid pieces in the five with the most exposed floor, using original scenery and the existing material and lettering batches. The layout audit estimates the share of walkable floor more than 5 m from sight-breaking cover dropped from 22% to 14% on Hollow Lane, 14% to 10% on the pier, 12% to 7% at the manor, 11% to 8% at the theater and 9% to 5% in the mall. The audit found no new single-width bottlenecks. Left the ferry, office and hotel unchanged.

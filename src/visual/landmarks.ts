@@ -1,3 +1,4 @@
+import { clownMask, plush, effigy, clockTrim } from './carvings';
 import * as THREE from 'three';
 import { models, scenery, type Landmark } from '../../shared/maps/landmarks';
 import type { GrayboxMap } from '../../shared/maps/types';
@@ -197,7 +198,7 @@ export function dressLandmarks(k:Kit,map:GrayboxMap,signs:SignMount[],group:THRE
           const pos:number[]=[], colors:number[]=[];
           for(const side of [-1,1])for(const glint of [false,true]){
             const x=side*.72+(glint?.054:0), y=2.09+(glint?.052:0);
-            const radius=glint?.052:side<0?.25:.218, z=front+(glint?.157:.135);
+            const radius=glint?.052:side<0?.25:.218, z=front+(glint?.256:.239);
             for(let i=0;i<24;i++){
               pos.push(x,y,z);
               for(const j of [i,i+1]) pos.push(x+radius*Math.cos(j*Math.PI/12), y+radius*Math.sin(j*Math.PI/12),z);
@@ -222,22 +223,7 @@ export function dressLandmarks(k:Kit,map:GrayboxMap,signs:SignMount[],group:THRE
             k.tube(.025,.37,s===0?.73:.49,stripe,s*.92,h+(s===0?.426:.302),0,8,0,-s*.24,.55);
             k.ball(.072,brass,s*.98,h+(s===0?.79:.55),0,1.12);
           }
-          // A missing tooth and a cherry-red nose.
-          edge(0,1.43,3.48,1.32,0x130e20,.26);
-          for(let i=-6;i<=6;i++){
-            const y=1.12+.009*i*i;
-            k.tube(.015,.117,.28,cream,i*.249,y-.11,front+.109,5,0,Math.PI,.46);
-            if(i!==2)k.tube(.024,.112,.22,cream,i*.249,y-.26,front+.1,5,0,0,.39);
-          }
-          for(const s of [-1,1]){
-            const x=s*.72, r=s<0?.41:.36;
-            disc(x,2.09,r+.09,dark,.4);
-            disc(x,2.09,r,brass,.8,.094);
-
-            k.box(1.04,.102,.072,dark,x,2.5,front+.13,0,0,s*.22);
-            for(let i=0;i<7;i++)disc(s*1.81,.77+i*.27,.045,i%2?pink:brass,.99);
-          }
-          k.ball(.205,0xff273e,0,1.8,front+.074,.82,1,.88,.88);
+          clownMask(k,front);
         }else{
           edge(0,1.105,w-.22,.84,dark,0);
           for(let i=-3;i<=3;i++){
@@ -247,12 +233,7 @@ export function dressLandmarks(k:Kit,map:GrayboxMap,signs:SignMount[],group:THRE
               for(let j=-1;j<=1;j++)edge(x+j*.064,.86,.03,.291,stripe,.58,.18);
               for(let j=0;j<6;j++)k.tube(.04,.048,.098,brass,x+.069*Math.cos(j),1.04+.052*(j%2),front+.059+.074*Math.sin(j),5,0,j,.64);
             }else{
-              k.ball(.133,tint,x,.96,front+.095,.4,1,1.24,1);
-              k.ball(.124,tint,x,1.18,front+.09,.51);
-              for(const s of [-1,1]){
-                k.ball(.048,tint,x+s*.084,1.267,front+.094,.52);
-                k.ball(.019,dark,x+s*.052,1.19,front+.198);
-              }
+              plush(k,x,front,tint,i);
             }
           }
         }
@@ -300,6 +281,7 @@ export function dressLandmarks(k:Kit,map:GrayboxMap,signs:SignMount[],group:THRE
         }
         edge(0,h/2,w-.59,h-.49,0x100d15,.45);
         if(clock){
+          clockTrim(k,front);
           disc(0,2.69,.824,bronze,.54);
           disc(0,2.69,.744,cream,.71,.096);
           for(let i=0;i<12;i++){
@@ -317,16 +299,7 @@ export function dressLandmarks(k:Kit,map:GrayboxMap,signs:SignMount[],group:THRE
             k.tube(.066,.066,.42,bronze,s*.48,1.04,front+.062,9,0,0,.38);
           }
         }else{
-          // A weathered funeral effigy beneath a halo. Black eye sockets
-          // remain readable when the candle shelf is outside the flashlight.
-          disc(0,1.677,.507,bronze,.55);
-          disc(0,1.677,.453,0x322339,.41,.094);
-          k.tube(.159,.423,.917,0x686c6b,0,1.14,front+.065,9,0,0,.24);
-          k.ball(.246,0xdad2b5,0,1.657,front+.111,.51,.83,1.21,.64);
-          for(const s of [-1,1]) {
-            k.ball(.044,dark,s*.079,1.689,front+.245,0,1.12,1,.51);
-            k.tube(.068,.055,.578,0xa09f94,s*.196,1.243,front+.221,8,0,-s*.42,.33);
-          }
+          effigy(k,front);
         }
         k.box(w-.42,.06,.411,0x725335,0,.326,front+.13);
         for(const x of [-.64,-.455,.494,.634]) {

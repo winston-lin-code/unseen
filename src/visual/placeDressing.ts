@@ -26,13 +26,16 @@ export class Kit {
   add(geometry: THREE.BufferGeometry, color: number, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0, glow = 0) {
     geometry.applyMatrix4(new THREE.Matrix4().makeRotationFromEuler(new THREE.Euler(rx, ry, rz)).setPosition(x, y, z)).applyMatrix4(this.frame);
     geometry.deleteAttribute('uv');
-    scratch.setHex(color);
-    if (glow) scratch.multiplyScalar(glow);
     const count = geometry.getAttribute('position').count;
     if (!geometry.index) geometry.setIndex(Array.from({ length: count }, (_, i) => i));
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) colors.set([scratch.r, scratch.g, scratch.b], i * 3);
-    geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // Sculpted details come with their own baked shading.
+    if (!geometry.hasAttribute('color')) {
+      scratch.setHex(color);
+      if (glow) scratch.multiplyScalar(glow);
+      const colors = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) colors.set([scratch.r, scratch.g, scratch.b], i * 3);
+      geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    }
     (glow ? this.glow : this.lit).push(geometry);
   }
   box(w: number, h: number, d: number, color: number, x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, glow = 0) { this.add(new THREE.BoxGeometry(w, h, d), color, x, y, z, rx, ry, rz, glow); }
