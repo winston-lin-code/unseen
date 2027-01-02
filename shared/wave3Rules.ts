@@ -456,7 +456,7 @@ export const NEAR_MISS_RANGE = 3;
 export const NEAR_MISS_COOLDOWN_MS = 20_000;
 /** Higher wins a place among the 12 highlights. */
 export const REEL_PRIORITY: Record<ReelMomentKind, number> = {
-  kill: 10, feed: 9, bind: 8, down: 7, pounce: 6, photo: 5, mimic: 4, ward: 3, snuff: 3, nearMiss: 1,
+  kill: 10, feed: 9, bind: 8, down: 7, pounce: 6, slam: 6, photo: 5, mimic: 4, ward: 3, snuff: 3, nearMiss: 1,
 };
 /** Raw moments kept in memory before the lowest-priority ones are pruned. */
 const RAW_MOMENT_CAP = 200;

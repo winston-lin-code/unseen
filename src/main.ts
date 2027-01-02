@@ -1,3 +1,4 @@
+import { soundSightEligible } from './visual/wave3Math';
 import { aimDoor, doorsFor, DOOR_REACH } from '../shared/doors';
 import { ScareDirector, locations, previews, previewNames, stalkHint, type StalkProgress, type Scare } from './dread';
 import { STALK_CAST_SECONDS, STALK_REVEAL_SECONDS } from '../shared/stalk';
@@ -644,6 +645,14 @@ function updateGameInfo(local:PlayerState) {
 
   const chips:Array<[string,string]>=[];
   updateStalk(local,now);
+  if (local.alive && snapshot.phase==='playing') {
+    const {players,noises}=snapshot;
+    if (local.role==='human' && noises.some(n=>n.stride && n.sourceId===local.id && n.expiresAt>now)) {
+      chips.push(['warn','Loud steps · Walk to lose the trail']);
+    } else if (local.role==='entity' && noises.some(n=>n.stride && n.expiresAt>now && soundSightEligible(n,local.position,local.id,players))) {
+      chips.push(['good','Blue rings · Sprint or bait']);
+    }
+  }
   if(local.alive && isSoloSandbox(snapshot)){
     const k=previews[previewIndex];
     chips.push(['good','Y Next · U Try '+(k==='map'?locations[snapshot.mapId]:previewNames[k])]);
@@ -1143,7 +1152,7 @@ function updateMinimap(time:number){
 function resolvePrompt(local:PlayerState,current:RoomSnapshot):InteractionPrompt{
   const now=Date.now()+serverTimeOffset;
   const door=targetDoor();
-  if(door)return {kind:'door',verb:door.closed?'Open':'Close',remote:door.distance>DOOR_REACH,smash:door.smash};
+  if(door)return {kind:'door',verb:door.closed?'Open':local.role==='human'?'Slam':'Close',remote:door.distance>DOOR_REACH,smash:door.smash};
   const players=fedOn.size?current.players.filter(p=>p.alive||!fedOn.has(p.id)):current.players;
   return resolveInteractionPrompt(local,{...current,players},localId,now);
 }
@@ -1158,7 +1167,11 @@ function updateInteraction(){
   const interaction=document.querySelector<HTMLElement>('#interaction');
   if(!interaction)return;
   const me=localPlayer();
-  const detail=me?.alive && snapshot ? huntInteraction(currentPrompt,me,snapshot,Date.now()+serverTimeOffset) : '';
+  let detail=me?.alive && snapshot ? huntInteraction(currentPrompt,me,snapshot,Date.now()+serverTimeOffset) : '';
+  if (me?.role==='human' && currentPrompt.kind==='door' && currentPrompt.verb==='Slam')
+    detail='Catch the Unseen on the other side to stagger it';
+  if (me?.role==='human' && currentPrompt.kind==='drop')
+    detail=snapshot?.omen?.kind==='hush' ? 'Hush silences fake footsteps' : 'Throw to fake running footsteps';
   const action=currentPrompt.kind==='needFlame' && snapshot?.mode==='hunt'
     ? `Ward ${escapeHtml(currentPrompt.label)} is dark` : renderInteractionPrompt(currentPrompt);
   const prompt=action+(detail?`<span class="interaction-detail">${escapeHtml(detail)}</span>`:'');

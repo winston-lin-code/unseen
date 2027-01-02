@@ -54,7 +54,7 @@ export interface CameraPoseOptions {
   bobY?: number;
 }
 
-type NoiseInput = Pick<NoiseState, 'id' | 'position' | 'expiresAt'> & { kind: string };
+type NoiseInput = Pick<NoiseState, 'id' | 'position' | 'expiresAt' | 'stride'> & { kind: string };
 
 /**
  * Noise kind as drawn for the local viewer. A decoy must be indistinguishable from real footsteps
@@ -1258,8 +1258,8 @@ export class FacilityWorld {
     const now = Date.now();
     const role = this.localPlayer?.role;
     for (const raw of noises) {
-      // Gunfire is already shown to the Unseen by onShot. No glowing floor rings.
-      if (raw.kind === 'gunfire') continue;
+      // Gunshots and sprints already have Unseen-only sound rings.
+      if (raw.kind === 'gunfire' || raw.stride) continue;
       const kind = displayNoiseKind(raw.kind, role);
       const noise = kind === raw.kind ? raw : { id: raw.id, position: raw.position, expiresAt: raw.expiresAt, kind };
       let visual = this.noises.get(noise.id);

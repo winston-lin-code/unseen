@@ -33,7 +33,7 @@ const ENTITY_HOT_TRAIL_SEC = 15;
 
 const MOMENT_TONE: Record<ReelMoment['kind'], string> = {
   nearMiss: 'near', down: 'bad', kill: 'bad', feed: 'bad', pounce: 'bad', snuff: 'bad', mimic: 'bad',
-  ward: 'good', bind: 'good', photo: 'good',
+  slam: 'good', ward: 'good', bind: 'good', photo: 'good',
 };
 
 function hexToRgb(hex: number): [number, number, number] { return [(hex >> 16) & 255, (hex >> 8) & 255, hex & 255]; }

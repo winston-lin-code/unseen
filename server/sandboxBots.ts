@@ -1,7 +1,7 @@
 import { groundAt, pointBlocked, pointInBounds, STEP_UP } from '../shared/maps/mapRules.js';
 import { spaceOf } from '../shared/maps/space.js';
 import type { GrayboxMap } from '../shared/maps/types.js';
-import type { PlayerState, Vec3 } from '../shared/protocol.js';
+import type { NoiseState, PlayerState, Vec3 } from '../shared/protocol.js';
 import { sightClear } from '../shared/wave3Rules.js';
 import { horizontalDistance as distance } from '../shared/voiceProtocol.js';
 import type { MovementIntent } from '../shared/gameRules.js';
@@ -131,19 +131,31 @@ export class PracticeRoutes {
 
 export interface BotState {
   panicUntil: number;
+  escapeYaw?: number;
   attackAt: number;
   hauntAt: number;
   scares: number;
 }
 
 export function botIntent(map: GrayboxMap, routes: PracticeRoutes, bot: PlayerState, target: PlayerState,
-                          group: PlayerState[], index: number, state: BotState, now: number) {
+                          group: PlayerState[], index: number, state: BotState, now: number, noises: readonly NoiseState[] = []) {
   const p = bot.position, goal = target.position, range = distance(p, goal);
   const hunter = bot.role === 'entity', panic = !hunter && now < state.panicUntil;
   const visible = range < 14 && sees(map, p, goal);
   const yawTo = (at: Vec3) => Math.atan2(p.x - at.x, p.z - at.z);
   const point = routes.waypoint(p, goal);
   const input: MovementIntent = { forward: Math.min(1, distance(p, point) / 0.35), strafe: 0, yaw: yawTo(point), sprint: range > 9, crouch: false, jump: false };
+  // Out of sight, investigate the latest reachable footfall, including a thrown lure.
+  if (hunter && !visible) {
+    for (let i=noises.length-1;i>=0;i--) {
+      const step=noises[i];
+      if (!step.stride || step.expiresAt<=now || distance(p,step.position)>18 || !clearWalk(map,p,step.position)) continue;
+      input.yaw=yawTo(step.position);
+      input.forward=distance(p,step.position)>0.8 ? 1 : 0;
+      return { input, visible, range };
+    }
+  }
+  if (!panic) state.escapeYaw=undefined;
   if (panic) {
     // A low counter may block the direct walk *toward* the Unseen, even when
     // the bot sees it clearly. Pick an open escape lane instead of following it.
@@ -151,14 +163,23 @@ export function botIntent(map: GrayboxMap, routes: PracticeRoutes, bot: PlayerSt
     if (threat) {
       input.forward = 0;
       const away = yawTo(threat.position) + Math.PI;
-      for (const offset of [0, 0.65, -0.65, 1.35, -1.35]) {
-        const yaw = away + offset;
-        const next = { x: p.x - Math.sin(yaw), y: p.y, z: p.z - Math.cos(yaw) };
-        if (!pointInBounds(map, next.x, next.z) || !clearWalk(map, p, next)) continue;
-        input.yaw = yaw;
-        input.forward = 1;
-        input.sprint = true;
-        break;
+      // Look far enough to finish a stride. In a corner, run along a wall
+      // rather than repeatedly steering into the counter directly behind us.
+      const clear = (yaw:number,reach:number) => {
+        const next={x:p.x-Math.sin(yaw)*reach,y:p.y,z:p.z-Math.cos(yaw)*reach};
+        return pointInBounds(map,next.x,next.z) && clearWalk(map,p,next);
+      };
+      let yaw=state.escapeYaw;
+      if (yaw===undefined || !clear(yaw,0.6)) {
+        const options=[away,away+0.65,away-0.65,away+1.35,away-1.35,0,Math.PI/2,Math.PI,-Math.PI/2]
+          .filter(a=>Math.cos(a-away)>-0.5);
+        yaw=options.find(a=>clear(a,3.5)) ?? options.find(a=>clear(a,0.8));
+        state.escapeYaw=yaw;
+      }
+      if (yaw!==undefined) {
+        input.yaw=yaw;
+        input.forward=1;
+        input.sprint=true;
       }
       return { input, visible, range };
     }

@@ -1,3 +1,4 @@
+import { ChaseSounds } from './chase.js';
 import { RoundDoors } from './doors.js';
 import { aimDoor, DOOR_REACH } from '../shared/doors.js';
 import { DISGUISE_BREAK_MS, DISGUISE_COOLDOWN_MS, DISGUISE_DURATION_MS } from '../shared/disguise.js';
@@ -69,6 +70,7 @@ import { PracticeRoutes, botIntent, type BotState } from './sandboxBots.js';
 interface ClientSession { id: string; ws: WsType }
 interface Room {
   doors: RoundDoors;
+  chase: ChaseSounds;
   routes?: PracticeRoutes;
   botsPaused?: boolean;
   code: string;
@@ -129,6 +131,7 @@ interface PlayerExtra {
   lastHumanBurnAt: number;
   /** Entity: staggered by a bind until this time (no movement or abilities). */
   staggerUntil: number;
+  slamUntil?: number;
   /** Last input pitch (camera aim). */
   pitch: number;
   /** Purge: server time of the last accepted shot. */
@@ -300,7 +303,7 @@ const HUNT_ROUND_MS = 900000;
 /** New rooms open in Purge: short rounds, squad against one hunter. */
 const OPENING_MODE: Mode = process.env.UNSEEN_OPENING_MODE === 'hunt' ? 'hunt' : 'purge';
 function newRoom(code: string, hostId: string): Room {
-  return { code, hostId, doors:new RoundDoors(DEFAULT_MAP_ID), mode:OPENING_MODE, bombs:[], alarms:[], kills:0, mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), brokenGlass:[], noises:[], reactive:[], settings:{roundLength:OPENING_MODE==='purge' ? PURGE_ROUND_MS : HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
+  return { code, hostId, chase:new ChaseSounds(), doors:new RoundDoors(DEFAULT_MAP_ID), mode:OPENING_MODE, bombs:[], alarms:[], kills:0, mapId:DEFAULT_MAP_ID, phase:'lobby', roundEndsAt:0, players:new Map(), props:makeProps(), brokenGlass:[], noises:[], reactive:[], settings:{roundLength:OPENING_MODE==='purge' ? PURGE_ROUND_MS : HUNT_ROUND_MS,humanHealth:100,respawn:false,friendlyFire:false}, wards:makeWards('research-facility'), blackouts:[], lanterns:[], objective:{bindingHour:false}, roundStartedAt:0,
     roundLengthCustom:false, history:new Map(), shotSeq:0, fallen:0, fearSentAt:0 };
 }
 
@@ -362,8 +365,14 @@ function snapshot(room: Room): RoomSnapshot {
 /** Runs one movement command for the server time it may claim. */
 function runCommand(room: Room, player: PlayerState, msg: ClientMessage, intent: MovementIntent, now: number, frozen=false) {
   const extra=extraFor(player.id);
+  const x=player.position.x, z=player.position.z;
   runMoveCommand(room.doors.map,player,extra.moveClock,msg as {seq?:unknown;dt?:unknown},intent,
     {...player,burstUntil:extra.burstUntil,staggerUntil:extra.staggerUntil},now,frozen);
+  const p=player.position;
+  const loud=!frozen && intent.sprint && !intent.crouch && !omenActive(room.omens,'hush',now)
+    && p.y-groundAt(room.doors.map,p.x,p.z)<0.3;
+  const step=room.chase.run(player,Math.hypot(p.x-x,p.z-z),loud,now);
+  if (step) room.noises.push(step);
 }
 
 function distance(a: {x:number,y:number,z:number}, b:{x:number,y:number,z:number}) {
@@ -379,6 +388,7 @@ function resetRoom(room: Room, mapId = room.mapId): boolean {
   room.routes = undefined; room.botsPaused = undefined;
   room.mapId = mapId;
   room.doors = new RoundDoors(mapId);
+  room.chase = new ChaseSounds();
   for (const { player, spawn } of plan) {
     recoveryAt.delete(player);
     player.position = { ...spawn.position }; player.rotation = spawn.facing; player.health=room.settings.humanHealth; player.alive=true;
@@ -588,7 +598,7 @@ function updatePractice(room: Room, now: number) {
     if (!active || !bot.alive || (bot.knockedUntil ?? 0) > now) continue;
     const map = room.doors.map;
     const state = botStates.get(bot)!;
-    const { input, visible, range } = botIntent(map, routes, bot, target, bots, index, state, now);
+    const { input, visible, range } = botIntent(map, routes, bot, target, bots, index, state, now, room.noises);
     const command = { type: 'input' as const, ...input, pitch: 0 };
     const facing = {...bot,rotation:input.yaw};
     const door = aimDoor(map,room.doors.state,facing,0,now);
@@ -1612,6 +1622,21 @@ wss.on('connection', (ws, req) => {
     if (msg.type==='door') {
       if (isStaggered(player,at) || !Number.isInteger(msg.index) || !checkCooldown(player.id,'door',300,at)) return;
       const result=room.doors.swing(player,extraFor(player.id).pitch,at,msg.index,room.players.values(),room.props);
+      if (result==='slammed') {
+        const entity=entityFor(room)!;
+        const extra=extraFor(entity.id);
+        room.reel?.moment(at,'slam',`${player.name} slammed the door on the Unseen`,player.position,player.id);
+        extra.slamUntil=at+950;
+        extra.staggerUntil=Math.max(extra.staggerUntil,extra.slamUntil);
+        extra.stalk.interrupt();
+        entity.stabAt=undefined;
+        entity.channel=undefined;
+        dropCling(entity,at);
+        breakDisguise(entity,at);
+        entity.revealUntil=Math.max(entity.revealUntil,at+1500);
+        sendToPlayer(player.id,{type:'event',kind:'tool',text:'Door slam · The Unseen is staggered'});
+        sendToPlayer(entity.id,{type:'event',kind:'tool',text:'Door slam · Staggered for 1 second'});
+      }
       if (result==='blocked') sendToPlayer(player.id,{type:'event',kind:'tool',text:'Doorway blocked',playerId:player.id});
       if (result==='swung' && player.role==='entity') extraFor(player.id).stalk.interrupt();
       return;
@@ -1646,13 +1671,15 @@ wss.on('connection', (ws, req) => {
       requestJump(vertical,intent.jump,player.role,player.position.y,ground);
     }
 
+    // A bind still permits reveal. Only the short door stun interrupts every ability.
+    if ((msg.type==='ability' || msg.type==='interact') && (extraFor(player.id).slamUntil??0)>at) return;
     if (msg.type==='interact' && isInteractAction(msg.action) && !player.cling) {
       const carrying=player.carrying ? room.props.find(p=>p.id===player.carrying) : undefined;
       const now=Date.now();
       const tryGrab=()=>{
         if (player.lantern) return false;
         const prop=room!.props.find(p=>p.carrierId===undefined && distance(player.position,p.position)<2.1);
-        if (prop && !carrying) { thrownGlass.delete(prop); prop.carrierId=player.id; player.carrying=prop.id; prop.velocity={x:0,y:0,z:0}; player.channel=undefined; return true; }
+        if (prop && !carrying) { room.chase.cancel(prop); thrownGlass.delete(prop); prop.carrierId=player.id; player.carrying=prop.id; prop.velocity={x:0,y:0,z:0}; player.channel=undefined; return true; }
         return false;
       };
       if (msg.action==='grab') tryGrab();
@@ -1668,6 +1695,7 @@ wss.on('connection', (ws, req) => {
         carrying.carrierId=undefined; player.carrying=undefined;
         const force=player.role==='entity'?10:7;
         carrying.velocity=throwVelocity(player.rotation,force);
+        if (player.role==='human') room.chase.thrown(carrying,player);
         if (carrying.kind==='bottle') thrownGlass.add(carrying);
         breakDisguise(player,now);
         announceThrow(room, carrying, player);
@@ -1748,6 +1776,7 @@ wss.on('connection', (ws, req) => {
         if(msg.ability==='disturb' && checkCooldown(player.id,'disturb',6000,now) && !setOff(room,reactiveInSight(reactiveObjects(room.mapId),room.reactive,player),now)) {
           const prop=room.props.filter(p=>p.carrierId===undefined).sort((a,b)=>distance(player.position,a.position)-distance(player.position,b.position))[0];
           if (prop && distance(player.position,prop.position)<12) {
+            room.chase.cancel(prop);
             prop.velocity={x:(Math.random()-0.5)*8,y:3,z:(Math.random()-0.5)*8};
             announceThrow(room, prop, player);
             room.noises.push({id:`n-${now}-${++noiseSeq}`,position:prop.position,kind:'disturb',expiresAt:now+3000});
@@ -1838,10 +1867,16 @@ setInterval(() => {
         const ahead = 0.6 / speed, p = prop.position;
         strikeReactives(room, p, { x: p.x + velocity.x * ahead, y: p.y, z: p.z + velocity.z * ahead }, 0.5, now);
       }
+      if (met && room.phase==='playing') {
+        const thrower=room.chase.impact(prop,velocity,now);
+        if (thrower && !omenActive(room.omens,'hush',now))
+          sendToPlayer(thrower,{type:'event',kind:'tool',text:'Fake footsteps started'});
+      }
       if (met && thrownGlass.delete(prop)) shatterProp(room, prop, velocity, now);
     }
     returnGlass(room, now);
     room.noises=room.noises.filter(n=>n.expiresAt>now);
+    if (room.phase==='playing') room.chase.tick(map,room.noises,now,omenActive(room.omens,'hush',now));
     if (room.phase === 'playing' && room.routes) updatePractice(room, now);
     if (room.phase === 'playing') updateFeatures(room, now, featureDt);
     if (room.phase === 'playing') updateWave3(room, now);

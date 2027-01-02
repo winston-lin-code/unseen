@@ -1,5 +1,15 @@
 # Progress
 
+## Sprint trails, decoys and door saves (2027-01-01)
+
+- Studied sound bluffs in In Silence, positional cues in Hunt: Showdown and chase saves in Dead by Daylight. Used the game's existing footsteps, throwable props and doors so no new keys are required.
+- Sprinting survivors leave a short-lived blue sound ring every 3 m of actual ground travel. The living Unseen sees nearby rings through walls. Walking stops the trail. A thrown prop plays three moving pairs of footsteps with matching rings on first impact. Hush suppresses both. The Sandbox hunter can follow a reachable lure after losing sight.
+- Survivors can close an open door with E just before the Unseen reaches the threshold. A successful slam breaks disguise, interrupts the attack and staggers for 950 ms, with a 1.5 s reveal and 7 s protection from chained stuns. Bodies or props in the opening still block closing. Slams qualify for round highlights.
+- The first full run caught a conflict with post-bind reveal and an E help entry overshadowing revive. Scoped the lockout to door stuns and restored the original help priority. All 958 tests then passed across 69 files. The two-client Purge test covered the moving lure, real sprint, disguise, stun, delayed smash, highlight and restart.
+- During six-bot Sandbox testing a scared bot got stuck by the Galleria counter. Bots now look for space to complete a stride, including paths along walls. Confirmed the escape and real footfall pulses over WebSockets. The new regression initially used live coordinates on the compact test layout. With the live map scale, all five chase tests passed, along with the 10 related navigation and WebSocket tests.
+- Production build passed with the existing Vite bundle warning. Earlier browser checks missed the target or timed out. With a jumpscare at round start, Chromium in a six-bot Sandbox received an actual sprint ring and displayed the Sprint or bait hint. The software-rendered check replayed the captured position to inspect the ring over several frames.
+- Playtest with friends to judge how believable the false trail sounds in headphones and whether the door recovery window feels fair with network latency.
+
 ## Invisible door at No. 9 in Purge (2027-01-01)
 
 - The recording shows the east side of No. 9 on Hollow Lane with no panels and no E prompt. Reproduced both symptoms by running the pre-door browser bundle (3b4b817) against a server with doors. All six closed doors arrived but the old game ignored them. The recording itself does not identify the bundle.

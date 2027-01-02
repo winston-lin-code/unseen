@@ -165,7 +165,7 @@ export interface PhotoEvent {
 /** Server samples every player this often during a round (positions rounded to 0.1 m). */
 export const REEL_SAMPLE_MS = 1000;
 export interface ReelTrack { id: string; name: string; role: 'human' | 'entity'; /** Flattened [t, x, z, flags] where t = seconds since round start and flags bit0 alive, bit1 clinging, bit2 lantern. */ samples: number[] }
-export type ReelMomentKind = 'nearMiss' | 'down' | 'ward' | 'snuff' | 'photo' | 'bind' | 'feed' | 'kill' | 'mimic' | 'pounce';
+export type ReelMomentKind = 'nearMiss' | 'down' | 'ward' | 'snuff' | 'photo' | 'bind' | 'feed' | 'kill' | 'mimic' | 'pounce' | 'slam';
 export interface ReelMoment { t: number; kind: ReelMomentKind; text: string; position: { x: number; z: number }; playerId?: string }
 export interface RoundReel {
   mapId: string;

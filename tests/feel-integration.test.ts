@@ -130,3 +130,16 @@ describe('FeelController', () => {
     expect(audio.setListener).toHaveBeenLastCalledWith(undefined);
   });
 });
+
+it('plays only the lure as extra footsteps, once, for the living hunter',()=>{
+  for(const role of ['entity','human'] as const){
+    const {world,audio}=fakes(), feel=createFeelController(world,audio);
+    const roster=[player('me',{role}),player('runner')];
+    const position={x:4,y:0,z:0};
+    const noises=[{id:'real',sourceId:'runner'},{id:'lure'}].map(n=>({...n,kind:'footsteps' as const,position,stride:true as const,expiresAt:1900}));
+    feel.onSnapshot(snapshot(1000,roster),'me',0);
+    for(const dt of [50,100])feel.onSnapshot(snapshot(1000+dt,roster,[],{noises}),'me',dt);
+    expect(audio.footstep).toHaveBeenCalledTimes(role==='entity'?2:0);
+    expect(audio.footstepTrail).not.toHaveBeenCalled();
+  }
+});

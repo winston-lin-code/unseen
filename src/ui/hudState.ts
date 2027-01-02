@@ -268,7 +268,7 @@ export function wardDisplayState(ward: WardState, players: PlayerState[]): WardD
 // Context prompt (E)
 
 export type InteractionPrompt =
-  | { kind: 'door'; verb: 'Open'|'Close'; remote: boolean; smash: boolean }
+  | { kind: 'door'; verb: 'Open'|'Close'|'Slam'; remote: boolean; smash: boolean }
   | { kind: 'none' }
   | { kind: 'drop'; item: PropState['kind'] }
   | { kind: 'bind'; targetId: string }

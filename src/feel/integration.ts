@@ -1374,7 +1374,7 @@ export class FeelController {
       if (state.travelled >= stride) {
         state.travelled -= stride;
         this.audio.footstep(soundRole, {
-          position: p.position, crouch: p.crouching,
+          position: p.position, crouch: p.crouching, sprint: soundRole==='human' && stride===1.7,
           gain: soundRole === 'entity' ? FEEL_TUNING.remoteFootstepEntityGain : 1,
         });
       }
@@ -1541,6 +1541,14 @@ export class FeelController {
 
   private noise(noise: NoiseState): void {
     const role = this.localPlayer()?.role;
+    if (noise.stride) {
+      // Real steps already come from avatar movement. A thrown lure has no walking body.
+      if (!noise.sourceId && role==='entity' && this.localPlayer()?.alive) {
+        this.audio.footstep('human',{position:noise.position,sprint:true});
+        this.audio.footstep('human',{position:noise.position,sprint:true,delay:0.255});
+      }
+      return;
+    }
     if (noise.id.startsWith(REACTIVE_NOISE)) return; // It has a voice of its own (reactiveSounds).
     switch (noise.kind) {
       case 'footsteps':
