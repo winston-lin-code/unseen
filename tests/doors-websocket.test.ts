@@ -50,6 +50,9 @@ it('keeps browser tabs without door support out of rooms with solid doors',async
       return JSON.parse((await reply)[0].toString());
     };
     const stale=await connect('?z=1');
+    const previous=await connect('?doors=1');
+    expect(await send(previous,{type:'create',name:'Old layout'}))
+      .toMatchObject({type:'error',text:expect.stringMatching(/Refresh.*scenery/)});
     expect(await send(stale,{type:'create',name:'Old tab'}))
       .toMatchObject({type:'error',text:expect.stringMatching(/Refresh.*doors/)});
     const host=await connect('?doors='+DOOR_PROTOCOL);

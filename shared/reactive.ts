@@ -96,6 +96,9 @@ const PANE = [0, 0, 0.035] as const;
 
 /** Add a map here and it is done: the server, the prompts and the drawing all read this. */
 const PLACES: Partial<Record<MapId, readonly Placed[]>> = {
+  'starfall-galleria': [
+    { id: 'tv-rewind', kind: 'television', on: { box: 'rewind' }, at: [0,0,1], shift: [0,0,0.19], y: 1.32, size: TV, facing: 0 },
+  ],
   'hollow-lane': [
     { id: 'car-sedan', kind: 'carAlarm', on: { box: 'stalled-sedan' }, facing: EAST },
     { id: 'car-pickup', kind: 'carAlarm', on: { box: 'parked-pickup' }, facing: WEST },

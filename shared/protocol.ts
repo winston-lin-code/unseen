@@ -257,8 +257,8 @@ export type ServerMessage =
 
 export const FACILITY_BOUNDS = { minX: -30, maxX: 30, minZ: -22, maxZ: 22 };
 export const SNAPSHOT_INTERVAL = 50;
-/** Browser renderers must understand the server's ordered door states before joining. */
-export const DOOR_PROTOCOL = '1';
+/** Browser renderers must understand the server's solid scenery and ordered door states before joining. */
+export const DOOR_PROTOCOL = '2';
 /**
  * Snapshot compression. Some hosts (Render's Cloudflare edge) strip WebSocket permessage-deflate,
  * so a client that connects to `/ws?z=1` receives each snapshot as a binary frame holding the

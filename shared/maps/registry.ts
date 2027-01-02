@@ -1,3 +1,4 @@
+import { installLandmarks } from './landmarks.js';
 import type { MapId } from '../protocol.js';
 import type { GrayboxMap } from './types.js';
 import { facilityMap } from './facility.js';
@@ -34,6 +35,7 @@ export const MAPS: Record<MapId, GrayboxMap> = {
 
 // Normalize every spawn to face open space (authored facings near walls looked straight at them).
 for (const map of Object.values(MAPS)) {
+  installLandmarks(map);
   for (const spawn of map.spawns) spawn.facing = openFacing(map, spawn.position.x, spawn.position.z, spawn.facing);
   for (const { position } of [...map.spawns, ...map.wards, ...(map.machine ? [map.machine] : [])]) position.y = groundAt(map, position.x, position.z);
 }

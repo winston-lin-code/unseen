@@ -178,3 +178,12 @@ describe('reactive sound and light', () => {
     expect(live).toBeGreaterThan(0.03); expect(live).toBeLessThan(0.5);
   });
 });
+
+it('lets players activate the Galleria kiosk TV from the aisle and the Unseen disturb it from afar',()=>{
+  const sets=reactiveObjects('starfall-galleria');
+  const tv=sets.find(o=>o.id==='tv-rewind')!;
+  const facing=(dz:number)=>({position:{x:tv.position.x,y:0,z:tv.position.z+dz},rotation:0});
+  expect(reactiveInReach(sets,[],facing(1.1))).toBe(tv);
+  expect(reactiveInSight(sets,[],facing(7))).toBe(tv);
+  expect(reactiveInReach(sets,[],facing(7))).toBeUndefined();
+});

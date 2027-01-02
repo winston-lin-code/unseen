@@ -1502,7 +1502,7 @@ wss.on('connection', (ws, req) => {
 
     if (msg.type==='create' || msg.type==='join') {
       if (outdatedRenderer) {
-        send(ws,{type:'error',text:'This tab needs the latest door update. Refresh the page and rejoin so you can see and open doors.'});
+        send(ws,{type:'error',text:'This tab has an older map. Refresh the page and rejoin to see the scenery and doors.'});
         return;
       }
       if (session) { send(ws,{type:'error',text:'Already joined'}); return; }

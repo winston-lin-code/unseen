@@ -1,3 +1,8 @@
+import * as THREE from 'three';
+import { installLandmarks, scenery } from '../shared/maps/landmarks';
+import { dressLandmarks } from '../src/visual/landmarks';
+import { Kit } from '../src/visual/placeDressing';
+import type { SignMount } from '../src/visual/mounts';
 import { describe, expect, it } from 'vitest';
 import { facilityMap } from '../shared/maps/facility';
 import { hollowLaneMap } from '../shared/maps/hollow-lane';
@@ -113,6 +118,43 @@ describe.each(authored.map(([id, original]) => ({ id, original })))('$id spread 
       const scaledLabel = map.labels.find(l => l.id === label.id)!;
       expect(scaledLabel.position.x).toBeCloseTo(p.x, 5);
       expect(scaledLabel.position.z).toBeCloseTo(p.z, 5);
+    }
+  });
+});
+
+describe.each(authored.filter(([id])=>scenery[id]))('landmarks in %s', (id, original) => {
+  it('leaves the spawns, objectives and all four sides of each exhibit accessible at live scale',()=>{
+    const map=scaleMap(original,S);
+    installLandmarks(map);
+    const spawn=map.spawns[0].position;
+    const walk=reachable(map,spawn.x,spawn.z);
+    for(const {position:p} of [...map.spawns,...map.wards,...(map.machine?[map.machine]:[])])
+      expect(walk.has(p.x,p.z),JSON.stringify(p)).toBe(true);
+    for(const [name] of scenery[id]!){
+      const b=map.geometry.find(b=>b.id===name)!;
+      const {x,y,z}=b.position;
+      expect(y-b.size.y/2).toBeCloseTo(groundAt(map,x,z));
+      expect(clear(map,x,z)).toBe(false);
+      for(const s of [-1,1]){
+        expect(walk.has(x+s*(b.size.x/2+1),z),name+' side').toBe(true);
+        expect(walk.has(x,z+s*(b.size.z/2+1)),name+' end').toBe(true);
+      }
+    }
+    const kit=new Kit(), signs:SignMount[]=[];
+    dressLandmarks(kit,map,signs,new THREE.Group());
+    for(const {sign,anchors} of signs){
+      const body=map.geometry.find(b=>b.id===anchors[0])!;
+      const side=sign.facing==='west'||sign.facing==='east';
+      const normal=side?'x':'z', along=side?'z':'x';
+      expect(Math.abs(body.position[normal]-sign.position[normal])).toBeCloseTo(body.size[normal]/2);
+      expect(sign.width).toBeLessThan(body.size[along]);
+    }
+    const group=kit.build('landmarks');
+    expect(group.children.length).toBe(2);
+    for(const mesh of group.children as THREE.Mesh[]){
+      expect(mesh.geometry.attributes.position.array.every(Number.isFinite)).toBe(true);
+      mesh.geometry.dispose();
+      if(!Array.isArray(mesh.material))mesh.material.dispose();
     }
   });
 });

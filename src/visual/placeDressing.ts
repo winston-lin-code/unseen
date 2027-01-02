@@ -1,3 +1,4 @@
+import { dressLandmarks } from './landmarks';
 /**
  * Set dressing for real places: draws `map.decor` and `map.signs`. Render-only; collision is always the
  * map's own boxes. Everything static merges into two meshes (lit and glowing), signs into two atlases,
@@ -699,6 +700,7 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox
     }
   }
   const signs = (map.signs ?? []).map(s=>mountSign(s,surfaces)).filter((m): m is SignMount => !!m);
+  dressLandmarks(kit,map,signs,group);
   for (const neon of [true,false]) {
     const mesh = signAtlas(kit, signs.filter(m => (m.sign.style === 'neon') === neon), neon);
     if (mesh) group.add(mesh);

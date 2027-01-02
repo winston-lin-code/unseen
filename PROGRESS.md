@@ -1,5 +1,13 @@
 # Progress
 
+## Five new sets of landmarks (2027-01-01)
+
+- Measured the eight maps at live scale. Built 45 new solid pieces in the five with the most exposed floor, using original scenery and the existing material and lettering batches. The layout audit estimates the share of walkable floor more than 5 m from sight-breaking cover dropped from 22% to 14% on Hollow Lane, 14% to 10% on the pier, 12% to 7% at the manor, 11% to 8% at the theater and 9% to 5% in the mall. The audit found no new single-width bottlenecks. Left the ferry, office and hotel unchanged.
+- Hollow Lane has sealed field stations and abandoned gear. Merriweather Pier has Night Bite booths with tracking eyes and prize stands. Ashgrove Manor has tall clocks and funeral effigies. Orpheum Theatre has eclipse sets and popcorn stands. Starfall Galleria has After Hours Video, VHS racks and lockers. Its working television uses the existing distraction, mimic and breakage rules. Older browser builds must refresh before joining to avoid invisible solid scenery.
+- New checks cover the actual 1.6 layout, including walking around all four sides of each piece, objective access, sign contact, finite mesh data, interaction reach and rejection of the previous layout version. In a separate two-player WebSocket run at live scale a survivor walked from spawn to the video kiosk, activated it, and both clients saw it turn on. Restart cleared the TV state.
+- In Chromium the first pass looked too rectangular and the tape colors clumped. Added themed floor treatments, silhouettes, cables, ticket scraps, a better color distribution and eyes that follow the viewer. Inspected all five main exhibits again from two viewpoints with and without flashlight. This used software rendering and scripted cameras. Check crowded chases and low-end frame rates with friends.
+- The first full run passed 963 of 965 tests. The east station blocked two straight paths from the woods to No. 9 despite both destinations remaining accessible. Moved it closer to the turnaround, rechecked the rendered location and repeated the layout audit. All 294 tests in the ten affected suites then passed, including both original failures and opening No. 9 without attacking. Production build passed with the existing large bundle warning.
+
 ## Sprint trails, decoys and door saves (2027-01-01)
 
 - Studied sound bluffs in In Silence, positional cues in Hunt: Showdown and chase saves in Dead by Daylight. Used the game's existing footsteps, throwable props and doors so no new keys are required.
