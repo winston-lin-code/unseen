@@ -15,6 +15,7 @@ import { groundAt } from '../../shared/maps/mapRules';
 import type { BlackoutState } from '../../shared/protocol';
 import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
 import { addFacilityDecor, facilityDressingBoxes, facilityDressingLights } from './facilityDressing';
+import { sterlingLights, lightSterling } from './sterlingLight';
 import { dressPlace } from './placeDressing';
 import { dressWalls } from './wallDressing';
 import { dressHollowLane, type DeadSpot, isHollowLane, laneSurface, redrawnHere, updateLane } from './hollowLane';
@@ -49,6 +50,7 @@ export interface BuiltLight {
   coneBase: number;
   /** 0..1 blackout strength set by the world each frame (lights die and spark). */
   dim?: number;
+  bakedPower?: { values: Float32Array; index: number };
   /** What is drawn of it, for a lamp that swings. */
   parts: THREE.Object3D[];
 }
@@ -221,6 +223,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     planned = [...facilityDressingLights(map, ceiling ?? 4, mood.practicalScale), ...planned];
     addFacilityDecor(group, map);
   }
+  if (map.id === 'sterling-house') planned.push(...sterlingLights(map));
   // Fixtures must hang below whatever ceiling covers them.
   for (const light of planned) {
     const lid = ceilingAt(lids, light.position.x, light.position.z);
@@ -323,6 +326,8 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   if (theme === 'suburb' || map.floors.some((floor) => floor.openSky)) addOutdoor(group, map, mood, textures);
   for (const floor of map.floors) if (floor.material === 'asphalt') addRoadDetail(group, floor, textures, lane);
   if (theme === 'manor') addPortraits(group, map, textures);
+
+  if (map.id === 'sterling-house') lightSterling(group,map,lights);
 
   // Nothing in these moves: cut the map-wide meshes into cells, walls and ceilings depth first.
   const solid = depthOnlyMaterial(THREE.FrontSide), sheet = depthOnlyMaterial(THREE.DoubleSide);
@@ -456,7 +461,7 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
       entry.parts.push(coneMesh);
       entry.coneBase = base;
     }
-    if (pointLights < maxPointLights) {
+    if (pointLights < maxPointLights && light.intensity > 0) {
       const point = new THREE.PointLight(color, light.intensity, light.distance, 2);
       point.position.set(x, y + lightOffsetY, z);
       point.castShadow = false;
@@ -488,6 +493,7 @@ export function updateMapLights(lights: BuiltLight[], time: number) {
       : flickerValue(time, planned.seed, planned.faulty);
     const dim = entry.dim ?? 0;
     if (dim > 0.001) f *= blackoutFactor(time, planned.seed, dim);
+    if (entry.bakedPower) entry.bakedPower.values[entry.bakedPower.index] = f;
     if (entry.light) entry.light.intensity = planned.intensity * f;
     if (entry.emissive) entry.emissive.emissiveIntensity = entry.emissiveBase * f;
     entry.glow.opacity = entry.glowBase * f;
@@ -502,6 +508,7 @@ export function updateMapLights(lights: BuiltLight[], time: number) {
 export function applyLightStutter(lights: BuiltLight[], time: number, stutter: (time: number, seed: number) => number) {
   for (const entry of lights) {
     const f = stutter(time, entry.planned.seed);
+    if (entry.bakedPower) entry.bakedPower.values[entry.bakedPower.index] *= f;
     if (entry.light) entry.light.intensity *= f;
     if (entry.emissive) entry.emissive.emissiveIntensity *= f;
     entry.glow.opacity *= Math.min(1.4, f);
@@ -552,7 +559,7 @@ function addGrime(group: THREE.Group, map: GrayboxMap, floors: MapFloor[], textu
   const rand = seeded(Math.floor(hash01(map.id) * 1e9));
   const area = floors.reduce((sum, f) => sum + f.width * f.depth, 0);
   const count = Math.min(36, Math.max(8, Math.round(area / 70)));
-  const material = new THREE.MeshBasicMaterial({ map: textures.stain(), color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
+  const material = new THREE.MeshBasicMaterial({ opacity: map.id === 'sterling-house' ? 0.32 : 1, map: textures.stain(), color: 0xffffff, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 });
   const decals = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), material, count);
   const matrix = new THREE.Matrix4();
   const quaternion = new THREE.Quaternion();

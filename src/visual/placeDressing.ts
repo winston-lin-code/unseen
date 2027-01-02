@@ -1,3 +1,4 @@
+import { dressSterling } from './sterling';
 import { dressLandmarks } from './landmarks';
 /**
  * Set dressing for real places: draws `map.decor` and `map.signs`. Render-only; collision is always the
@@ -661,6 +662,7 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox
   for (const [index, authored] of (map.decor ?? []).entries()) {
     let item = wallProp(authored, surfaces);
     if (!item) continue;
+    if (map.id === 'sterling-house' && item.kind === 'streamer' && item.x < 11 * (map.layoutScale ?? 1)) continue;
     if (isHollowLane(map) && decorHere(item.kind)) continue;
     // Keep the sagging strings clear of storefront lettering. Suspend each end from the roof.
     if (mallCeilings.length && item.kind === 'lights' && item.to) {
@@ -704,6 +706,7 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox
   }
   const signs = (map.signs ?? []).map(s=>mountSign(s,surfaces)).filter((m): m is SignMount => !!m);
   dressLandmarks(kit,map,signs,group);
+  if (map.id === 'sterling-house') dressSterling(kit,map,group);
   for (const neon of [true,false]) {
     const mesh = signAtlas(kit, signs.filter(m => (m.sign.style === 'neon') === neon), neon);
     if (mesh) group.add(mesh);

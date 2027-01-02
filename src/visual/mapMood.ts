@@ -99,8 +99,8 @@ const PLACES: Record<string, Partial<MapMood>> = {
     moonColor: 0xa8c4f4, moonIntensity: 0.5, practicalColor: 0xffb45c, dustColor: 0xc4d4e4,
   },
   'sterling-house': {
-    carpet: 'office', background: 0x0c1218, fogColor: 0x1a242c, fogDensity: 0.0112, hemiSky: 0xaab6be, hemiGround: 0x5a5c56, hemiIntensity: 0.92,
-    moonColor: 0xb4c8ec, moonIntensity: 0.5, moonDirection: { x: -0.5, y: 1, z: 0.35 }, practicalScale: 34, practicalColor: 0xd4e6dc, dustColor: 0xe8eef2,
+    carpet: 'office', background: 0x0c1218, fogColor: 0x1a282f, fogDensity: 0.016, hemiSky: 0xa7c4cf, hemiGround: 0x656867, hemiIntensity: 0.49,
+    grain: 0.019, aberration: 0.001, moonColor: 0xa5c8de, moonIntensity: 0.24, moonDirection: { x: -0.5, y: 1, z: 0.35 }, practicalScale: 34, practicalColor: 0xd4e6dc, dustColor: 0xe8eef2,
   },
   'orpheum-theatre': {
     carpet: 'hotel', background: 0x120c14, fogColor: 0x25161c, fogDensity: 0.0118, hemiSky: 0xb8938a, hemiGround: 0x6a463e, hemiIntensity: 1,

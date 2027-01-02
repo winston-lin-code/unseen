@@ -60,9 +60,9 @@ const LOOKS: Record<string, Record<string, WallLook>> = {
   'sterling-house': {
     '': { skirt: 0x2a2e32, dado: 0.95, frame: 0x7a8488, inset: 0x6a7478, cornice: 0xa8aca4 }, snow: { skirt: 0xdfe8f2, siding: 0x5c6264, post: 0x6a7070 },
     garage: { skirt: 0xc09a2c, pipes: 0x6a5a4a }, kitchen: { skirt: 0x4a5a56, tiles: 0x3f7a7a, cornice: 0xb8bcb0 }, paper: { skirt: 0x2a2e2e, pipes: 0x7a6a52 }, copy: { skirt: 0x2a2e32, dado: 0.95, frame: 0x7a8a7c, inset: 0x6a7a6c, pipes: 0x5a6462 }, archive: { skirt: 0x2a2e2e, pipes: 0x5a6462 },
-    'rear-hall': { skirt: 0x2a2226, dado: 0.95, frame: 0x6a4a4c, inset: 0x7c5a5c, cornice: 0xa8a294, pictures: 0.25 }, reception: { skirt: 0x2a1c14, dado: 1.1, frame: 0x5a3c28, inset: 0x74502f, cornice: 0xb8b09c, post: 0x5a3c28, pictures: 0.25 },
-    projector: { skirt: 0x20262e, dado: 1.2, frame: 0x33404e, inset: 0x40505f, drapes: 0.25 }, board: { skirt: 0x2a1c14, dado: 1.3, frame: 0x4e3424, inset: 0x66462c, paper: 0x5c7466, cornice: 0x4e3424, pictures: 0.4 }, office: { skirt: 0x20262c, cornice: 0xa8aca4, post: 0x828880, pictures: 0.12 },
-    party: { skirt: 0x2a1c14, dado: 0.95, frame: 0x7a3a34, inset: 0x8e4a40, cornice: 0xb8b09c, pictures: 0.2 }, claims: { skirt: 0x2a2226, dado: 0.95, frame: 0x6a5a40, inset: 0x7c6a4a, pictures: 0.3 }, underwriting: { skirt: 0x2a2226, dado: 0.95, frame: 0x6a5a40, inset: 0x7c6a4a, pictures: 0.3 }, director: { ...OAK, paper: 0x3f4a5e, pictures: 0.5, drapes: 0.15 },
+    'rear-hall': { skirt: 0x2a2226, dado: 0.95, frame: 0x6a4a4c, inset: 0x7c5a5c, cornice: 0xa8a294 }, reception: { skirt: 0x2a1c14, dado: 1.1, frame: 0x5a3c28, inset: 0x74502f, cornice: 0xb8b09c, post: 0x5a3c28 },
+    projector: { skirt: 0x20262e, dado: 1.2, frame: 0x33404e, inset: 0x40505f, drapes: 0.25 }, board: { skirt: 0x2a1c14, dado: 1.3, frame: 0x4e3424, inset: 0x66462c, paper: 0x5c7466, cornice: 0x4e3424 }, office: { skirt: 0x20262c, cornice: 0xa8aca4, post: 0x828880 },
+    party: { skirt: 0x2a1c14, dado: 0.95, frame: 0x7a3a34, inset: 0x8e4a40, cornice: 0xb8b09c }, claims: { skirt: 0x2a2226, dado: 0.95, frame: 0x6a5a40, inset: 0x7c6a4a }, underwriting: { skirt: 0x2a2226, dado: 0.95, frame: 0x6a5a40, inset: 0x7c6a4a }, director: { ...OAK, paper: 0x3f4a5e, drapes: 0.15 },
   },
   'ashgrove-manor': {
     '': SERVICE, chapel: { skirt: 0x3c3832, post: 0x7d776a, cornice: 0x7d776a, dado: 0.9, frame: 0x5e5a50, inset: 0x6c675c }, 'music-room': { ...OAK, paper: 0x3f5a4e, drapes: 0.2 },
@@ -131,6 +131,7 @@ export function dressWalls(group: THREE.Group, map: GrayboxMap, headers = doorHe
   doorFrames(kit,map,headers);
   const mirrors = map.mirrors ?? [], hung = [...(map.signs ?? []).map(s => ({ x: s.position.x, z: s.position.z, r: s.width / 2 })), ...(map.decor ?? []).filter(d => d.onWall).map(d => ({ x: d.x, z: d.z, r: Math.max(0.7, (d.size?.[0] ?? 1) / 2) })), ...mirrors.map(m => ({ x: m.position.x, z: m.position.z, r: m.width / 2 + 0.2 }))];
   for (const wall of map.geometry) {
+    if (map.id === 'sterling-house' && wall.id.startsWith('fire-')) continue;
     if (!wall.collisionId || (wall.kind !== 'wall' && wall.kind !== 'building') || wall.size.y < 2.8 || wall.material === 'glass' || wall.material === 'vegetation' || wall.position.y - wall.size.y / 2 > 0.1) continue;
     const alongX = wall.size.x >= wall.size.z, length = alongX ? wall.size.x : wall.size.z, thick = alongX ? wall.size.z : wall.size.x, top = wall.size.y;
     if (thick > 0.6 || length < 0.7) continue;

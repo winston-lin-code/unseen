@@ -1,5 +1,12 @@
 # Progress
 
+## Sterling House lighting and lockdown details (2027-01-01)
+
+- Concentrated the art pass on one map. Rebuilt the eight fixed partitions with weathered sector markings, intake grilles and emergency strips on both sides. Added pipe runs, loose cables, cubicle rails, desk notices and a drag trail around 03. Kept the streamers in the party room. Left collision, movement, door interactions and rules unchanged.
+- Eight suspended lights share two cached shadow textures baked from static solids. The individual channels follow flicker, stutters and blackouts. Worn tiles catch the reflection of the three main hall lights. Reduced grain, colour separation and ambient fill. These lights shade the environment, with moving players and doors still using the existing lighting rig.
+- The first shadow test used live coordinates on the compact test layout and the initial shader stub failed type checking. Switched the fixture to the full 1.6 layout and typed the compile hook. Production build passed with the existing Vite bundle warning. All 311 tests in the 14 focused suites passed, including map access, shadows, recovery, disposal, doors, chases and Sandbox bots.
+- Checked hall, cubicles, garage and service wing in software Chromium under a scripted camera with and without flashlight. Spread out overlapping papers and checked seven moving views of the turn at 03. Directly changing shader power was overwritten by normal per-frame updates. Simulating the actual blackout state at 01 dimmed its light to 3% with the next pool still lit, then restored the light. Check spotting a moving hunter and GPU performance with friends before extending this style elsewhere.
+
 ## Close-up models for props, Merriweather and Ashgrove (2027-01-01)
 
 - Rebuilt all five throwable designs around their existing floor contacts. Added upholstered seats and turned wood, plank bracing, flight case hardware, barricade lamps and capped glass bottles. Models share geometry and materials across instances and use two or three meshes per item. No collision, interaction, network or physics changes.
