@@ -26,7 +26,7 @@ const W=640,H=472;
 
 /** Project a rectangle from the tube to the floor. A low filing cabinet can
  * cast a short shadow without blacking out the entire hall behind it. */
-export function bakeSterling(map:GrayboxMap, lamps:PlannedLight[]) {
+export function bakePools(map:GrayboxMap, lamps:PlannedLight[]) {
   const {minX,minZ,maxX,maxZ}=map.bounds;
   const dx=(maxX-minX)/W,dz=(maxZ-minZ)/H;
   const pages=[new Uint8Array(W*H*4), new Uint8Array(W*H*4)];
@@ -58,11 +58,12 @@ export function bakeSterling(map:GrayboxMap, lamps:PlannedLight[]) {
 }
 
 const cached = new WeakMap<GrayboxMap,Uint8Array[]>();
-export function lightSterling(group:THREE.Group, map:GrayboxMap, lights:BuiltLight[]){
-  const banks=lights.filter(l=>l.planned.id.startsWith('sterling-bank-'));
+export function lightInteriors(group:THREE.Group, map:GrayboxMap, lights:BuiltLight[]){
+  const banks=lights.filter(l=>/^(sterling-bank-|passage-)/.test(l.planned.id));
+  if(banks.length!==8)return;
   let pages=cached.get(map);
   if(!pages){
-    pages=bakeSterling(map,banks.map(l=>l.planned));
+    pages=bakePools(map,banks.map(l=>l.planned));
     cached.set(map,pages);
   }
   const textures=pages.map(bytes=>{
@@ -90,7 +91,7 @@ export function lightSterling(group:THREE.Group, map:GrayboxMap, lights:BuiltLig
       mat.addEventListener('dispose',()=>textures.forEach(t=>t.dispose()));
       owned=true;
     }
-    const tile=mesh.name==='floor:tile';
+    const tile=mesh.name==='floor:tile'||mesh.name==='floor:metal';
     mat.customProgramCacheKey=()=>tile?'sterling-tile-v1':'sterling-light-v1';
     mat.onBeforeCompile=function(shader,renderer){
       THREE.Material.prototype.onBeforeCompile.call(this,shader,renderer);
@@ -133,9 +134,10 @@ export function lightSterling(group:THREE.Group, map:GrayboxMap, lights:BuiltLig
 const tileGlints = /* glsl */ `
   vec3 eyeHall = cameraPosition - vMistPosition;
   if(eyeHall.y > .05 && bankA.x+bankA.y+bankA.z>.01){
-    vec2 reflection = vMistPosition.xz - eyeHall.xz * (3.36-vMistPosition.y) / eyeHall.y;
-    reflection += (wear-.5)*vec2(.52,.26);
     for(int j=0;j<3;j++){
+      if(uLampPos[j].y <= vMistPosition.y) continue;
+      vec2 reflection = vMistPosition.xz - eyeHall.xz * (uLampPos[j].y-vMistPosition.y) / eyeHall.y;
+      reflection += (wear-.5)*vec2(.52,.26);
       vec2 d = abs(reflection-uLampPos[j].xz);
       vec2 glow = max(d-vec2(.36,.05),0.)*vec2(1.,1.85);
       float d2 = dot(glow,glow);

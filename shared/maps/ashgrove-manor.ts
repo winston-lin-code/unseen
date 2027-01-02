@@ -99,7 +99,7 @@ const walls: Solid[] = [
   ...wallWithDoors('chapel-east', 'z', -7, -16.6, 6, [[-14.2, -11.6], [-8.7, -6.1], [-4.2, -1.6]]),
   ...wallWithDoors('nursery-east', 'z', -7, 6, 16.6, [[11, 13.6]]),
   ...wallWithDoors('chapel-south', 'x', -5.5, -24.6, -7, [[-12, -9.4]]),
-  ...wallWithDoors('middle-south', 'x', 6, -24.6, 17, [[-20.2, -17.6], [-1.3, 1.3], [13, 15.6]]),
+  ...wallWithDoors('middle-south', 'x', 6, -24.6, 17, [[-20.2, -17.6], [-14.05, -11.95], [-1.3, 1.3], [13, 15.6]]),
   ...wallWithDoors('ballroom-north', 'x', -9, -6.825, 17, [[-6.825, -4.2], [4.2, 6.6], [12, 14.6]]),
   ...wallWithDoors('stair-hall-east', 'z', 7, -16.6, -9, [[-14.6, -12]]),
   ...wallWithDoors('ballroom-east', 'z', 9, -9, 6, [[-2.6, 0]]),

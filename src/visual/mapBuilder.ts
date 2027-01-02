@@ -1,3 +1,4 @@
+import { passageLights } from './passages';
 /**
  * Builds the static, render-only scene for any GrayboxMap from its data:
  *  - boxes and floors merged into one draw call per surface type (vertex colours carry each box's
@@ -15,7 +16,7 @@ import { groundAt } from '../../shared/maps/mapRules';
 import type { BlackoutState } from '../../shared/protocol';
 import { boxFaceUvScale, ceilingAt, ceilingHeight, ceilingPlanes, doorHeaders, flickerValue, hash01, type MapMood, type MapTheme, moodForMap, type PlannedLight, planMapLights } from './mapMood';
 import { addFacilityDecor, facilityDressingBoxes, facilityDressingLights } from './facilityDressing';
-import { sterlingLights, lightSterling } from './sterlingLight';
+import { sterlingLights, lightInteriors } from './sterlingLight';
 import { dressPlace } from './placeDressing';
 import { dressWalls } from './wallDressing';
 import { dressHollowLane, type DeadSpot, isHollowLane, laneSurface, redrawnHere, updateLane } from './hollowLane';
@@ -236,6 +237,8 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
     }
   }
 
+  planned.push(...passageLights(map,headers));
+
   // ---- Merged static geometry -------------------------------------------------------------
   const buckets = new Map<string, { kind: SurfaceKind; floor: boolean; geometries: THREE.BufferGeometry[] }>();
   const bucket = (key: string, kind: SurfaceKind, floor: boolean) => {
@@ -327,7 +330,7 @@ export function buildMapVisuals(map: GrayboxMap, textures: TextureLibrary, maxPo
   for (const floor of map.floors) if (floor.material === 'asphalt') addRoadDetail(group, floor, textures, lane);
   if (theme === 'manor') addPortraits(group, map, textures);
 
-  if (map.id === 'sterling-house') lightSterling(group,map,lights);
+  if (!lane) lightInteriors(group,map,lights);
 
   // Nothing in these moves: cut the map-wide meshes into cells, walls and ceilings depth first.
   const solid = depthOnlyMaterial(THREE.FrontSide), sheet = depthOnlyMaterial(THREE.DoubleSide);
@@ -387,6 +390,9 @@ function buildLights(group: THREE.Group, planned: PlannedLight[], textures: Text
     const { x, y, z } = light.position;
     const fixture = new THREE.Group();
     fixture.position.set(x, y, z);
+    if (light.id.startsWith('passage-')) {
+      fixture.rotation.y = light.turn ?? 0;
+    }
     const emissive = new THREE.MeshStandardMaterial({ color: 0xffffff, emissive: color, emissiveIntensity: 2.4, roughness: 0.3 });
     let glowSize = 1.2;
     let glowOpacity = 0.55;

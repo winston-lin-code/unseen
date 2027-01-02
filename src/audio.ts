@@ -463,6 +463,18 @@ export function calculateSpatialAudioMix(source: AudioPosition, listener: AudioL
   return { pan, attenuation, distance, lowpass };
 }
 
+/** Give off-axis shoes a clearer stereo edge. Soften the scrape behind the head
+ * without changing audible range, footfall count or the centre of the sound. */
+export function footstepMix(source: AudioPosition, listener: AudioListenerPose): SpatialAudioMix {
+  const mix = calculateSpatialAudioMix(source, listener);
+  if (!mix.attenuation || !mix.distance) return mix;
+  const rear = ((source.x - listener.position.x) * Math.sin(listener.yaw)
+    + (source.z - listener.position.z) * Math.cos(listener.yaw)) / mix.distance;
+  mix.pan *= 1 + .32 * (1 - Math.abs(mix.pan) / MAX_PAN);
+  mix.lowpass = Math.min(mix.lowpass ?? 18000, 16000 / (1 + 3.6 * Math.max(0, rear)));
+  return mix;
+}
+
 /**
  * Procedural ambience and gameplay cues. Public methods are safe to call in
  * browsers without Web Audio; they become audible only after `unlock()`.
@@ -1202,7 +1214,7 @@ export class GameAudio {
   footstep(role: AudioRole, options: FootstepOptions = {}, listener?: AudioListenerPose): void {
     if (!this.canPlay()) return;
     const pose = listener ?? this.listener;
-    const spatial = options.position && pose ? this.place(options.position, pose) : undefined;
+    const spatial = options.position && pose ? this.place(options.position, pose, true) : undefined;
     if (options.position && !spatial) return;
     if (spatial?.attenuation === 0) return;
     const level = clampNumber((options.gain ?? 1) * AUDIO_TUNING.footstepGain, 0, 1.5)
@@ -2194,10 +2206,10 @@ export class GameAudio {
   }
 
   /** Spatial mix including the walls in between: duller and a little quieter per wall, never silent. */
-  private place(position: AudioPosition, pose: AudioListenerPose): SpatialAudioMix {
-    const mix = calculateSpatialAudioMix(position, pose);
+  private place(position: AudioPosition, pose: AudioListenerPose, step = false): SpatialAudioMix {
+    const mix = step ? footstepMix(position, pose) : calculateSpatialAudioMix(position, pose);
     if (mix.attenuation > 0) this.occlude(mix, position, pose, true);
-    mix.follow = () => this.listener && this.place(position, this.listener);
+    mix.follow = () => this.listener && this.place(position, this.listener, step);
     return mix;
   }
 

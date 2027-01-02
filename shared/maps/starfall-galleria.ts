@@ -38,7 +38,7 @@ const solids: Solid[] = [
   ...wall('harlow-side', 'z', -12, -17.425, -4.825, [[-14.6, -12]], PLASTER),
   ...wall('north-front', 'x', -7.5, -11.825, 28.825, [[-9.5, -5.5], [-0.5, 3.5], [8.6, 11.2], [12.8, 15.4], [20, 22.6], [25.8, 28.4]], PLASTER),
   ...wall('records-toys', 'z', -3, -17.425, -7.675, [[-13.8, -11.2]], PLASTER),
-  ...wall('toys-arcade', 'z', 6, -17.425, -7.675, [], PLASTER),
+  ...wall('toys-arcade', 'z', 6, -17.425, -7.675, [[-13.55, -11.45]], PLASTER),
   ...wall('arcade-photo', 'z', 17, -17.425, -7.675, [[-13, -10.4]], DARK),
   // Chemist and pet shop stand as islands in the concourse.
   ...wall('chemist-north', 'x', -2.5, -13.175, -6.825, [[-11.4, -8.8]], PLASTER), ...wall('chemist-south', 'x', 4, -13.175, -6.825, [[-10.8, -8.2]], PLASTER),

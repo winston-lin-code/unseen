@@ -1,5 +1,12 @@
 # Progress
 
+## Chase routes, character rigs and spatial sound (2027-01-01)
+
+- Cut one permanent shortcut into each lobby map, dressed 57 openings and anchored the signs, lights and mechanical cues to the wall headers. Extended Sterling's baked light and shadow system to six maps. Hollow Lane uses its own porch bake. Thin doorframes and signs are decorative. The openings are shared level geometry. Incremented the door protocol so a stale browser cannot join with the old walls.
+- Added rigged field gear for survivors and respirators for Purge soldiers. Added shoulder spines, jaw hooks, breathing, an asymmetric reach and moving distortion for the Unseen. First-person carry now responds to weapon weight, turn rate, lateral travel, sprint and firing. Preserved the reduced-motion option, shot timing, damage and reveal rules. Added directional filtering to single footsteps and map-based ventilation and pipe impacts.
+- The first ferry opening ran into a divider. Moved the cut and checked both directions with the Sandbox route planner at play scale on every map. All 16 crossings cleared. Reviewed all eight entrances in software Chromium and moved a timetable and an animatronic clear of two approaches. Checked them again. The first character pass ran before deferred hand geometry finished. Waited for the meshes, lowered the Unseen's outstretched arms and reviewed 17 staged frames including sprint, firing, reload and swaps on the final build.
+- Production build passed with Vite's existing large-chunk warning. All 1,002 tests across 72 suites passed, including multiplayer WebSockets, Sandbox bots, map clearance, audio and stale clients. Also reran 67 focused tests after the final pose and reflection adjustments. Check directional cues on headphones, the readability of the Unseen against moving players, chase balance and frame times in a group on real hardware.
+
 ## Sterling House lighting and lockdown details (2027-01-01)
 
 - Concentrated the art pass on one map. Rebuilt the eight fixed partitions with weathered sector markings, intake grilles and emergency strips on both sides. Added pipe runs, loose cables, cubicle rails, desk notices and a drag trail around 03. Kept the streamers in the party room. Left collision, movement, door interactions and rules unchanged.

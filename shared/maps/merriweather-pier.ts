@@ -61,7 +61,7 @@ const solids: Solid[] = [
 
   // --- Ghost train: a loop of tunnel around a black core, with a cross passage.
   ...wall('ghost-north', 'x', 6.4, -28.825, -12.825, [[-26.6, -23.8], [-17.4, -14.6]], GHOST), ...wall('ghost-east', 'z', -13, 6.575, 20.825, [[12.6, 15.4]], GHOST),
-  ...wall('ghost-core-north', 'x', 10.2, -24.8, -16.6, [], GHOST), ...wall('ghost-core-south', 'x', 17.4, -24.8, -16.6, [[-19.8, -17.2]], GHOST),
+  ...wall('ghost-core-north', 'x', 10.2, -24.8, -16.6, [[-21.55, -19.45]], GHOST), ...wall('ghost-core-south', 'x', 17.4, -24.8, -16.6, [[-19.8, -17.2]], GHOST),
   ...wall('ghost-core-west', 'z', -24.8, 10.025, 17.575, [[12.4, 15]], GHOST), ...wall('ghost-core-east', 'z', -16.6, 10.025, 17.575, [[11, 13.6]], GHOST),
   block('ghost-coffin', 'cover', -21, 13.6, 2.4, 1.2, 0.8, 0x3a2a22, 'wood'), block('ghost-tomb-a', 'cover', -27.6, 11.4, 1.1, 1.5, 1.4, 0x6a706c, 'concrete'), block('ghost-tomb-b', 'cover', -22.6, 19.8, 1.5, 1, 1.4, 0x6a706c, 'concrete'),
 
@@ -136,7 +136,7 @@ export const merriweatherPierMap: GrayboxMap = {
     decor('ferrisWheel', 21.6, -14.4), decor('fortuneTeller', -10.6, 2.8), decor('tentRoof', 1, 13.6, { y: 4.4 }),
     ...STALLS.map(([, x, z, color]) => decor('awning', x, z + 1.2, { y: 2.55, color })), ...STALLS.map(([, x, z]) => decor('prizes', x, z + 1.24, { y: 1 })),
     ...([[17.4, 10], [21.4, 11.8], [25, 9.8], [18.4, 15], [23.4, 16], [25.2, 13.4]] as const).map(([x, z], i) => decor('bumperCar', x, z, { turn: i * 1.3 })),
-    decor('animatronic', -2.2, 8.4, { turn: 0.3, color: 0x7a4a2a }), decor('animatronic', -21, 11.2, { turn: Math.PI, color: 0x5a4a86 }), decor('animatronic', -27.6, 8.2, { turn: 0.8, color: 0x8a7a34 }),
+    decor('animatronic', -2.2, 8.4, { turn: 0.3, color: 0x7a4a2a }), decor('animatronic', -22.7, 11.2, { turn: 2.55, color: 0x5a4a86 }), decor('animatronic', -27.6, 8.2, { turn: 0.8, color: 0x8a7a34 }),
     decor('mannequin', -12.7, -19.4, { turn: 4 }),
     ...([[-27, -4.4, -14, 5.4], [-14, 5.4, -3, -4.6], [-3, -4.6, 8, 5.2], [8, 5.2, 18, -4.2], [18, -4.2, 28, 5], [-9.8, -13.8, 0.4, -13.8], [0.4, -13.8, 10.4, -13.8]] as const).map(([x, z, tx, tz]) => decor('lights', x, z, { y: 4.6, to: { x: tx, z: tz } })),
   ],

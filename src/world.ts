@@ -942,9 +942,12 @@ export class FacilityWorld {
     }
     this.avatarContext.wind = grade.wind;
 
-    // Local speed (viewmodel bob).
+    // Project travel onto camera right so strafing shifts the weapon with the shoulder.
+    let strafe = 0;
     if (this.lastCameraValid && dt > 0) {
-      const moved = Math.hypot(this.camera.position.x - this.lastCamera.x, this.camera.position.z - this.lastCamera.z);
+      const dx = this.camera.position.x - this.lastCamera.x, dz = this.camera.position.z - this.lastCamera.z;
+      const moved = Math.hypot(dx, dz), yaw = this.camera.rotation.y;
+      if (moved <= 2) strafe = (dx * Math.cos(yaw) - dz * Math.sin(yaw)) / dt;
       const instant = moved > 2 ? 0 : moved / dt;
       this.localSpeed += (instant - this.localSpeed) * Math.min(1, dt * 8);
     }
@@ -954,7 +957,7 @@ export class FacilityWorld {
     const local = this.localPlayer;
     const wanted = this.viewWeaponOverride !== undefined ? this.viewWeaponOverride : this.snapshotWeapon;
     this.viewmodel.setKind(local && local.alive && local.role === 'human' && !local.carrying ? wanted : null);
-    this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.calmMotion);
+    this.viewmodel.update(dt, time, this.camera.rotation.y, this.camera.rotation.x, this.localSpeed, serverNow, this.reloadUntil, this.calmMotion, strafe);
 
     this.haunt?.update(this.camera, now, this.calmMotion);
     this.dread?.update(this.camera,now,this.calmMotion,this.worldPlayers);

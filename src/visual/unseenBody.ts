@@ -459,6 +459,22 @@ function buildBody(): THREE.BufferGeometry {
   add(mesh(jaw, BONE.jaw, { from: [0, 1.69, -0.24], to: [0, 1.86, -0.24], hx: 0.075, hz: 0.082, pad: 0, cell: [0.0135, 0.0135, 0.0135] }));
 
   const dark = () => ROT, claw = () => CLAW, tooth = () => TOOTH;
+  // Paired scapular spurs with hooked, uneven tips. Skin weights keep
+  // their bases against the curved thorax through a wall hang or leap.
+  for(let j=0;j<5;j++){
+    const y=1.61-j*.073, x=.121-.01*j, reach=.115-j*.013;
+    const spine=tube([[x*.44,y-.043,.076],[x,y,.096],[x+.044,y+.054,.123],
+      [x+reach,y+.104,.14],[x+reach+.009,y+.158-.014*j,.107]],
+      [.018,.029,.019,.011,.001],8,.73);
+    add(finish(spine,BONE.chest,(_x,h)=>h>y+.08?CLAW:FLESH),true);
+  }
+  // Drawn tendons flank the jaw and split into two hooked mandibles.
+  for(let i=0;i<2;i++){
+    const x=.043+i*.011;
+    add(finish(tube([[x,1.766,-.234],[x+.014,1.744,-.27],
+      [x+.023,1.758,-.303-i*.012],[x+.017,1.789+i*.014,-.329],[x+.006,1.804+i*.013,-.321]],
+      [.013,.012,.008,.004,.0008],7),BONE.jaw,(_x,_y,z)=>z<-.29?TOOTH:ROT),true);
+  }
   // Four too-long fingers and a thumb, fanned across x, palm facing back.
   const down: V3 = [0.12, -1, -0.1];
   for (let i = 0; i < 4; i++) {

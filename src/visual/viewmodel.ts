@@ -42,6 +42,8 @@ export class Viewmodel {
   private lastPitch = 0;
   private hasLast = false;
   private bob = 0;
+  private run = 0;
+  private bank = 0;
   /** Seconds since the last shot: the slide jumps back, the pump is worked. */
   private sinceShot = 9;
   private readonly scratch = new THREE.Vector3();
@@ -71,6 +73,7 @@ export class Viewmodel {
   fire(kind?: WeaponKind): void {
     const k = kind ?? this.shown;
     if (!k) return;
+    this.run = 0;
     this.sinceShot = 0;
     const feel = WEAPON_FEEL[k];
     // Immediate impulse, then a critically damped return. Bound accumulation
@@ -96,7 +99,7 @@ export class Viewmodel {
    * Animate. `yaw/pitch` are the camera angles (for sway), `speed` the local horizontal speed (bob),
    * `reloadUntil` the server reload deadline (server clock) and `serverNow` the server time.
    */
-  update(dt: number, time: number, yaw: number, pitch: number, speed: number, serverNow: number, reloadUntil: number | undefined, reducedMotion: boolean): void {
+  update(dt: number, time: number, yaw: number, pitch: number, speed: number, serverNow: number, reloadUntil: number | undefined, reducedMotion: boolean, strafe = 0): void {
     // Swap: lower the old weapon fully, switch, raise the new one.
     if (this.wanted !== this.shown) {
       this.raise = Math.max(0, this.raise - dt / SWAP_SECONDS);
@@ -105,6 +108,8 @@ export class Viewmodel {
         this.shown = this.wanted;
         this.kick = this.kickVel = this.pitchKick = this.pitchVel = this.flashT = 0;
         this.sinceShot = 9;
+        this.hasLast = false;
+        this.run = this.bank = this.swayX = this.swayY = 0;
         if (this.shown) this.models[this.shown].group.visible = true;
       }
     } else if (this.shown) this.raise = Math.min(1, this.raise + dt / SWAP_SECONDS);
@@ -125,26 +130,40 @@ export class Viewmodel {
     if (dyaw > Math.PI) dyaw -= Math.PI * 2; else if (dyaw < -Math.PI) dyaw += Math.PI * 2;
     const dpitch = pitch - this.lastPitch;
     this.lastYaw = yaw; this.lastPitch = pitch;
-    const swayScale = reducedMotion ? 0.3 : 1;
-    this.swayX += (Math.max(-0.05, Math.min(0.05, dyaw * 0.6)) * swayScale - this.swayX) * Math.min(1, dt * 10);
-    this.swayY += (Math.max(-0.04, Math.min(0.04, -dpitch * 0.6)) * swayScale - this.swayY) * Math.min(1, dt * 10);
-    const moving = Math.min(1, speed / 4);
-    if (!reducedMotion) this.bob += dt * (5 + speed * 1.6) * (moving > 0.05 ? 1 : 0.3);
-    const bobX = reducedMotion ? 0 : Math.sin(this.bob) * 0.012 * moving;
-    const bobY = reducedMotion ? 0 : -Math.abs(Math.cos(this.bob)) * 0.01 * moving + Math.sin(time * 1.3) * 0.002;
+    // Lag is driven by angular speed, so the same turn feels alike at 30 and 120 Hz.
+    const mass = kind === 'shotgun' ? 1.16 : kind === 'rifle' ? 1 : .75;
+    const ease = 1 - Math.exp(-dt * 12 / mass);
+    const lag = .009 * mass / Math.max(.005, dt);
+    const swayScale = reducedMotion ? .3 : 1;
+    this.swayX += (THREE.MathUtils.clamp(dyaw * lag, -.047, .047) * swayScale - this.swayX) * ease;
+    this.swayY += (THREE.MathUtils.clamp(-dpitch * lag, -.04, .04) * swayScale - this.swayY) * ease;
 
     const phase = reloadPhase(serverNow, reloadUntil, WEAPONS[kind].reloadMs);
+    const moving = Math.min(1, speed / 4);
+    const sprint = phase >= 0 ? 0 : THREE.MathUtils.smoothstep(speed, 4, 5.2) * THREE.MathUtils.smoothstep(this.sinceShot, .14, .4);
+    this.run = reducedMotion ? 0 : this.run + (sprint - this.run) * ease;
+    this.bank = reducedMotion ? 0 : this.bank + (THREE.MathUtils.clamp(strafe / 4, -1, 1) - this.bank) * ease;
+    if (!reducedMotion) this.bob += dt * Math.min(10, 3.8 + speed) * Math.min(1, moving * 2);
+    const stride = reducedMotion ? 0 : moving * (.008 + this.run * .007);
+    const bobX = Math.sin(this.bob) * stride;
+    const bobY = reducedMotion ? 0 : Math.sin(2 * this.bob - .8) * stride * .53 + Math.sin(time * 1.3) * .002;
+    const tuck = this.run * mass;
+
     const pose = reloadMotion(kind, phase);
     const lowered = (1 - this.raise) * 0.32;
 
     const recoil = this.pitchKick * (reducedMotion ? .32 : 1);
     const backKick = this.kick * (reducedMotion ? .45 : 1);
     this.pivot.position.set(
-      hold.x + bobX + this.swayX + pose.shift[0],
-      hold.y + bobY + this.swayY + recoil * .07 - lowered + pose.shift[1],
-      hold.z + backKick + pose.shift[2],
+      hold.x - this.bank * .014 - tuck * .024 + bobX + this.swayX + pose.shift[0],
+      hold.y - tuck * .031 + bobY + this.swayY + recoil * .07 - lowered + pose.shift[1],
+      hold.z + tuck * .036 + backKick + pose.shift[2],
     );
-    this.pivot.rotation.set(recoil + pose.turn[0] - (1 - this.raise) * 0.6, hold.yaw + this.swayX * 1.5 + pose.turn[1], hold.cant + recoil * .23 - pose.turn[2]);
+    this.pivot.rotation.set(
+      recoil + pose.turn[0] - (1 - this.raise) * .6 - tuck * .095 + bobY * .7,
+      hold.yaw + this.swayX * 1.5 + pose.turn[1] + tuck * .22,
+      hold.cant + recoil * .23 - pose.turn[2] + tuck * .24 - this.bank * .066 - bobX * 1.3,
+    );
     model.group.scale.setScalar(hold.scale);
     const rest = this.magRest.get(kind)!;
     model.mag.position.set(rest.x + pose.mag[0], rest.y + pose.mag[1], rest.z + pose.mag[2]);

@@ -58,7 +58,7 @@ const solids: Solid[] = [
   ...wall('kitchen-store', 'z', 6.4, -21, -11.2, [[-15, -12.4]], INNER), ...wall('store-copy', 'z', 16, -21, -11.2, [[-19.6, -17]], INNER),
   // --- Middle rooms between the halls.
   ...wall('reception-east', 'z', -5, -7.8, 2, [[-6.9, -4.3]], INNER), ...sill('window-reception', 'z', -5, -6.9, -4.3, UP),
-  ...wall('main-north', 'x', 2, -5, 21.4, [[-3.8, -1.2], [8.35, 11.05], [12.8, 15.4], [17.6, 20.2]], INNER), ...sill('window-hall', 'x', 2, 12.8, 15.4),
+  ...wall('main-north', 'x', 2, -5, 21.4, [[-3.8, -1.2], [0.45, 2.55], [8.35, 11.05], [12.8, 15.4], [17.6, 20.2]], INNER), ...sill('window-hall', 'x', 2, 12.8, 15.4),
   ...wall('projector-east', 'z', 8, -7.8, 2, [[-3, -0.4]], INNER), ...wall('board-west', 'z', 11.4, -7.8, 2, [[-5.6, -3]], INNER),
   // --- Front rooms.
   ...wall('main-south', 'x', 5.4, -17, 29, [[-15.6, -13], [-3.6, -1], [0.6, 3.2], [6, 8.6], [12.8, 15.4], [17.4, 20], [25.4, 28]], INNER), ...sill('window-office', 'x', 5.4, 0.6, 3.2), ...sill('window-party', 'x', 5.4, 17.4, 20),

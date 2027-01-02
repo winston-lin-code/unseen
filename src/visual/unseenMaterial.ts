@@ -64,6 +64,12 @@ varying vec3 vUnseenWorld;
 varying vec3 vUnseenNormal;
 varying vec3 vUnseenRest;
 ${NOISE}
+// Thin waves travel across the shoulders. Both quality paths multiply
+// this term by the existing movement warp so stillness stays invisible.
+float wake(vec3 p) {
+  float band = sin(p.y*28.0 + p.x*7.0 - uTime*4.1 + 2.2*sin(p.z*17.0 + uTime));
+  return band * smoothstep(.25,1.45,p.y) * .21;
+}
 vec3 unseenLight(vec3 n, vec3 v, float facing) {
   float rim = pow(1.0 - facing, 3.2);
   float streak = smoothstep(0.42, 0.85, uNoise(vUnseenRest * vec3(16.0, 7.0, 16.0) + vec3(0.0, uTime * 0.7, uTime * 0.25)));
@@ -86,7 +92,7 @@ void main() {
   vec3 side = n - v * dot(n, v);
   float boil = uNoise(vUnseenRest * 11.0 + vec3(0.0, uTime * 1.3, 0.0)) - 0.5;
   float body = smoothstep(0.0, 0.55, facing);
-  vec3 bend = (side * (0.75 + boil) + vec3(boil, -boil, boil) * 0.22) * body * uWarp;
+  vec3 bend = (side * (0.75 + boil + wake(vUnseenRest)) + vec3(boil, -boil, boil) * 0.22) * body * uWarp;
   vec2 here = unseenScreen(vUnseenWorld);
   vec2 there = clamp(unseenScreen(vUnseenWorld + bend), vec2(0.002), vec2(0.998));
   vec3 straight = min(texture2D(transmissionSamplerMap, here).rgb, vec3(4.0));
@@ -106,7 +112,7 @@ void main() {
   float facing = saturate(dot(n, v));
   if (uAdditive > 0.5) { gl_FragColor = vec4(unseenLight(n, v, facing), 0.0); return; }
   float boil = uNoise(vUnseenRest * vec3(9.0, 6.0, 9.0) + vec3(0.0, uTime * 1.5, 0.0)) - 0.5;
-  float ripple = (n.y * 0.5 + boil) * smoothstep(0.0, 0.55, facing) * uWarp * 1.9;
+  float ripple = (n.y * 0.5 + boil + wake(vUnseenRest)) * smoothstep(0.0, 0.55, facing) * uWarp * 1.9;
   if (abs(ripple) < 0.006) discard;
   // The picture is still linear light here; the curve makes the ripple as strong as it was meant on screen.
   gl_FragColor = vec4(vec3(0.5 * pow(1.0 + clamp(ripple, -0.2, 0.2), 1.75)), 1.0);

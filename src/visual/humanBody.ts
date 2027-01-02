@@ -759,6 +759,61 @@ export interface HumanLook { build: number; style: number; soldier: boolean }
 /** Chest lamp position in the bind pose. */
 export const LAMP = { x: 0.1, y: 1.38, z: -0.19 } as const;
 
+/** Layers stay on the figure's skinned batches, including in a disguise. */
+function fieldKit(detail:Sculpt,build:number,soldier:boolean){
+  const torso=torsoProfile(build), webbing=0x302f2b, steel=0x8c968e, canvas=0x515749;
+  const tube=(points:number[][],radius:number,c:number,bind:Bind)=>{
+    const path=new THREE.CatmullRomCurve3(points.map(p=>new THREE.Vector3(...p)));
+    detail.add(fromGeometry(new THREE.TubeGeometry(path,14,radius,6,false)),bind,c);
+  };
+  // Chest rig with a rescue harness on the investigators and a quick
+  // release over the ballistic plate on the armed team.
+  const lift=soldier?.033:.015;
+  detail.add(panel(torso,FRONT-.84,FRONT+.84,1.273,1.313,lift,.007,12,3),bindTorso,webbing);
+  for(const side of [-1,1]){
+    const p=torso.point(FRONT+side*.61,1.293,lift+.01);
+    detail.add(moved(block(.054,.058,.018),p.x,p.y,p.z,0,side*.42),bindTorso,0x1c2021);
+    detail.add(moved(plain(.036,.014,.019),p.x,p.y,p.z-.004,0,side*.42),bindTorso,steel);
+  }
+  const at=torso.point(FRONT,1.164,lift);
+  if(!soldier){
+    detail.add(moved(block(.145,.104,.05),0,at.y,at.z-.009),bindTorso,canvas);
+    detail.add(moved(plain(.147,.029,.013),0,at.y+.028,at.z-.031),bindTorso,webbing);
+    detail.add(moved(plain(.027,.037,.01),0,at.y+.015,at.z-.042),bindTorso,steel);
+  }
+  const depth=soldier?.252:.275;
+  // An emergency pack with a contrasting sewn patch and pull loops.
+  detail.add(moved(block(.174,.099,.046),0,1.161,depth),bindChest,0x343b35);
+  detail.add(moved(plain(.062,.069,.009),0,1.16,depth+.024),bindChest,0xa5682f);
+  for(const [w,h] of [[.013,.052],[.046,.013]])
+    detail.add(moved(plain(w,h,.01),0,1.16,depth+.026),bindChest,0xeee1bb);
+  for(const x of [-.065,.065]){
+    detail.add(moved(block(.018,.106,.015),x,1.165,depth+.024),bindChest,webbing);
+    detail.add(moved(plain(.023,.014,.016),x,1.154,depth+.027),bindChest,steel);
+  }
+  tube([[.098,1.32,depth-.033],[.156,1.44,.118],[.135,1.501,.013],[.128,1.466,-.091],[.096,1.377,-.163]],.009,webbing,bindTorso);
+  if(!soldier)return;
+
+  // Fitted rubber half mask with twin cartridges and a metal exhale valve.
+  detail.add(moved(ball(1,14,9),0,CHIN+.047,-.082,.21,0,0,.065,.056,.045),bindHead,0x242929);
+  detail.add(moved(rod(.018,.021,.017,12),0,CHIN+.04,-.128,-FRONT),bindHead,steel);
+  detail.add(moved(rod(.015,.015,.018,12),0,CHIN+.04,-.13,-FRONT),bindHead,0x111517);
+  for(const side of [-1,1]){
+    const center=new THREE.Vector3(side*.055,CHIN+.042,-.102);
+    const tilt=new THREE.Euler(-1.72,0,-side*.64,'XYZ');
+    const axis=new THREE.Vector3(0,1,0).applyEuler(tilt);
+    for(const [r,h,d,c] of [[.031,.029,0,webbing],[.032,.008,.012,0x99733b],[.026,.008,.019,0x171a18]]){
+      const p=center.clone().addScaledVector(axis,d);
+      detail.add(moved(rod(r,r,h,12),p.x,p.y,p.z,-1.72,0,-side*.64),bindHead,c);
+    }
+    tube([[side*.039,CHIN+.074,-.098],[side*.066,CHIN+.088,-.061],[side*.08,CHIN+.112,-.016]],.006,webbing,bindHead);
+    // Headset rails and a lit edge on the raised visor.
+    detail.add(moved(plain(.026,.006,.008),side*.033,CHIN+.183,-.113,0,-side*.36),bindHead,0xbba06d);
+  }
+  tube([[-.097,1.659,0],[-.108,1.619,-.044],[-.079,1.583,-.124],[-.034,1.579,-.137]],.003,steel,bindHead);
+  detail.add(moved(block(.025,.016,.017),-.031,1.579,-.138),bindHead,0x17191c);
+}
+
 function sculpt(look: HumanLook): Record<Slot, THREE.BufferGeometry> {
   const s = { jacket: new Sculpt(), pants: new Sculpt(), skin: new Sculpt(), detail: new Sculpt(), hair: new Sculpt(), lamp: new Sculpt() };
   addClothes(s.jacket, s.pants, s.detail, look.build, look.soldier, look.soldier ? 0 : look.style);
@@ -772,6 +827,7 @@ function sculpt(look: HumanLook): Record<Slot, THREE.BufferGeometry> {
     s.hair.both(panel(arm, -0.75, 0.75, 1.29, 1.37, 0.002, 0.004, 5, 3), bindArm);
     s.hair.add(moved(block(0.09, 0.05, 0.008), 0, 1.24, 0.262), bindChest);
   } else addHeadgear(look.style, s.jacket, s.detail, s.hair);
+  fieldKit(s.detail,look.build,look.soldier);
   // The lamp: a ribbed housing clipped to the chest around a bright lens.
   s.detail.add(moved(block(0.07, 0.07, 0.05, 0.35), LAMP.x, LAMP.y, LAMP.z + 0.018), bindChest, 0x1d1f21);
   s.detail.add(moved(rod(0.03, 0.033, 0.022, 14), LAMP.x, LAMP.y, LAMP.z - 0.012, -FRONT), bindChest, 0x4b5055);

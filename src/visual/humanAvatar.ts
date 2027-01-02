@@ -180,8 +180,8 @@ export class HumanAvatar extends Avatar {
     };
     const lamp = this.lampMaterial = this.own(new THREE.MeshStandardMaterial({ color: 0xdfe8ff, emissive: down ? 0x000000 : 0xcfe0ff, emissiveIntensity: 2.2 }));
     const materials: Record<Slot, THREE.MeshStandardMaterial> = {
-      jacket: material(soldier ? '#4d5041' : accent, 0.86, true, !soldier),
-      pants: material(soldier ? '#474a3b' : pickOf(TROUSERS, 211), 0.92, true),
+      jacket: material(soldier ? '#46545a' : accent, 0.86, true, !soldier),
+      pants: material(soldier ? '#343b40' : pickOf(TROUSERS, 211), 0.92, true),
       skin: material(SKINS[skinIndex], 0.62, false),
       detail: material('#ffffff', 0.78, true),
       hair: soldier ? material(accent, 0.8, true) : material(HAIR[Math.floor(this.seed * 389) % (skinIndex % 2 ? 3 : HAIR.length)], 0.72, false),

@@ -59,8 +59,8 @@ const CROUCH = pose(vec(0.42, -0.8, -0.2), vec(-0.1, -0.7, -0.7), vec(0.02, -0.8
 /** Back to the wall, limbs splayed, palms flat behind it. */
 const CLING = pose(vec(0.86, 0.36, 0.2), vec(0.5, 0.86, 0.1), vec(0.25, 0.96, 0.05), vec(0.86, -0.02, -0.42), vec(0.3, -0.86, 0.4), vec(0.35, -0.75, 0.5));
 const LEAP = pose(vec(0.3, 0.14, -0.95), vec(-0.08, 0.1, -1), vec(0, -0.22, -0.97), vec(0.22, -0.66, 0.6), vec(0.05, -0.12, 1), vec(0, -0.4, 0.92));
-/** Shown: arms wide, claws hooked toward the viewer. */
-const MENACE = pose(vec(0.78, -0.42, -0.3), vec(0.32, -0.12, -0.94), vec(-0.06, 0.12, -1));
+/** Shown: elbows down, forearms folded inward, claws hooked toward the viewer. */
+const MENACE = pose(vec(0.54, -0.85, 0.05), vec(-0.23, -0.2, -0.95), vec(-0.08, -0.14, -1));
 const DEAD = pose(vec(0.95, -0.1, -0.5), vec(0.4, 0, -0.9), vec(0.1, -0.05, -1), vec(0.4, -0.1, 0.9), vec(0.2, -0.05, 0.98), vec(0, -0.2, 1));
 
 const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
@@ -246,7 +246,11 @@ export class UnseenAvatar extends Avatar {
     this.local(BONE.neck, chestQ, neckQ);
     this.local(BONE.head, neckQ, headQ);
     const jaw = 0.05 + 0.03 * breath + menace * (0.5 + 0.06 * Math.sin(time * 7.3)) + 0.55 * leap + 0.12 * sprint + 0.3 * fall;
-    b[BONE.jaw].quaternion.setFromEuler(euler.set(-jaw, 0, 0));
+    // A staggered inhale lifts the rib cage before the jaw catches up.
+    const inhale = Math.pow(.5 + .5 * breath, 3) * (1 - fall);
+    b[BONE.chest].scale.set(1+.039*inhale,1,1+.052*inhale);
+    const click = Math.pow(Math.max(0,Math.sin(time*2.36+this.seed*8)),14)*(1-fall);
+    b[BONE.jaw].quaternion.setFromEuler(euler.set(-jaw-.108*click,.07*click,.035*inhale));
 
     for (let i = 0; i < 2; i++) {
       const side = i === 0 ? -1 : 1;
@@ -259,6 +263,11 @@ export class UnseenAvatar extends Avatar {
     const base = side < 0 ? BONE.armL : BONE.armR;
     d0.copy(HANG.arm[0]); d1.copy(HANG.arm[1]); d2.copy(HANG.arm[2]);
     this.blend(CROUCH.arm, crouch); this.blend(SPRINT.arm, sprint); this.blend(MENACE.arm, menace * (1 - 0.5 * sprint));
+    // One wrist rises while the other hangs loose. Wall and leap poses still take over.
+    const stalk = menace * (1 - sprint) * side * (.23 + .12 * Math.sin(time * 2 + this.seed * 8));
+    d0.z -= stalk * .6;
+    d1.y += stalk * 1.55;
+    d2.y += stalk;
     // Arms swing against the legs; long, loose, a little out of time with each other.
     const reach = swing * moving * (0.22 + 0.3 * sprint) * (1 - 0.6 * menace) + 0.035 * Math.sin(time * (0.8 + 0.13 * side) + this.seed * 5);
     d0.z += reach; d1.z += reach * 1.25; d2.z += reach * 1.1;

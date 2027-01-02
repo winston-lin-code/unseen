@@ -1,3 +1,4 @@
+import { passages } from '../../../shared/maps/passages';
 /**
  * Hollow Lane, Halloween night, everyone gone. Draws the street in place of the plain blocks of its map
  * data: same footprints, same heights, its own light. Everything here is render-only, and everything
@@ -82,6 +83,7 @@ function build(map: GrayboxMap, moon: { x: number; y: number; z: number }) {
     }
   }
 
+  for (const p of passages(map)) glow(p.x,p.y-.78,p.z,p.plan.light,1.42,5.45);
   for (const p of landmarks.pumpkins) glow(p.x, 0.35 + groundAt(map, p.x, p.z), p.z, 0xff8a2a, 1.25, 3.4);
   for (const d of map.decor ?? []) if (d.kind === 'lights' && d.to) for (let i = 0; i < 6; i++) { const t = (i + 0.5) / 6, out = d.z < 0 ? 0.9 : -0.9; glow(d.x + (d.to.x - d.x) * t, 3, d.z + out, [0xff7a5a, 0xffc24a, 0x7affa0, 0x6ab4ff, 0xff8ad8, 0xffc24a][i], 0.55, 4.5); }
 

@@ -423,6 +423,15 @@ const RECIPES = {
     c.grains(0.1, 3.8, 420, 0.42, 2200, 7800, 0.004, (u) => Math.pow(Math.max(0, 1 - Math.abs(u - peak) / (u < peak ? peak : 1 - peak)), 1.4));
   } },
   /** Ballast hum, cut so 0.05 s to 0.95 s holds whole cycles and loops. */
+  // Blower coming up to speed. Two close blade tones beat under the air rushing past the grille.
+  ductAir: { seconds: 5, variants: 2, build: (c) => {
+    const motor = c.between(69, 82);
+    for (const f of [motor, motor * 2, motor * 2 + 4.5]) {
+      c.tone({ dur: 4.85, gain: f === motor ? .14 : .06, freq: [[0, f * .6], [.27, f], [.79, f], [1, f * .76]] });
+    }
+    c.noise({ dur: 4.95, gain: .8, freq: [[0, 180], [.32, 420], [.74, 380], [1, 170]], q: 1 });
+    c.noise({ dur: 4.8, gain: .2, freq: 1280, q: 3 });
+  } },
   lampHum: { seconds: 1, variants: 1, build: (c) => { for (const [f, g] of [[100, 0.5], [200, 0.32], [300, 0.16], [400, 0.14], [600, 0.08], [1000, 0.045], [1400, 0.03]] as const) c.tone({ dur: 1, gain: g, freq: f, attack: 0.001, tau: 1e6 }); } },
   /** A car's two horns, a third apart, through a grille. */
   carHorn: { seconds: 0.5, variants: 2, build: (c, v) => { for (const f of [415, 522]) for (const r of [1, 1.004]) c.tone({ dur: 0.44, gain: 0.3, freq: f * r * (v ? 0.995 : 1), shape: 'saw', attack: 0.012, tau: 1e6 }); c.filter('band', 1250, 0.7); c.drive(1.4); } },

@@ -54,7 +54,7 @@ const solids: Solid[] = [
   ...wall('bridge-west', 'z', 21.4, -6.375, 5.975, [[-4.9, -2.3], [2, 4.6]], CREAM), ...wall('bridge-north', 'x', -6.2, 21.575, 29.175, [], HULL), ...wall('bridge-south', 'x', 5.8, 21.575, 29.175, [], HULL), ...pane('bridge-glass', 'z', 29, -6.025, 5.625),
   ...wall('winch-north', 'x', 9.6, 7.825, 23.175, [[17.4, 20]], STEEL), ...wall('winch-west', 'z', 14, 9.775, 20.825, [[10.9, 13.4]], STEEL), ...wall('winch-east', 'z', 23, 9.775, 20.825, [], HULL),
   ...wall('radio-north', 'x', 14.4, 8.175, 13.825, [[9.6, 12]], CREAM),
-  ...wall('mid-west', 'z', -5, -4.825, 4.825, [], CREAM), ...wall('mid-east', 'z', -1.2, -4.825, 4.825, [[-3.7, -1.3], [1.3, 3.7]], CREAM), ...wall('office-east', 'z', 7.6, -4.825, 4.825, [], CREAM),
+  ...wall('mid-west', 'z', -5, -4.825, 4.825, [[0.55, 2.55]], CREAM), ...wall('mid-east', 'z', -1.2, -4.825, 4.825, [[-3.7, -1.3], [1.3, 3.7]], CREAM), ...wall('office-east', 'z', 7.6, -4.825, 4.825, [], CREAM),
   ...wall('hold-north', 'x', 5, -5.175, 8.175, [[-4.2, -1.8]], STEEL), ...wall('hold-west', 'z', -5, 5.175, 20.825, [[17.75, 20]], STEEL), ...wall('hold-east', 'z', 8, 5.175, 20.825, [[10.9, 13.4], [17, 19.4]], STEEL),
   ...wall('switch-north', 'x', 7, -12.575, -5.175, [], STEEL), ...wall('switch-west', 'z', -12.4, 7.175, 17.225, [], STEEL), ...wall('switch-south', 'x', 17.4, -13.825, -5.175, [[-9.8, -7.2]], STEEL),
   // Watertight doors stuck half shut: no passage can be watched from end to end.
@@ -163,7 +163,7 @@ export const halcyonFerryMap: GrayboxMap = {
   ],
   signs: [
     sign('sign-bar', 'Last orders 23:00', -0.8, 3.5, -20.8, 'north', 3.4, 'neon', 0xffb45a), sign('sign-name', 'HALCYON', 14.78, 3.6, 4.6, 'east', 4.6, 'painted', 0xe8e4d4), sign('sign-boots', 'WIPE YOUR BOOTS', -7.18, 2.6, -16.9, 'west', 1.6, 'plate', 0xd8c890),
-    sign('sign-ears', 'EAR DEFENDERS ON', -19.6, 3.5, -6.42, 'north', 2.2, 'plate', 0xf0c040), sign('sign-brake', 'HANDBRAKE ON?', 3.4, 3.6, 5.18, 'north', 3, 'painted', 0xf0d878), sign('sign-crossing', 'ARRIVES 06:40', -4.82, 2.7, 3.2, 'east', 1.8, 'plate', 0xe8d9a8),
+    sign('sign-ears', 'EAR DEFENDERS ON', -19.6, 3.5, -6.42, 'north', 2.2, 'plate', 0xf0c040), sign('sign-brake', 'HANDBRAKE ON?', 3.4, 3.6, 5.18, 'north', 3, 'painted', 0xf0d878), sign('sign-crossing', 'ARRIVES 06:40', -4.82, 2.7, -2.2, 'east', 1.8, 'plate', 0xe8d9a8),
   ],
   decor: [
     // Portholes along both sides of the hull: round pieces of a black sea.

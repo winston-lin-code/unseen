@@ -48,7 +48,7 @@ const solids: Solid[] = [
       ...wall(`${side}-inner-west`, 'z', -20, z0 - 0.175, z1 + 0.175, doorsFor(starts), PAPER),
       ...wall(`${side}-inner-east`, 'z', -11.4, z0 - 0.175, z1 + 0.175, doorsFor(starts.map(z => z + 0.4)), PAPER),
       ...wall(`${side}-end-a`, 'x', z0, -19.825, -11.575, [], PAPER), ...wall(`${side}-end-b`, 'x', z1, -19.825, -11.575, [], PAPER),
-      ...wall(`${side}-spine`, 'z', -15.7, z0 + 0.175, z1 - 0.175, [i ? [13.6, 16] : [-8.4, -6]], PAPER),
+      ...wall(`${side}-spine`, 'z', -15.7, z0 + 0.175, z1 - 0.175, i ? [[3.95, 6.05], [13.6, 16]] : [[-8.4, -6]], PAPER),
       ...wall(`${side}-split`, 'x', mid, -19.825, -11.575, [i ? [-19.3, -16.9] : [-14.6, -12.2]], PAPER),
     ];
   }),

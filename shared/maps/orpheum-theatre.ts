@@ -56,7 +56,7 @@ const solids: Solid[] = [
   ...wall('lounge-east', 'z', 4, -20.825, -10.175, [[-19.4, -16.8], [-13.4, -10.8]], ROSE),
   ...wall('dock-west', 'z', 17, -20.825, -10.175, [[-19, -16.4], [-13.4, -10.8]], BACKSTAGE),
   // Lobby, booth and crush room.
-  ...wall('lobby-east', 'z', -13, -9.825, 9.825, [[-9.6, -7.3], [-1.5, 1.5]], GILT),
+  ...wall('lobby-east', 'z', -13, -9.825, 9.825, [[-9.6, -7.3], [-1.5, 1.5], [3.7, 5.8]], GILT),
   ...wall('stalls-back', 'z', -8, -9.825, 9.825, [[-7.8, -5.2], [-1.4, 1.4], [6.2, 8.8]], GILT),
   ...wall('booth-side', 'x', -3.9, -12.825, -8.175, [], GILT),
   // Stage: the great arch, and the screen with a way round behind it.

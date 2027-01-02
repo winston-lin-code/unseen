@@ -114,7 +114,15 @@ const PLACES: Record<string, Partial<MapMood>> = {
 
 export function moodForMap(map: GrayboxMap): MapMood {
   const base = MOODS[themeForMap(map)];
-  return PLACES[map.id] ? { ...base, ...PLACES[map.id] } : base;
+  const place = PLACES[map.id];
+  if (!place) return base;
+  const mood = { ...base, grain: .019, aberration: .001, ...place };
+  if (map.id !== 'sterling-house' && map.id !== 'hollow-lane') {
+    mood.hemiIntensity *= .72;
+    mood.moonIntensity *= .78;
+    mood.fogDensity *= 1.12;
+  }
+  return mood;
 }
 
 export type LightStyle = 'ceiling' | 'chandelier' | 'sconce' | 'street' | 'porch' | 'emergency';
@@ -134,6 +142,7 @@ export interface PlannedLight {
   coneHeight: number;
   /** Metres from the fixture up to the ceiling it hangs from. */
   cord?: number;
+  turn?: number;
 }
 
 export function hashString(text: string) {

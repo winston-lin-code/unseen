@@ -3,6 +3,7 @@
  * can learn that the swing creaks over there. Nothing here may ever look at where players are, except
  * the listener's own ears: an ambience that knew about the Unseen would give it away.
  */
+import { passages } from '../../shared/maps/passages';
 import { getMap, type SoundPlace } from '../../shared/maps/registry';
 import type { GrayboxMap, MapPoint } from '../../shared/maps/types';
 import type { SampleName } from './samples';
@@ -100,7 +101,23 @@ function anywhere(id: Exclude<SoundPlace, 'hollow-lane'>, map: GrayboxMap): Plac
 const cache = new Map<SoundPlace, PlaceSounds>();
 export function placeSounds(id: SoundPlace): PlaceSounds {
   let sounds = cache.get(id);
-  if (!sounds) cache.set(id, sounds = id === 'hollow-lane' ? hollowLane(getMap(id)) : anywhere(id, getMap(id)));
+  if (!sounds) {
+    const map = getMap(id);
+    const base = id === 'hollow-lane' ? hollowLane(map) : anywhere(id, map);
+    const vents = passages(map).map(({ x, y, z }) => ({ x, y: y + .18, z }));
+    const rate = id === 'halcyon-ferry' ? .78 : id === 'sterling-house' ? .9 : 1;
+    sounds = vents.length === 0 ? base : { hums: base.hums, emitters: [...base.emitters,
+      { id: 'vent', kind: 'vent', spots: vents.filter((_, i) => i % 2 === 0), weight: 3,
+        parts: [{ clip: 'ductAir', gain: .21, rate }] },
+      { id: 'pipe-knock', kind: 'pipeKnock', spots: vents.filter((_, i) => vents.length === 1 || i % 2 === 1), weight: 2,
+        parts: [
+          { clip: 'clang', gain: .23, rate: .68 * rate, filters: [['lowpass', 2100]] },
+          { clip: 'groanMetal', gain: .12, rate, delay: .08 },
+          { clip: 'tink', gain: .075, rate: .76, delay: .42, filters: [['lowpass', 2900]] },
+        ] },
+    ] };
+    cache.set(id, sounds);
+  }
   return sounds;
 }
 

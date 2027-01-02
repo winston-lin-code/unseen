@@ -4,7 +4,7 @@ import { sterlingHouseMap } from '../shared/maps/sterling-house';
 import { scaleMap } from '../shared/maps/scale';
 import { groundAt } from '../shared/maps/mapRules';
 import { ceilingAt, ceilingPlanes, raiseWalls } from '../shared/maps/space';
-import { lightSterling, sterlingLights } from '../src/visual/sterlingLight';
+import { lightInteriors, sterlingLights } from '../src/visual/sterlingLight';
 import { applyLightStutter, disposeMapVisuals, updateMapLights, type BuiltLight } from '../src/visual/mapBuilder';
 import { Kit } from '../src/visual/placeDressing';
 import { cubicles } from '../src/visual/sterling';
@@ -21,7 +21,7 @@ function scene() {
   const lights: BuiltLight[] = lamps.map(planned => ({
     planned, glow: new THREE.SpriteMaterial(), glowBase: 1, coneBase: 0, parts: [], emissiveBase: 1,
   }));
-  lightSterling(group, map, lights);
+  lightInteriors(group, map, lights);
   const shader = { ...THREE.ShaderLib.standard, uniforms: {} as Record<string, THREE.IUniform> };
   tile.material.onBeforeCompile(shader as THREE.WebGLProgramParametersWithUniforms, {} as THREE.WebGLRenderer);
   return { group, lights, shader };

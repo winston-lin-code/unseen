@@ -1,3 +1,4 @@
+import { dressPassages } from './passages';
 import { dressSterling } from './sterling';
 import { dressLandmarks } from './landmarks';
 /**
@@ -706,6 +707,7 @@ export function dressPlace(group: THREE.Group, map: GrayboxMap, headers?: MapBox
   }
   const signs = (map.signs ?? []).map(s=>mountSign(s,surfaces)).filter((m): m is SignMount => !!m);
   dressLandmarks(kit,map,signs,group);
+  dressPassages(kit,map,group,headers);
   if (map.id === 'sterling-house') dressSterling(kit,map,group);
   for (const neon of [true,false]) {
     const mesh = signAtlas(kit, signs.filter(m => (m.sign.style === 'neon') === neon), neon);
